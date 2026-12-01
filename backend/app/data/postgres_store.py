@@ -1,0 +1,526 @@
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import psycopg
+from psycopg.rows import dict_row
+
+from app.data.persistence_store import (
+    LoadedRuntimeState,
+    ScopedIdempotencyRecord,
+    SeedTablePayload,
+    StoredRow,
+    TableMetaRecord,
+    TransactionBatch,
+)
+
+
+_GOVERNANCE_TABLES = {
+    "scm_entity_versions",
+    "scm_idempotency_records",
+    "scm_mutation_audit_log",
+}
+
+_NUMERIC_TYPES = {
+    "smallint",
+    "integer",
+    "bigint",
+    "decimal",
+    "numeric",
+    "real",
+    "double precision",
+}
+
+
+class PostgresPersistenceStore:
+    """
+    PostgreSQL (Neon) persistence backend for RelationalDataStore.
+    Reads directly from existing `public.*` tables without overwriting or re-seeding
+    existing data, stores governance metadata in `scm_*` tables, and persists mutations
+    atomically inside PostgreSQL transactions.
+    """
+
+    def __init__(self, dsn: str, governance_db_path: Optional[str | Path] = None) -> None:
+        self.dsn = dsn
+        self.db_path = "postgresql://neon"
+        self._conn = self._connect()
+        self._table_col_types: Dict[str, Dict[str, str]] = {}
+        self._table_columns: Dict[str, List[str]] = {}
+        self._pk_columns: Dict[str, str] = {}
+        self._gov_db: Optional[sqlite3.Connection] = None
+        default_gov = Path(__file__).resolve().parents[2] / "data" / "scm_governance.sqlite"
+        self._governance_db_path = str(
+            governance_db_path if governance_db_path is not None else (os.environ.get("SCM_GOVERNANCE_DB_PATH") or default_gov)
+        )
+        self._ensure_governance_tables()
+
+    def _connect(self) -> psycopg.Connection[Any]:
+        return psycopg.connect(self.dsn, autocommit=False, connect_timeout=15)
+
+    def _get_conn(self) -> psycopg.Connection[Any]:
+        if self._conn.closed:
+            self._conn = self._connect()
+        return self._conn
+
+    def _init_sqlite_governance(self) -> None:
+        if self._governance_db_path != ":memory:":
+            Path(self._governance_db_path).parent.mkdir(parents=True, exist_ok=True)
+        self._gov_db = sqlite3.connect(self._governance_db_path, isolation_level=None, check_same_thread=False)
+        self._gov_db.row_factory = sqlite3.Row
+        self._gov_db.execute("PRAGMA journal_mode = WAL;")
+        self._gov_db.execute("PRAGMA synchronous = NORMAL;")
+        self._gov_db.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS entity_versions (
+                entity_key TEXT PRIMARY KEY,
+                version INTEGER NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS idempotency_records (
+                scoped_key TEXT PRIMARY KEY,
+                raw_key TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                request_hash TEXT NOT NULL,
+                status_code INTEGER NOT NULL,
+                response_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS mutation_audit_log (
+                seq_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tenant_id TEXT NOT NULL,
+                plant_id TEXT,
+                actor_user_id TEXT NOT NULL,
+                actor_role TEXT NOT NULL,
+                action TEXT NOT NULL,
+                table_name TEXT NOT NULL,
+                pk_id TEXT NOT NULL,
+                before_json TEXT,
+                after_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+    def _ensure_governance_tables(self) -> None:
+        conn = self._get_conn()
+        try:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS public.scm_entity_versions (
+                            entity_key TEXT PRIMARY KEY,
+                            version INTEGER NOT NULL,
+                            updated_at TEXT NOT NULL
+                        );
+
+                        CREATE TABLE IF NOT EXISTS public.scm_idempotency_records (
+                            scoped_key TEXT PRIMARY KEY,
+                            raw_key TEXT NOT NULL,
+                            tenant_id TEXT NOT NULL,
+                            user_id TEXT NOT NULL,
+                            operation TEXT NOT NULL,
+                            target_id TEXT NOT NULL,
+                            request_hash TEXT NOT NULL,
+                            status_code INTEGER NOT NULL,
+                            response_json TEXT NOT NULL,
+                            created_at TEXT NOT NULL
+                        );
+
+                        CREATE TABLE IF NOT EXISTS public.scm_mutation_audit_log (
+                            seq_id BIGSERIAL PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            plant_id TEXT,
+                            actor_user_id TEXT NOT NULL,
+                            actor_role TEXT NOT NULL,
+                            action TEXT NOT NULL,
+                            table_name TEXT NOT NULL,
+                            pk_id TEXT NOT NULL,
+                            before_json TEXT,
+                            after_json TEXT NOT NULL,
+                            created_at TEXT NOT NULL
+                        );
+                        """
+                    )
+        except psycopg.errors.InsufficientPrivilege:
+            conn.rollback()
+            self._init_sqlite_governance()
+
+    def is_seeded(self) -> bool:
+        conn = self._get_conn()
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT COUNT(*)
+                FROM information_schema.tables
+                WHERE table_schema = 'public'
+                  AND table_type = 'BASE TABLE'
+                  AND table_name NOT IN ('scm_entity_versions', 'scm_idempotency_records', 'scm_mutation_audit_log');
+                """
+            )
+            row = cur.fetchone()
+            return bool(row and int(row[0]) > 0)
+
+    def seed_initial_dataset(
+        self,
+        tables_payload: List[SeedTablePayload],
+        initial_versions: List[Tuple[str, int, str]],
+    ) -> None:
+        # Neon DB is already populated externally; never overwrite existing public tables.
+        return None
+
+    @staticmethod
+    def _cell_to_str(val: Any) -> str:
+        if val is None:
+            return ""
+        if isinstance(val, bool):
+            return "True" if val else "False"
+        if isinstance(val, (dict, list)):
+            return json.dumps(val)
+        if isinstance(val, Decimal):
+            normalized = val.normalize()
+            s = format(normalized, "f")
+            return s[:-2] if s.endswith(".0") else s
+        if isinstance(val, float):
+            return str(int(val)) if val.is_integer() else str(val)
+        return str(val)
+
+    @staticmethod
+    def _coerce_param(val: Optional[str], data_type: str) -> Any:
+        if val is None or val == "":
+            if data_type in _NUMERIC_TYPES or data_type in ("boolean", "json", "jsonb") or "timestamp" in data_type or data_type == "date":
+                return None
+            return ""
+        if data_type in ("smallint", "integer", "bigint"):
+            try:
+                return int(float(val))
+            except (ValueError, TypeError):
+                return None
+        if data_type in ("decimal", "numeric", "real", "double precision"):
+            try:
+                return float(val)
+            except (ValueError, TypeError):
+                return None
+        if data_type == "boolean":
+            return str(val).strip().lower() in ("true", "1", "yes")
+        if data_type in ("json", "jsonb"):
+            try:
+                json.loads(val)
+                return val
+            except Exception:
+                return json.dumps(val)
+        return str(val)
+
+    def load_all_state(self) -> LoadedRuntimeState:
+        conn = self._get_conn()
+        tables: Dict[str, List[StoredRow]] = {}
+        table_meta: Dict[str, TableMetaRecord] = {}
+        pk_columns: Dict[str, str] = {}
+        col_types: Dict[str, Dict[str, str]] = {}
+        col_lists: Dict[str, List[str]] = {}
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT c.table_name, c.column_name, c.data_type
+                FROM information_schema.columns c
+                JOIN information_schema.tables t
+                  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+                WHERE c.table_schema = 'public'
+                  AND t.table_type = 'BASE TABLE'
+                  AND c.table_name NOT IN ('scm_entity_versions', 'scm_idempotency_records', 'scm_mutation_audit_log')
+                ORDER BY c.table_name, c.ordinal_position;
+                """
+            )
+            for tbl, col_name, dtype in cur.fetchall():
+                col_lists.setdefault(tbl, []).append(col_name)
+                col_types.setdefault(tbl, {})[col_name] = dtype
+
+        self._table_columns = col_lists
+        self._table_col_types = col_types
+
+        with conn.cursor(row_factory=dict_row) as dict_cur:
+            for tbl, cols in col_lists.items():
+                pk_col = cols[0] if cols else "id"
+                pk_columns[tbl] = pk_col
+                dict_cur.execute(f'SELECT * FROM "public"."{tbl}";')
+                raw_rows = dict_cur.fetchall()
+                converted: List[StoredRow] = [
+                    {k: self._cell_to_str(v) for k, v in r.items()}
+                    for r in raw_rows
+                ]
+                tables[tbl] = converted
+                table_meta[tbl] = TableMetaRecord(
+                    name=tbl,
+                    row_count=len(converted),
+                    columns=list(cols),
+                )
+
+            self._pk_columns = pk_columns
+
+            versions: Dict[str, int] = {}
+            if self._gov_db is not None:
+                for vr in self._gov_db.execute("SELECT entity_key, version FROM entity_versions").fetchall():
+                    versions[str(vr["entity_key"])] = int(vr["version"])
+            else:
+                dict_cur.execute("SELECT entity_key, version FROM public.scm_entity_versions;")
+                for vr in dict_cur.fetchall():
+                    versions[str(vr["entity_key"])] = int(vr["version"])
+
+            for row in tables.get("customer_orders", []):
+                oid = row.get("order_id")
+                if oid:
+                    versions.setdefault(f"order:{oid}", 1)
+            for row in tables.get("approval_requests", []):
+                aid = row.get("approval_id")
+                if aid:
+                    versions.setdefault(f"approval:{aid}", 1)
+            for row in tables.get("transfer_proposals", []):
+                tid = row.get("transfer_id")
+                if tid:
+                    versions.setdefault(f"transfer:{tid}", 1)
+
+            idempotency: Dict[str, ScopedIdempotencyRecord] = {}
+            if self._gov_db is not None:
+                gov_idem_rows = self._gov_db.execute("SELECT * FROM idempotency_records").fetchall()
+                for ir in gov_idem_rows:
+                    idempotency[str(ir["scoped_key"])] = ScopedIdempotencyRecord(
+                        scoped_key=str(ir["scoped_key"]),
+                        raw_key=str(ir["raw_key"]),
+                        tenant_id=str(ir["tenant_id"]),
+                        user_id=str(ir["user_id"]),
+                        operation=str(ir["operation"]),
+                        target_id=str(ir["target_id"]),
+                        request_hash=str(ir["request_hash"]),
+                        status_code=int(ir["status_code"]),
+                        response_value=json.loads(ir["response_json"]),
+                        created_at=str(ir["created_at"]),
+                    )
+            else:
+                dict_cur.execute("SELECT * FROM public.scm_idempotency_records;")
+                for ir in dict_cur.fetchall():
+                    idempotency[str(ir["scoped_key"])] = ScopedIdempotencyRecord(
+                        scoped_key=str(ir["scoped_key"]),
+                        raw_key=str(ir["raw_key"]),
+                        tenant_id=str(ir["tenant_id"]),
+                        user_id=str(ir["user_id"]),
+                        operation=str(ir["operation"]),
+                        target_id=str(ir["target_id"]),
+                        request_hash=str(ir["request_hash"]),
+                        status_code=int(ir["status_code"]),
+                        response_value=json.loads(ir["response_json"]),
+                        created_at=str(ir["created_at"]),
+                    )
+
+        # End implicit read transaction cleanly
+        conn.commit()
+
+        return LoadedRuntimeState(
+            tables=tables,
+            table_meta=table_meta,
+            pk_columns=pk_columns,
+            versions=versions,
+            idempotency=idempotency,
+        )
+
+    def commit_transaction(self, batch: TransactionBatch) -> None:
+        conn = self._get_conn()
+        now = datetime.now(timezone.utc).isoformat()
+
+        with conn.transaction():
+            with conn.cursor() as cur:
+                for m in batch.row_mutations:
+                    tbl = m.table_name
+                    valid_types = self._table_col_types.get(tbl, {})
+                    if not valid_types:
+                        continue
+
+                    if m.is_insert:
+                        cols_to_write = [
+                            c for c in m.after_row.keys()
+                            if c in valid_types and not (c == "id" and (m.after_row.get(c) in (None, "")))
+                        ]
+                        if not cols_to_write:
+                            continue
+                        col_sql = ", ".join(f'"{c}"' for c in cols_to_write)
+                        ph_sql = ", ".join(["%s"] * len(cols_to_write))
+                        params = [self._coerce_param(m.after_row.get(c), valid_types[c]) for c in cols_to_write]
+                        cur.execute(
+                            f'INSERT INTO "public"."{tbl}" ({col_sql}) VALUES ({ph_sql});',
+                            params,
+                        )
+                    else:
+                        cols_to_write = [
+                            c for c in m.after_row.keys()
+                            if c in valid_types and not (c == "id" and (m.after_row.get(c) in (None, "")))
+                        ]
+                        if not cols_to_write:
+                            continue
+                        set_sql = ", ".join(f'"{c}" = %s' for c in cols_to_write)
+                        params = [self._coerce_param(m.after_row.get(c), valid_types[c]) for c in cols_to_write]
+                        if tbl == "user_plants":
+                            cur.execute(
+                                f'UPDATE "public"."{tbl}" SET {set_sql} '
+                                f'WHERE "user_id" = %s AND "tenant_id" = %s AND "plant_id" = %s;',
+                                params + [
+                                    m.after_row.get("user_id", ""),
+                                    m.after_row.get("tenant_id", ""),
+                                    m.after_row.get("plant_id", ""),
+                                ],
+                            )
+                        else:
+                            pk_col = self._pk_columns.get(tbl, "id")
+                            pk_val = self._coerce_param(m.pk_id, valid_types.get(pk_col, "text"))
+                            cur.execute(
+                                f'UPDATE "public"."{tbl}" SET {set_sql} WHERE "{pk_col}" = %s;',
+                                params + [pk_val],
+                            )
+
+                if self._gov_db is None:
+                    if batch.version_updates:
+                        cur.executemany(
+                            """
+                            INSERT INTO public.scm_entity_versions (entity_key, version, updated_at)
+                            VALUES (%s, %s, %s)
+                            ON CONFLICT (entity_key) DO UPDATE
+                            SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at;
+                            """,
+                            batch.version_updates,
+                        )
+
+                    if batch.idempotency_saves:
+                        cur.executemany(
+                            """
+                            INSERT INTO public.scm_idempotency_records
+                            (scoped_key, raw_key, tenant_id, user_id, operation, target_id, request_hash, status_code, response_json, created_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                            ON CONFLICT (scoped_key) DO NOTHING;
+                            """,
+                            [
+                                (
+                                    item.scoped_key,
+                                    item.raw_key,
+                                    item.tenant_id,
+                                    item.user_id,
+                                    item.operation,
+                                    item.target_id,
+                                    item.request_hash,
+                                    item.status_code,
+                                    item.response_json,
+                                    item.created_at or now,
+                                )
+                                for item in batch.idempotency_saves
+                            ],
+                        )
+
+                    if batch.audit_entries:
+                        cur.executemany(
+                            """
+                            INSERT INTO public.scm_mutation_audit_log
+                            (tenant_id, plant_id, actor_user_id, actor_role, action, table_name, pk_id, before_json, after_json, created_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s);
+                            """,
+                            [
+                                (
+                                    a.tenant_id,
+                                    a.plant_id,
+                                    a.actor_user_id,
+                                    a.actor_role,
+                                    a.action,
+                                    a.table_name,
+                                    a.pk_id,
+                                    json.dumps(a.before_row) if a.before_row is not None else None,
+                                    json.dumps(a.after_row),
+                                    a.created_at,
+                                )
+                                for a in batch.audit_entries
+                            ],
+                        )
+
+        if self._gov_db is not None and (batch.version_updates or batch.idempotency_saves or batch.audit_entries):
+            self._gov_db.execute("BEGIN IMMEDIATE")
+            try:
+                if batch.version_updates:
+                    self._gov_db.executemany(
+                        "INSERT OR REPLACE INTO entity_versions (entity_key, version, updated_at) VALUES (?, ?, ?)",
+                        batch.version_updates,
+                    )
+                if batch.idempotency_saves:
+                    self._gov_db.executemany(
+                        "INSERT OR IGNORE INTO idempotency_records "
+                        "(scoped_key, raw_key, tenant_id, user_id, operation, target_id, request_hash, status_code, response_json, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (
+                                item.scoped_key,
+                                item.raw_key,
+                                item.tenant_id,
+                                item.user_id,
+                                item.operation,
+                                item.target_id,
+                                item.request_hash,
+                                item.status_code,
+                                item.response_json,
+                                item.created_at or now,
+                            )
+                            for item in batch.idempotency_saves
+                        ],
+                    )
+                if batch.audit_entries:
+                    self._gov_db.executemany(
+                        "INSERT INTO mutation_audit_log "
+                        "(tenant_id, plant_id, actor_user_id, actor_role, action, table_name, pk_id, before_json, after_json, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (
+                                a.tenant_id,
+                                a.plant_id,
+                                a.actor_user_id,
+                                a.actor_role,
+                                a.action,
+                                a.table_name,
+                                a.pk_id,
+                                json.dumps(a.before_row) if a.before_row is not None else None,
+                                json.dumps(a.after_row),
+                                a.created_at,
+                            )
+                            for a in batch.audit_entries
+                        ],
+                    )
+                self._gov_db.execute("COMMIT")
+            except Exception:
+                if self._gov_db.in_transaction:
+                    self._gov_db.execute("ROLLBACK")
+                raise
+
+    def get_audit_entries(self, limit: int = 50) -> List[Dict[str, Any]]:
+        if self._gov_db is not None:
+            rows = self._gov_db.execute(
+                "SELECT * FROM mutation_audit_log ORDER BY seq_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        conn = self._get_conn()
+        with conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT * FROM public.scm_mutation_audit_log ORDER BY seq_id DESC LIMIT %s;",
+                (limit,),
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+        conn.commit()
+        return rows
+
+    def close(self) -> None:
+        if self._gov_db is not None:
+            self._gov_db.close()
+        if not self._conn.closed:
+            self._conn.close()

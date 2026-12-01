@@ -22,6 +22,7 @@ from app.data.persistence_store import (
     TransactionBatch,
     build_scoped_idempotency_key,
 )
+from app.data.postgres_store import PostgresPersistenceStore
 
 
 T = TypeVar("T")
@@ -174,6 +175,7 @@ class RelationalDataStore:
         self,
         dataset_dir: Optional[str | Path] = None,
         db_path: Optional[str | Path] = None,
+        database_url: Optional[str] = None,
     ) -> None:
         default_dataset = (
             Path(__file__).resolve().parents[3]
@@ -182,7 +184,13 @@ class RelationalDataStore:
         )
         resolved_dataset = dataset_dir if dataset_dir is not None else (os.environ.get("DATASET_DIR") or str(default_dataset))
         self.dataset_dir = str(resolved_dataset)
-        self.persistence = PersistenceStore(db_path)
+        resolved_dsn = database_url if database_url is not None else os.environ.get("DATABASE_URL")
+        if db_path is not None:
+            self.persistence: Any = PersistenceStore(db_path)
+        elif resolved_dsn:
+            self.persistence = PostgresPersistenceStore(resolved_dsn)
+        else:
+            self.persistence = PersistenceStore(None)
         self._write_lock = threading.RLock()
 
         self.tables: Dict[str, List[CsvRow]] = {}
