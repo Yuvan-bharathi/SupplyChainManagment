@@ -17,6 +17,9 @@ import { InboundView } from '@/domain/inbound/InboundView';
 import { LogisticsView } from '@/domain/logistics/LogisticsView';
 import { AgentOpsView } from '@/domain/agent-ops/AgentOpsView';
 import { AuditView } from '@/domain/audit/AuditView';
+import { SuppliersView } from '@/domain/suppliers/SuppliersView';
+import { ProductionView } from '@/domain/production/ProductionView';
+import { AdminView } from '@/domain/admin/AdminView';
 
 export const AppRoutes: React.FC = () => {
   const { matchedRoute, pathname, params, isNotFound, isDeferred, navigate } = useRouter();
@@ -106,6 +109,16 @@ export const AppRoutes: React.FC = () => {
 
     case '/app/audit':
       return <AuditView />;
+
+    case '/app/suppliers':
+      return <SuppliersView />;
+
+    case '/app/production':
+    case '/app/production/readiness':
+      return <ProductionView />;
+
+    case '/app/admin':
+      return <AdminView />;
 
     // For all other parameterized or secondary canonical routes:
     default:

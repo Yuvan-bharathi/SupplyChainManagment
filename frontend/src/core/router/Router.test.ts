@@ -58,7 +58,7 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
     const deferredCount = CANONICAL_ROUTES.filter((r) => r.status === 'DEFERRED').length;
 
     expect(functionalCount).toBe(2); // /app/inventory + /app/orders/:orderId
-    expect(screenCount).toBe(19); // Auth (4) + Core domain views + Order drilldown tabs (15)
+    expect(screenCount).toBe(23); // Auth (4) + Core domain views + Order drilldown tabs + Suppliers + Production + Admin (19)
     expect(deferredCount).toBe(18); // 18 Tier-D routes
   });
 

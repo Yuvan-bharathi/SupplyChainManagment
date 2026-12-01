@@ -716,7 +716,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
       'Buyer / Procurement User',
       'Supply Chain Manager',
     ],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     notes: 'Qualified vendor list, active certifications and tier categorizations',
   },
   {
@@ -800,7 +800,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
     pageRequiredPermission: 'production_plan.view',
     actions: [],
     permittedRoles: ['Production Planner / Viewer', 'Supply Chain Manager'],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     notes: 'Authoritative manufacturing schedule overview imported from MES/ERP',
   },
   {
@@ -818,7 +818,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
       'Inventory Manager',
       'Supply Chain Manager',
     ],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     notes: 'Cross-checks raw material availability against scheduled assembly work orders',
   },
   {
@@ -1611,7 +1611,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
     pageRequiredPermission: 'platform.settings.manage',
     actions: [],
     permittedRoles: ['Platform Administrator'],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     notes: 'Central administration portal for tenants, security rules, RBAC and system configs',
   },
   {
