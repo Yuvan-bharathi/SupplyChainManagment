@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { Button } from '@/components/primitives/Button';
 import { adminApi } from '@/services/api/supplyChainApi';
-import { Settings, Shield, Users, Building2 } from 'lucide-react';
+import { Settings, Shield, Users, Building2, CheckCircle2, UserPlus } from 'lucide-react';
 
 export const AdminView: React.FC = () => {
   const [data, setData] = useState<{
@@ -16,21 +17,50 @@ export const AdminView: React.FC = () => {
     users: [],
     policies: [],
   });
+  const [showInvite, setShowInvite] = useState(false);
+  const [invName, setInvName] = useState('');
+  const [invEmail, setInvEmail] = useState('');
+  const [invRole, setInvRole] = useState('Order Manager');
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const loadData = async () => {
+    try {
+      const res = await adminApi.getOverview();
+      if (res) setData(res);
+    } catch {
+      // Offline no-op
+    }
+  };
 
   useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await adminApi.getOverview();
-        if (active && res) setData(res);
-      } catch {
-        // Offline no-op
-      }
-    })();
-    return () => {
-      active = false;
-    };
+    loadData();
   }, []);
+
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    try {
+      await adminApi.inviteUser({ name: invName, email: invEmail, role: invRole, plantId: 'P01' });
+      setMsg(`Invited user ${invName} as ${invRole}.`);
+      setInvName('');
+      setInvEmail('');
+      setShowInvite(false);
+      await loadData();
+    } catch (err: any) {
+      setMsg(err?.message || 'Unable to invite user.');
+    }
+  };
+
+  const handleTogglePolicy = async (ruleId: string, currentlyActive: boolean) => {
+    setMsg(null);
+    try {
+      await adminApi.updatePolicy(ruleId, { active: !currentlyActive });
+      setMsg(`Policy ${ruleId} updated to ${!currentlyActive ? 'ACTIVE' : 'DISABLED'}.`);
+      await loadData();
+    } catch (err: any) {
+      setMsg(err?.message || 'Unable to update policy.');
+    }
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -41,10 +71,52 @@ export const AdminView: React.FC = () => {
             Tenant isolation boundaries, DoA policy thresholds and enterprise user directory
           </p>
         </div>
-        <Badge variant="purple" dot>
-          <Settings className="w-3 h-3" /> Platform Governance
-        </Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant="purple" dot>
+            <Settings className="w-3 h-3" /> Platform Governance
+          </Badge>
+          <Button variant="primary" size="sm" icon={<UserPlus className="w-3.5 h-3.5" />} onClick={() => setShowInvite((v) => !v)}>
+            Invite User
+          </Button>
+        </div>
       </div>
+
+      {msg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{msg}</span>
+        </div>
+      )}
+
+      {showInvite && (
+        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
+          <h2 className="text-sm font-bold">Invite Platform User</h2>
+          <form onSubmit={handleInvite} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Full Name</label>
+              <input required value={invName} onChange={(e) => setInvName(e.target.value)} placeholder="e.g. Priya Nair" className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Work Email</label>
+              <input required type="email" value={invEmail} onChange={(e) => setInvEmail(e.target.value)} placeholder="priya@gwc.internal" className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Assigned Role</label>
+              <select value={invRole} onChange={(e) => setInvRole(e.target.value)} className="mt-1 w-full px-2.5 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]">
+                <option value="Order Manager">Order Manager</option>
+                <option value="Inventory Manager">Inventory Manager</option>
+                <option value="Buyer / Procurement User">Buyer / Procurement User</option>
+                <option value="Logistics Lead">Logistics Lead</option>
+                <option value="Auditor">Auditor</option>
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm">Create Grant</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowInvite(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card depth={1} className="flex flex-col gap-3">
@@ -77,17 +149,31 @@ export const AdminView: React.FC = () => {
             <h2 className="text-sm font-bold text-[var(--text-primary)]">Active DoA Policy Rules ({data.policies.length})</h2>
           </div>
           <div className="max-h-64 overflow-y-auto flex flex-col gap-2">
-            {data.policies.map((pol) => (
-              <div key={pol.rule_id} className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs flex items-center justify-between">
-                <div>
-                  <span className="font-bold text-[var(--text-primary)]">{pol.action}</span>
-                  <span className="text-[var(--text-muted)] ml-2">Role: {pol.approver_role}</span>
+            {data.policies.map((pol) => {
+              const isAct = String(pol.active).toLowerCase() === 'true';
+              return (
+                <div key={pol.rule_id} className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-[var(--text-primary)]">{pol.action}</span>
+                    <span className="text-[var(--text-muted)] ml-2">Role: {pol.approver_role}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-semibold text-[var(--brand-purple)]">
+                      Limit: ₹{(Number(pol.limit_amount || 0) / 100000).toFixed(1)}L
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePolicy(pol.rule_id, isAct)}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                        isAct ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {isAct ? 'ACTIVE' : 'PAUSED'}
+                    </button>
+                  </div>
                 </div>
-                <span className="font-mono font-semibold text-[var(--brand-purple)]">
-                  Limit: ₹{(Number(pol.limit_amount || 0) / 100000).toFixed(1)}L
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </Card>
       </div>

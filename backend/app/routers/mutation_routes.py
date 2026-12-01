@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+import json
+import threading
+from typing import Any, Dict, Iterator
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+
+from app.middleware.context import HttpError, assert_permission
+from app.routers.read_routes import ScopedDeps, get_scoped_deps
+
+
+router = APIRouter(prefix="/api/v1")
+
+
+@dataclass
+class _RefCountedLock:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    waiters: int = 0
+
+
+_locks_guard = threading.Lock()
+_entity_locks: Dict[str, _RefCountedLock] = {}
+
+
+@contextmanager
+def _acquire_entity_lock(lock_key: str) -> Iterator[None]:
+    with _locks_guard:
+        entry = _entity_locks.get(lock_key)
+        if entry is None:
+            entry = _RefCountedLock()
+            _entity_locks[lock_key] = entry
+        entry.waiters += 1
+    entry.lock.acquire()
+    try:
+        yield
+    finally:
+        entry.lock.release()
+        with _locks_guard:
+            entry.waiters -= 1
+            if entry.waiters == 0 and _entity_locks.get(lock_key) is entry:
+                _entity_locks.pop(lock_key, None)
+
+
+async def _read_json_body(request: Request) -> Dict[str, Any]:
+    raw = (await request.body()).decode("utf-8").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise HttpError(400, "INVALID_JSON", "Request body must be a JSON object.")
+        return parsed
+    except HttpError:
+        raise
+    except Exception:
+        raise HttpError(400, "INVALID_JSON", "Request body must be valid JSON.")
+
+
+# Orders
+@router.post("/orders", status_code=201)
+async def create_order(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "order.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    payload = {**body, "idempotencyKey": idem_key}
+    if idem_key:
+        lock_key = f"order:{deps.ctx.tenant_id}:{deps.ctx.user_id}:{idem_key}"
+        with _acquire_entity_lock(lock_key):
+            created = deps.service.create_order(payload, deps.ctx)
+    else:
+        created = deps.service.create_order(payload, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/orders/{order_id}/validate")
+def validate_order(order_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "order.validate")
+    updated = deps.service.validate_order(order_id, deps.ctx)
+    return {"ok": True, "data": updated}
+
+
+# Inventory Transfers
+@router.post("/inventory/transfers", status_code=201)
+async def create_transfer(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.transfer.propose")
+    body = await _read_json_body(request)
+    created = deps.service.create_transfer_proposal(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/inventory/transfers/{transfer_id}/request-execution")
+def request_transfer_execution(transfer_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.transfer.execution.request")
+    updated = deps.service.request_transfer_execution(transfer_id, deps.ctx)
+    return {"ok": True, "data": updated}
+
+
+# Procurement
+@router.post("/procurement/rfqs", status_code=201)
+async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.create")
+    body = await _read_json_body(request)
+    created = deps.service.create_rfq(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/procurement/awards", status_code=201)
+async def create_award(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "supplier.award.approve")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    rfq_id = str(body.get("rfqId") or "")
+    with _acquire_entity_lock(f"award:{deps.ctx.tenant_id}:{rfq_id}"):
+        created = deps.service.create_award_decision({**body, "idempotencyKey": idem_key}, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/procurement/purchase-orders/{po_id}/approve")
+def approve_purchase_order(po_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "purchase_order.draft.approve")
+    return {"ok": True, "data": deps.service.approve_purchase_order(po_id, deps.ctx)}
+
+
+# Approvals & Delegations
+@router.post("/approvals/{approval_id}/decisions")
+async def decide_approval(
+    approval_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "approval.decide")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key") or body.get("idempotencyKey")
+    raw_ver = body.get("expectedVersion")
+    expected_version = int(raw_ver) if isinstance(raw_ver, (int, float)) or (isinstance(raw_ver, str) and raw_ver.isdigit()) else -1
+
+    with _acquire_entity_lock(f"approval:{deps.ctx.tenant_id}:{approval_id}"):
+        result = deps.service.decide_approval(
+            approval_id,
+            {
+                "decision": body.get("decision"),
+                "reason": body.get("reason") or "",
+                "expectedVersion": expected_version,
+                "idempotencyKey": idem_key,
+            },
+            deps.ctx,
+        )
+    return {"ok": True, "data": result}
+
+
+@router.post("/approvals/delegations", status_code=201)
+async def create_delegation(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "approval.delegate")
+    body = await _read_json_body(request)
+    created = deps.service.create_delegation(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.delete("/approvals/delegations/{delegation_id}")
+def revoke_delegation(delegation_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "approval.delegate")
+    return {"ok": True, "data": deps.service.revoke_delegation(delegation_id, deps.ctx)}
+
+
+# Inbound
+@router.post("/inbound/receipts", status_code=201)
+async def record_receipt(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.record")
+    body = await _read_json_body(request)
+    created = deps.service.record_receipt(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/inbound/receipts/{grn_id}/qms-release")
+def release_quarantine(
+    grn_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "quality_handoff.request")
+    idem_key = request.headers.get("idempotency-key")
+    with _acquire_entity_lock(f"qms:{deps.ctx.tenant_id}:{grn_id}"):
+        result = deps.service.release_quarantine(grn_id, deps.ctx, idem_key)
+    return {"ok": True, "data": result}
+
+
+# Logistics
+@router.post("/logistics/shipments/{shipment_id}/approve-booking")
+def approve_shipment_booking(shipment_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "shipment.booking.approve")
+    return {"ok": True, "data": deps.service.approve_shipment_booking(shipment_id, deps.ctx)}
+
+
+# Exceptions & Agent Operations
+@router.post("/exceptions/{exception_id}/resolve")
+async def resolve_exception(
+    exception_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "exception.resolve")
+    body = await _read_json_body(request)
+    reason = str(body.get("reason") or "")
+    return {"ok": True, "data": deps.service.resolve_exception(exception_id, reason, deps.ctx)}
+
+
+@router.post("/agent-operations/runs/{task_id}/retry")
+def retry_agent_task(task_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "agent.retry.technical")
+    return {"ok": True, "data": deps.service.retry_agent_task(task_id, deps.ctx)}
+
+
+# Admin
+@router.post("/admin/users", status_code=201)
+async def invite_user(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "user.invite")
+    body = await _read_json_body(request)
+    created = deps.service.invite_user(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/admin/roles/assign")
+async def assign_user_role(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "role.assign")
+    body = await _read_json_body(request)
+    return {
+        "ok": True,
+        "data": deps.service.assign_user_role(
+            str(body.get("userId") or ""),
+            str(body.get("role") or ""),
+            deps.ctx,
+        ),
+    }
+
+
+@router.patch("/admin/policies/{rule_id}")
+async def update_policy_rule(
+    rule_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "policy.manage")
+    body = await _read_json_body(request)
+    return {"ok": True, "data": deps.service.update_policy_rule(rule_id, body, deps.ctx)}

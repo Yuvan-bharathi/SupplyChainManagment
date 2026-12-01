@@ -1,0 +1,692 @@
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, TypeVar
+
+from app.data.csv_parser import CsvRow, parse_csv_text
+from app.data.persistence_store import (
+    PersistenceStore,
+    ScopedIdempotencyRecord,
+    SeedRowItem,
+    SeedTablePayload,
+    StagedAuditEntry,
+    StagedIdempotencySave,
+    StagedRowMutation,
+    TableMetaRecord,
+    TransactionBatch,
+    build_scoped_idempotency_key,
+)
+
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class TransactionActor:
+    tenant_id: str
+    plant_id: Optional[str]
+    user_id: str
+    role: str
+
+
+class StoreTransaction:
+    """Transaction staging API passed into RelationalDataStore.run_transaction callbacks."""
+
+    def __init__(
+        self,
+        store: "RelationalDataStore",
+        actor: TransactionActor,
+        action: str,
+        now_iso: str,
+    ) -> None:
+        self._store = store
+        self._actor = actor
+        self._action = action
+        self._now_iso = now_iso
+        self.staged_mutations: List[StagedRowMutation] = []
+        self.staged_mutation_map: Dict[str, StagedRowMutation] = {}
+        self.staged_versions: Dict[str, int] = {}
+        self.staged_idempotency: List[StagedIdempotencySave] = []
+        self.staged_audit: List[StagedAuditEntry] = []
+        self.after_commit_hooks: List[Callable[[], None]] = []
+        self._seq_alloc: Dict[str, int] = {}
+
+    def upsert(
+        self,
+        table_name: str,
+        next_row: CsvRow,
+        before_row: Optional[CsvRow] = None,
+        *,
+        use_live_lookup: bool = True,
+    ) -> None:
+        cloned_next: CsvRow = dict(next_row)
+        next_seq = self._seq_alloc.get(
+            table_name,
+            self._store._next_seq_by_table.get(table_name, len(self._store.get_table(table_name))),
+        )
+        pk_id = self._store._resolve_primary_key(table_name, cloned_next, next_seq)
+        key = f"{table_name}:{pk_id}"
+
+        if before_row is not None:
+            existing_row = before_row
+        elif use_live_lookup:
+            existing_row = self._store._row_ref_by_key.get(key)
+        else:
+            existing_row = None
+
+        existing_seq = self._store._row_seq_by_key.get(key)
+        is_insert = existing_row is None and key not in self.staged_mutation_map
+
+        if existing_seq is not None:
+            seq_order = existing_seq
+        elif key in self.staged_mutation_map:
+            seq_order = self.staged_mutation_map[key].seq_order
+        else:
+            seq_order = next_seq
+            self._seq_alloc[table_name] = next_seq + 1
+
+        before_copy = dict(existing_row) if existing_row is not None else None
+        mutation = StagedRowMutation(
+            table_name=table_name,
+            pk_id=pk_id,
+            seq_order=seq_order,
+            is_insert=is_insert,
+            before_row=before_copy,
+            after_row=cloned_next,
+        )
+        self.staged_mutation_map[key] = mutation
+        self.staged_mutations.append(mutation)
+        self.staged_audit.append(
+            StagedAuditEntry(
+                tenant_id=self._actor.tenant_id,
+                plant_id=cloned_next.get("plant_id") or self._actor.plant_id,
+                actor_user_id=self._actor.user_id,
+                actor_role=self._actor.role,
+                action=self._action,
+                table_name=table_name,
+                pk_id=pk_id,
+                before_row=before_copy,
+                after_row=cloned_next,
+                created_at=self._now_iso,
+            )
+        )
+
+    def set_version(self, entity_key: str, version: int) -> int:
+        self.staged_versions[entity_key] = version
+        return version
+
+    def bump_version(self, entity_key: str) -> int:
+        cur = self.staged_versions.get(entity_key, self._store.versions.get(entity_key, 1))
+        nxt = cur + 1
+        self.staged_versions[entity_key] = nxt
+        return nxt
+
+    def save_idempotency(
+        self,
+        *,
+        raw_key: str,
+        operation: str,
+        target_id: str,
+        request_hash: str,
+        status_code: int,
+        response: Any,
+    ) -> None:
+        scoped_key = build_scoped_idempotency_key(
+            self._actor.tenant_id,
+            self._actor.user_id,
+            operation,
+            target_id,
+            raw_key,
+        )
+        self.staged_idempotency.append(
+            StagedIdempotencySave(
+                scoped_key=scoped_key,
+                raw_key=raw_key,
+                tenant_id=self._actor.tenant_id,
+                user_id=self._actor.user_id,
+                operation=operation,
+                target_id=target_id,
+                request_hash=request_hash,
+                status_code=status_code,
+                response_value=response,
+                response_json=json.dumps(response),
+                created_at=self._now_iso,
+            )
+        )
+
+    def on_after_commit(self, hook: Callable[[], None]) -> None:
+        self.after_commit_hooks.append(hook)
+
+
+class RelationalDataStore:
+    """
+    In-memory indexed view backed by durable SQLite WAL PersistenceStore.
+    Source CSV files are read only once for initial seeding and never mutated.
+    """
+
+    def __init__(
+        self,
+        dataset_dir: Optional[str | Path] = None,
+        db_path: Optional[str | Path] = None,
+    ) -> None:
+        default_dataset = (
+            Path(__file__).resolve().parents[3]
+            / "supply_chain_agent_data_v1_2_1_aligned"
+            / "supply_chain_agent_data_v1_2_1"
+        )
+        resolved_dataset = dataset_dir if dataset_dir is not None else (os.environ.get("DATASET_DIR") or str(default_dataset))
+        self.dataset_dir = str(resolved_dataset)
+        self.persistence = PersistenceStore(db_path)
+        self._write_lock = threading.RLock()
+
+        self.tables: Dict[str, List[CsvRow]] = {}
+        self.table_meta: Dict[str, TableMetaRecord] = {}
+        self._pk_columns: Dict[str, str] = {}
+        self._row_seq_by_key: Dict[str, int] = {}
+        self._row_ref_by_key: Dict[str, CsvRow] = {}
+        self._next_seq_by_table: Dict[str, int] = {}
+
+        # Primary-key and foreign-key indexes
+        self.customers_by_id: Dict[str, CsvRow] = {}
+        self.customer_terms_by_customer_id: Dict[str, CsvRow] = {}
+        self.products_by_id: Dict[str, CsvRow] = {}
+        self.materials_by_id: Dict[str, CsvRow] = {}
+        self.suppliers_by_id: Dict[str, CsvRow] = {}
+        self.carriers_by_id: Dict[str, CsvRow] = {}
+        self.users_by_id: Dict[str, CsvRow] = {}
+        self.user_plants_by_user_id: Dict[str, List[str]] = {}
+        self.user_plants_by_user_tenant: Dict[str, List[str]] = {}
+        self.agents_by_id: Dict[str, CsvRow] = {}
+        self.plants_by_id: Dict[str, CsvRow] = {}
+        self.plants_by_tenant_plant: Dict[str, CsvRow] = {}
+        self.work_centers_by_id: Dict[str, CsvRow] = {}
+        self.boms_by_id: Dict[str, CsvRow] = {}
+        self.boms_by_product_id: Dict[str, List[CsvRow]] = {}
+        self.bom_items_by_bom_id: Dict[str, List[CsvRow]] = {}
+
+        # Order domain indexes
+        self.orders_by_id: Dict[str, CsvRow] = {}
+        self.order_items_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.finance_checks_by_order_id: Dict[str, CsvRow] = {}
+        self.finance_requests_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.feasibility_plans_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.plan_steps_by_plan_id: Dict[str, List[CsvRow]] = {}
+        self.promise_checks_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.fulfilment_schedules_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.order_status_history_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.order_changes_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.production_orders_by_order_id: Dict[str, List[CsvRow]] = {}
+
+        # Workflow & telemetry indexes
+        self.workflows_by_id: Dict[str, CsvRow] = {}
+        self.workflows_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.workflow_tasks_by_workflow_id: Dict[str, List[CsvRow]] = {}
+        self.workflow_events_by_workflow_id: Dict[str, List[CsvRow]] = {}
+        self.workflow_exceptions_by_workflow_id: Dict[str, List[CsvRow]] = {}
+        self.workflow_exceptions_by_id: Dict[str, CsvRow] = {}
+        self.tool_executions_by_task_id: Dict[str, List[CsvRow]] = {}
+        self.llm_calls_by_task_id: Dict[str, List[CsvRow]] = {}
+        self.grounding_checks_by_task_id: Dict[str, CsvRow] = {}
+        self.inbound_messages_by_workflow_id: Dict[str, List[CsvRow]] = {}
+        self.outbound_messages_by_workflow_id: Dict[str, List[CsvRow]] = {}
+        self.reservations_by_order_id: Dict[str, List[CsvRow]] = {}
+
+        # Inventory indexes
+        self.material_policies_by_key: Dict[str, CsvRow] = {}
+        self.material_lots_by_material_id: Dict[str, List[CsvRow]] = {}
+        self.shortages_by_id: Dict[str, CsvRow] = {}
+        self.shortage_impacts_by_alert_id: Dict[str, List[CsvRow]] = {}
+        self.shortage_impacts_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.transfers_by_id: Dict[str, CsvRow] = {}
+
+        # Procurement indexes
+        self.rfqs_by_id: Dict[str, CsvRow] = {}
+        self.rfq_suppliers_by_rfq_id: Dict[str, List[CsvRow]] = {}
+        self.quotes_by_rfq_id: Dict[str, List[CsvRow]] = {}
+        self.awards_by_rfq_id: Dict[str, List[CsvRow]] = {}
+        self.po_by_id: Dict[str, CsvRow] = {}
+        self.po_lines_by_po_id: Dict[str, List[CsvRow]] = {}
+        self.scorecards_by_supplier_id: Dict[str, List[CsvRow]] = {}
+        self.risks_by_supplier_id: Dict[str, List[CsvRow]] = {}
+
+        # Approvals indexes
+        self.approvals_by_id: Dict[str, CsvRow] = {}
+        self.approval_steps_by_approval_id: Dict[str, List[CsvRow]] = {}
+        self.approvals_by_subject_id: Dict[str, List[CsvRow]] = {}
+
+        # Inbound & Logistics indexes
+        self.asns_by_id: Dict[str, CsvRow] = {}
+        self.asn_lines_by_asn_id: Dict[str, List[CsvRow]] = {}
+        self.grns_by_id: Dict[str, CsvRow] = {}
+        self.grn_lines_by_grn_id: Dict[str, List[CsvRow]] = {}
+        self.qc_by_grn_line_id: Dict[str, CsvRow] = {}
+        self.shipments_by_id: Dict[str, CsvRow] = {}
+        self.shipments_by_order_id: Dict[str, List[CsvRow]] = {}
+        self.packages_by_shipment_id: Dict[str, List[CsvRow]] = {}
+        self.tracking_by_shipment_id: Dict[str, List[CsvRow]] = {}
+        self.eway_by_shipment_id: Dict[str, CsvRow] = {}
+        self.pod_by_shipment_id: Dict[str, CsvRow] = {}
+        self.pod_by_id: Dict[str, CsvRow] = {}
+
+        # Concurrency versions & scoped idempotency
+        self.versions: Dict[str, int] = {}
+        self.idempotency_store: Dict[str, ScopedIdempotencyRecord] = {}
+        self.load_duration_ms: int = 0
+
+    @staticmethod
+    def push_group(target_map: Dict[str, List[CsvRow]], key: str, row: CsvRow) -> None:
+        if not key:
+            return
+        bucket = target_map.get(key)
+        if bucket is None:
+            bucket = []
+            target_map[key] = bucket
+        bucket.append(row)
+
+    def _resolve_primary_key(self, table_name: str, row: CsvRow, seq_order: int) -> str:
+        if table_name == "user_plants":
+            return f"{row.get('user_id', '')}:{row.get('tenant_id', '')}:{row.get('plant_id', '')}"
+        if table_name == "plants":
+            return row.get("plant_id") or row.get("name") or str(seq_order)
+        pk_col = self._pk_columns.get(table_name)
+        if pk_col and row.get(pk_col):
+            return row[pk_col]
+        return str(seq_order)
+
+    def load_all(self) -> None:
+        start = time.perf_counter()
+
+        if not self.persistence.is_seeded():
+            dataset_path = Path(self.dataset_dir)
+            if not dataset_path.exists():
+                raise FileNotFoundError(f"Dataset directory not found: {self.dataset_dir}")
+
+            files = sorted(f for f in dataset_path.iterdir() if f.is_file() and f.name.endswith(".csv"))
+            seed_payload: List[SeedTablePayload] = []
+            initial_versions: List[tuple[str, int, str]] = []
+            now = datetime.now(timezone.utc).isoformat()
+
+            for file_path in files:
+                table_name = file_path.stem
+                raw = file_path.read_text(encoding="utf-8")
+                parsed = parse_csv_text(raw)
+                pk_col = parsed.columns[0] if parsed.columns else "id"
+                self._pk_columns[table_name] = pk_col
+
+                seed_rows: List[SeedRowItem] = []
+                for idx, row in enumerate(parsed.rows):
+                    pk_id = self._resolve_primary_key(table_name, row, idx)
+                    if table_name == "customer_orders" and row.get("order_id"):
+                        initial_versions.append((f"order:{row['order_id']}", 1, now))
+                    elif table_name == "approval_requests" and row.get("approval_id"):
+                        initial_versions.append((f"approval:{row['approval_id']}", 1, now))
+                    elif table_name == "transfer_proposals" and row.get("transfer_id"):
+                        initial_versions.append((f"transfer:{row['transfer_id']}", 1, now))
+                    seed_rows.append(SeedRowItem(pk_id=pk_id, seq_order=idx, row=row))
+
+                seed_payload.append(
+                    SeedTablePayload(
+                        table_name=table_name,
+                        pk_column=pk_col,
+                        columns=parsed.columns,
+                        rows=seed_rows,
+                    )
+                )
+
+            self.persistence.seed_initial_dataset(seed_payload, initial_versions)
+
+        loaded = self.persistence.load_all_state()
+        self.tables = loaded.tables
+        self.table_meta = loaded.table_meta
+        self._pk_columns = loaded.pk_columns
+        self.versions = loaded.versions
+        self.idempotency_store = loaded.idempotency
+
+        self._build_indexes()
+        self.load_duration_ms = round((time.perf_counter() - start) * 1000)
+
+    def get_table(self, name: str) -> List[CsvRow]:
+        rows = self.tables.get(name)
+        if rows is None:
+            rows = []
+            self.tables[name] = rows
+        return rows
+
+    def get_version(self, entity_key: str) -> int:
+        return self.versions.get(entity_key, 1)
+
+    def run_transaction(
+        self,
+        actor: TransactionActor,
+        action: str,
+        fn: Callable[[StoreTransaction], T],
+    ) -> T:
+        """
+        Executes a multi-table mutation atomically inside SQLite WAL (BEGIN IMMEDIATE ... COMMIT)
+        under a datastore-level RLock so sequence allocation, commit, and in-memory index
+        updates are serialized without deadlocking nested calls.
+        """
+        with self._write_lock:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            tx = StoreTransaction(self, actor, action, now_iso)
+            result = fn(tx)
+
+            version_updates = [(k, v, now_iso) for k, v in tx.staged_versions.items()]
+            if tx.staged_mutations or version_updates or tx.staged_idempotency:
+                self.persistence.commit_transaction(
+                    TransactionBatch(
+                        row_mutations=tx.staged_mutations,
+                        version_updates=version_updates,
+                        idempotency_saves=tx.staged_idempotency,
+                        audit_entries=tx.staged_audit,
+                    )
+                )
+
+            # Apply committed state into memory & indexes strictly AFTER SQLite COMMIT succeeded
+            for mut in tx.staged_mutations:
+                key = f"{mut.table_name}:{mut.pk_id}"
+                existing_ref = self._row_ref_by_key.get(key)
+                if existing_ref is not None:
+                    existing_ref.clear()
+                    existing_ref.update(mut.after_row)
+                else:
+                    live_row = dict(mut.after_row)
+                    arr = self.get_table(mut.table_name)
+                    arr.append(live_row)
+                    self._row_ref_by_key[key] = live_row
+                    self._row_seq_by_key[key] = mut.seq_order
+                    self._next_seq_by_table[mut.table_name] = max(
+                        self._next_seq_by_table.get(mut.table_name, 0),
+                        mut.seq_order + 1,
+                    )
+                    meta = self.table_meta.get(mut.table_name)
+                    if meta is not None:
+                        self.table_meta[mut.table_name] = TableMetaRecord(
+                            name=meta.name,
+                            row_count=len(arr),
+                            columns=meta.columns,
+                        )
+
+            for k, v in tx.staged_versions.items():
+                self.versions[k] = v
+
+            for idem in tx.staged_idempotency:
+                self.idempotency_store[idem.scoped_key] = ScopedIdempotencyRecord(
+                    scoped_key=idem.scoped_key,
+                    raw_key=idem.raw_key,
+                    tenant_id=idem.tenant_id,
+                    user_id=idem.user_id,
+                    operation=idem.operation,
+                    target_id=idem.target_id,
+                    request_hash=idem.request_hash,
+                    status_code=idem.status_code,
+                    response_value=idem.response_value,
+                    created_at=idem.created_at,
+                )
+
+            for hook in tx.after_commit_hooks:
+                hook()
+
+            return result
+
+    def get_user_plants(self, user_id: str, tenant_id: str) -> List[str]:
+        return list(self.user_plants_by_user_tenant.get(f"{user_id}:{tenant_id}", []))
+
+    def get_material_policy(self, tenant_id: str, plant_id: str, material_id: str) -> Optional[CsvRow]:
+        return self.material_policies_by_key.get(f"{tenant_id}:{plant_id}:{material_id}")
+
+    def get_plant(self, plant_id: str, tenant_id: Optional[str] = None) -> Optional[CsvRow]:
+        if tenant_id is not None:
+            return self.plants_by_tenant_plant.get(f"{tenant_id}:{plant_id}")
+        return self.plants_by_id.get(plant_id)
+
+    def get_live_row(self, table_name: str, pk_id: str) -> Optional[CsvRow]:
+        return self._row_ref_by_key.get(f"{table_name}:{pk_id}")
+
+    def close(self) -> None:
+        self.persistence.close()
+
+    def _clear_indexes(self) -> None:
+        self._row_seq_by_key.clear()
+        self._row_ref_by_key.clear()
+        self._next_seq_by_table.clear()
+        self.customers_by_id.clear()
+        self.customer_terms_by_customer_id.clear()
+        self.products_by_id.clear()
+        self.materials_by_id.clear()
+        self.suppliers_by_id.clear()
+        self.carriers_by_id.clear()
+        self.users_by_id.clear()
+        self.user_plants_by_user_id.clear()
+        self.user_plants_by_user_tenant.clear()
+        self.agents_by_id.clear()
+        self.plants_by_id.clear()
+        self.plants_by_tenant_plant.clear()
+        self.work_centers_by_id.clear()
+        self.boms_by_id.clear()
+        self.boms_by_product_id.clear()
+        self.bom_items_by_bom_id.clear()
+        self.orders_by_id.clear()
+        self.order_items_by_order_id.clear()
+        self.finance_checks_by_order_id.clear()
+        self.finance_requests_by_order_id.clear()
+        self.feasibility_plans_by_order_id.clear()
+        self.plan_steps_by_plan_id.clear()
+        self.promise_checks_by_order_id.clear()
+        self.fulfilment_schedules_by_order_id.clear()
+        self.order_status_history_by_order_id.clear()
+        self.order_changes_by_order_id.clear()
+        self.production_orders_by_order_id.clear()
+        self.workflows_by_id.clear()
+        self.workflows_by_order_id.clear()
+        self.workflow_tasks_by_workflow_id.clear()
+        self.workflow_events_by_workflow_id.clear()
+        self.workflow_exceptions_by_workflow_id.clear()
+        self.workflow_exceptions_by_id.clear()
+        self.tool_executions_by_task_id.clear()
+        self.llm_calls_by_task_id.clear()
+        self.grounding_checks_by_task_id.clear()
+        self.inbound_messages_by_workflow_id.clear()
+        self.outbound_messages_by_workflow_id.clear()
+        self.reservations_by_order_id.clear()
+        self.material_policies_by_key.clear()
+        self.material_lots_by_material_id.clear()
+        self.shortages_by_id.clear()
+        self.shortage_impacts_by_alert_id.clear()
+        self.shortage_impacts_by_order_id.clear()
+        self.transfers_by_id.clear()
+        self.rfqs_by_id.clear()
+        self.rfq_suppliers_by_rfq_id.clear()
+        self.quotes_by_rfq_id.clear()
+        self.awards_by_rfq_id.clear()
+        self.po_by_id.clear()
+        self.po_lines_by_po_id.clear()
+        self.scorecards_by_supplier_id.clear()
+        self.risks_by_supplier_id.clear()
+        self.approvals_by_id.clear()
+        self.approval_steps_by_approval_id.clear()
+        self.approvals_by_subject_id.clear()
+        self.asns_by_id.clear()
+        self.asn_lines_by_asn_id.clear()
+        self.grns_by_id.clear()
+        self.grn_lines_by_grn_id.clear()
+        self.qc_by_grn_line_id.clear()
+        self.shipments_by_id.clear()
+        self.shipments_by_order_id.clear()
+        self.packages_by_shipment_id.clear()
+        self.tracking_by_shipment_id.clear()
+        self.eway_by_shipment_id.clear()
+        self.pod_by_shipment_id.clear()
+        self.pod_by_id.clear()
+
+    def _build_indexes(self) -> None:
+        self._clear_indexes()
+
+        for table_name, rows in self.tables.items():
+            for idx, row in enumerate(rows):
+                pk_id = self._resolve_primary_key(table_name, row, idx)
+                key = f"{table_name}:{pk_id}"
+                self._row_seq_by_key[key] = idx
+                self._row_ref_by_key[key] = row
+            self._next_seq_by_table[table_name] = len(rows)
+
+        for r in self.get_table("customers"):
+            self.customers_by_id[r["customer_id"]] = r
+        for r in self.get_table("customer_terms"):
+            self.customer_terms_by_customer_id[r["customer_id"]] = r
+        for r in self.get_table("products"):
+            self.products_by_id[r["product_id"]] = r
+        for r in self.get_table("materials"):
+            self.materials_by_id[r["material_id"]] = r
+        for r in self.get_table("suppliers"):
+            self.suppliers_by_id[r["supplier_id"]] = r
+        for r in self.get_table("carriers"):
+            self.carriers_by_id[r["carrier_id"]] = r
+        for r in self.get_table("users_and_roles"):
+            self.users_by_id[r["user_id"]] = r
+
+        for r in self.get_table("user_plants"):
+            uid = r.get("user_id", "")
+            pid = r.get("plant_id", "")
+            tid = r.get("tenant_id", "")
+            u_list = self.user_plants_by_user_id.setdefault(uid, [])
+            if pid and pid not in u_list:
+                u_list.append(pid)
+            ut_list = self.user_plants_by_user_tenant.setdefault(f"{uid}:{tid}", [])
+            if pid and pid not in ut_list:
+                ut_list.append(pid)
+
+        for r in self.get_table("agents"):
+            self.agents_by_id[r["agent_id"]] = r
+        for r in self.get_table("plants"):
+            self.plants_by_id[r["plant_id"]] = r
+            self.plants_by_tenant_plant[f"{r.get('tenant_id', '')}:{r['plant_id']}"] = r
+        for r in self.get_table("work_centers"):
+            self.work_centers_by_id[r["work_center_id"]] = r
+        for r in self.get_table("bill_of_materials"):
+            self.boms_by_id[r["bom_id"]] = r
+            self.push_group(self.boms_by_product_id, r["product_id"], r)
+        for r in self.get_table("bom_items"):
+            self.push_group(self.bom_items_by_bom_id, r["bom_id"], r)
+
+        # Orders
+        for r in self.get_table("customer_orders"):
+            oid = r["order_id"]
+            self.orders_by_id[oid] = r
+            self.versions.setdefault(f"order:{oid}", 1)
+        for r in self.get_table("customer_order_items"):
+            self.push_group(self.order_items_by_order_id, r["order_id"], r)
+        for r in self.get_table("finance_checks"):
+            self.finance_checks_by_order_id[r["order_id"]] = r
+        for r in self.get_table("finance_requests"):
+            self.push_group(self.finance_requests_by_order_id, r["order_id"], r)
+        for r in self.get_table("feasibility_plans"):
+            self.push_group(self.feasibility_plans_by_order_id, r["order_id"], r)
+        for r in self.get_table("plan_steps"):
+            self.push_group(self.plan_steps_by_plan_id, r["plan_id"], r)
+        for r in self.get_table("promise_checks"):
+            self.push_group(self.promise_checks_by_order_id, r["order_id"], r)
+        for r in self.get_table("order_fulfilment_schedules"):
+            self.push_group(self.fulfilment_schedules_by_order_id, r["order_id"], r)
+        for r in self.get_table("order_status_history"):
+            self.push_group(self.order_status_history_by_order_id, r["order_id"], r)
+        for r in self.get_table("order_changes"):
+            self.push_group(self.order_changes_by_order_id, r["order_id"], r)
+        for r in self.get_table("production_work_orders"):
+            self.push_group(self.production_orders_by_order_id, r["order_id"], r)
+
+        # Workflows & Telemetry
+        for r in self.get_table("workflows"):
+            self.workflows_by_id[r["workflow_id"]] = r
+            self.push_group(self.workflows_by_order_id, r["order_id"], r)
+        for r in self.get_table("workflow_tasks"):
+            self.push_group(self.workflow_tasks_by_workflow_id, r["workflow_id"], r)
+        for r in self.get_table("workflow_events"):
+            self.push_group(self.workflow_events_by_workflow_id, r["workflow_id"], r)
+        for r in self.get_table("workflow_exceptions"):
+            self.workflow_exceptions_by_id[r["exception_id"]] = r
+            self.push_group(self.workflow_exceptions_by_workflow_id, r["workflow_id"], r)
+        for r in self.get_table("agent_tool_executions"):
+            self.push_group(self.tool_executions_by_task_id, r["task_id"], r)
+        for r in self.get_table("llm_calls"):
+            self.push_group(self.llm_calls_by_task_id, r["task_id"], r)
+        for r in self.get_table("grounding_checks"):
+            self.grounding_checks_by_task_id[r["task_id"]] = r
+        for r in self.get_table("inbound_messages"):
+            self.push_group(self.inbound_messages_by_workflow_id, r["workflow_id"], r)
+        for r in self.get_table("outbound_messages"):
+            self.push_group(self.outbound_messages_by_workflow_id, r["workflow_id"], r)
+        for r in self.get_table("stock_reservations"):
+            self.push_group(self.reservations_by_order_id, r["order_id"], r)
+
+        # Inventory
+        for r in self.get_table("material_policies"):
+            self.material_policies_by_key[f"{r.get('tenant_id', '')}:{r['plant_id']}:{r['material_id']}"] = r
+        for r in self.get_table("material_lots"):
+            self.push_group(self.material_lots_by_material_id, r["material_id"], r)
+        for r in self.get_table("shortage_alerts"):
+            self.shortages_by_id[r["alert_id"]] = r
+        for r in self.get_table("shortage_impacts"):
+            self.push_group(self.shortage_impacts_by_alert_id, r["alert_id"], r)
+            self.push_group(self.shortage_impacts_by_order_id, r["customer_order_id"], r)
+        for r in self.get_table("transfer_proposals"):
+            tid = r["transfer_id"]
+            self.transfers_by_id[tid] = r
+            self.versions.setdefault(f"transfer:{tid}", 1)
+
+        # Procurement
+        for r in self.get_table("rfqs"):
+            self.rfqs_by_id[r["rfq_id"]] = r
+        for r in self.get_table("rfq_suppliers"):
+            self.push_group(self.rfq_suppliers_by_rfq_id, r["rfq_id"], r)
+        for r in self.get_table("supplier_quotes"):
+            self.push_group(self.quotes_by_rfq_id, r["rfq_id"], r)
+        for r in self.get_table("award_decisions"):
+            self.push_group(self.awards_by_rfq_id, r["rfq_id"], r)
+        for r in self.get_table("purchase_orders"):
+            self.po_by_id[r["po_id"]] = r
+        for r in self.get_table("purchase_order_lines"):
+            self.push_group(self.po_lines_by_po_id, r["po_id"], r)
+        for r in self.get_table("supplier_scorecards"):
+            self.push_group(self.scorecards_by_supplier_id, r["supplier_id"], r)
+        for r in self.get_table("supplier_risk_assessments"):
+            self.push_group(self.risks_by_supplier_id, r["supplier_id"], r)
+
+        # Approvals
+        for r in self.get_table("approval_requests"):
+            aid = r["approval_id"]
+            self.approvals_by_id[aid] = r
+            self.versions.setdefault(f"approval:{aid}", 1)
+            self.push_group(self.approvals_by_subject_id, r["subject_id"], r)
+        for r in self.get_table("approval_steps"):
+            self.push_group(self.approval_steps_by_approval_id, r["approval_id"], r)
+
+        # Inbound & Logistics
+        for r in self.get_table("asns"):
+            self.asns_by_id[r["asn_id"]] = r
+        for r in self.get_table("asn_lines"):
+            self.push_group(self.asn_lines_by_asn_id, r["asn_id"], r)
+        for r in self.get_table("goods_receipt_notes"):
+            self.grns_by_id[r["grn_id"]] = r
+        for r in self.get_table("grn_lines"):
+            self.push_group(self.grn_lines_by_grn_id, r["grn_id"], r)
+        for r in self.get_table("qc_inspections"):
+            self.qc_by_grn_line_id[r["grn_line_id"]] = r
+        for r in self.get_table("shipments"):
+            self.shipments_by_id[r["shipment_id"]] = r
+            self.push_group(self.shipments_by_order_id, r["order_id"], r)
+        for r in self.get_table("shipment_packages"):
+            self.push_group(self.packages_by_shipment_id, r["shipment_id"], r)
+        for r in self.get_table("tracking_events"):
+            self.push_group(self.tracking_by_shipment_id, r["shipment_id"], r)
+        for r in self.get_table("eway_bills"):
+            self.eway_by_shipment_id[r["shipment_id"]] = r
+        for r in self.get_table("proof_of_delivery"):
+            self.pod_by_shipment_id[r["shipment_id"]] = r
+            self.pod_by_id[r["pod_id"]] = r

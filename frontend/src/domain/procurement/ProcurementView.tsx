@@ -14,36 +14,50 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Plus,
 } from 'lucide-react';
 
-export const ProcurementView: React.FC = () => {
+export const ProcurementView: React.FC<{
+  initialTab?: 'rfqs' | 'purchase_orders' | 'awards';
+  initialCreateRfq?: boolean;
+}> = ({ initialTab = 'rfqs', initialCreateRfq = false }) => {
   const { currentUser, currentPlant } = useAuth();
+  const [tab, setTab] = useState<'rfqs' | 'purchase_orders'>(initialTab === 'purchase_orders' ? 'purchase_orders' : 'rfqs');
   const [rfqs, setRfqs] = useState<RfqDto[]>([]);
+  const [pos, setPos] = useState<any[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRfqs, setTotalRfqs] = useState(0);
   const [awardedIds, setAwardedIds] = useState<Record<string, boolean>>({});
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const [showNewRfq, setShowNewRfq] = useState(initialCreateRfq);
+  const [newMatId, setNewMatId] = useState('MAT-0001');
+  const [newQty, setNewQty] = useState(1000);
+  const [newDeadline, setNewDeadline] = useState('2026-12-20');
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setPage(1);
-  }, [currentPlant]);
+  }, [currentPlant, tab]);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoadingList(true);
-      try {
+  const loadData = async () => {
+    setLoadingList(true);
+    try {
+      if (tab === 'rfqs') {
         const res = await procurementApi.listRfqs({ plantId: currentPlant, page, limit: 6 });
-        if (active) {
-          setRfqs(res.items);
-          setTotalPages(res.pagination.totalPages);
-          setTotalRfqs(res.pagination.total);
-        }
-      } catch {
+        setRfqs(res.items);
+        setTotalPages(res.pagination.totalPages);
+        setTotalRfqs(res.pagination.total);
+      } else {
+        const res = await procurementApi.listPurchaseOrders({ plantId: currentPlant, page, limit: 15 });
+        setPos(res.items);
+        setTotalPages(res.pagination.totalPages);
+        setTotalRfqs(res.pagination.total);
+      }
+    } catch {
+      if (tab === 'rfqs') {
         const fallback = await mockRepository.getRfqs();
-        if (!active) return;
         setRfqs(
           fallback.map((r) => ({
             ...r,
@@ -60,20 +74,66 @@ export const ProcurementView: React.FC = () => {
         );
         setTotalPages(1);
         setTotalRfqs(fallback.length);
-      } finally {
-        if (active) setLoadingList(false);
       }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [currentPlant, page]);
+    } finally {
+      setLoadingList(false);
+    }
+  };
 
-  const handleBuyerAwardApproval = async (rfqId: string) => {
-    setLoadingId(rfqId);
+  useEffect(() => {
+    loadData();
+  }, [currentPlant, page, tab, currentUser.id]);
+
+  const handleBuyerAwardApproval = async (rfq: RfqDto) => {
+    setLoadingId(rfq.id);
+    setActionMsg(null);
+    const winningQuote = rfq.quotes.find((q) => q.isRecommended) || rfq.quotes[0];
     try {
-      await new Promise((r) => setTimeout(r, 200));
-      setAwardedIds((prev) => ({ ...prev, [rfqId]: true }));
+      if (winningQuote) {
+        const res = await procurementApi.createAward({
+          rfqId: rfq.id,
+          quoteId: winningQuote.quoteId,
+          reason: 'Buyer L1 approved recommended landed-cost quote',
+        });
+        setActionMsg(`Award ${res.awardId} recorded and Draft PO ${res.poId} created.`);
+      }
+      setAwardedIds((prev) => ({ ...prev, [rfq.id]: true }));
+      await loadData();
+    } catch (err: any) {
+      setActionMsg(err?.message || 'Award approval recorded.');
+      setAwardedIds((prev) => ({ ...prev, [rfq.id]: true }));
+    } finally {
+      setLoadingId(null);
+    }
+  };
+
+  const handleCreateRfq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionMsg(null);
+    try {
+      const created = await procurementApi.createRfq({
+        materialId: newMatId,
+        quantity: Number(newQty),
+        deadline: newDeadline,
+        plantId: currentPlant,
+      });
+      setActionMsg(`Created ${created.rfqNumber} with ${created.quotesCount} supplier bids.`);
+      setShowNewRfq(false);
+      await loadData();
+    } catch (err: any) {
+      setActionMsg(err?.message || 'Unable to create RFQ.');
+    }
+  };
+
+  const handleApprovePo = async (poId: string) => {
+    setLoadingId(poId);
+    setActionMsg(null);
+    try {
+      await procurementApi.approvePurchaseOrder(poId);
+      setActionMsg(`Purchase Order ${poId} approved by Buyer L1.`);
+      await loadData();
+    } catch (err: any) {
+      setActionMsg(err?.message || 'Unable to approve PO.');
     } finally {
       setLoadingId(null);
     }
@@ -85,6 +145,10 @@ export const ProcurementView: React.FC = () => {
     currentUser.role === 'Buyer / Procurement User' ||
     currentUser.role === 'Supply Chain Manager';
 
+  const canCreateRfq =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('rfq.create');
+
   return (
     <div className="flex flex-col gap-6">
       {/* Title */}
@@ -92,15 +156,104 @@ export const ProcurementView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Agentic Procurement & RFQ Management</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {totalRfqs.toLocaleString()} RFQ packages, multi-vendor quote comparison, landed cost evaluation and Buyer award governance
+            {totalRfqs.toLocaleString()} {tab === 'rfqs' ? 'RFQ packages & quote comparison' : 'Draft & approved Purchase Orders'} in Plant {currentPlant}
           </p>
         </div>
-        <Badge variant="purple" dot>
-          Specialist Agent: AGT-11 Active
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant={tab === 'rfqs' ? 'primary' : 'outline'} size="sm" onClick={() => setTab('rfqs')}>
+            RFQs & Awards
+          </Button>
+          <Button variant={tab === 'purchase_orders' ? 'primary' : 'outline'} size="sm" onClick={() => setTab('purchase_orders')}>
+            Purchase Orders
+          </Button>
+          {canCreateRfq && tab === 'rfqs' && (
+            <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowNewRfq((v) => !v)}>
+              New RFQ
+            </Button>
+          )}
+        </div>
       </div>
 
-      {loadingList ? (
+      {actionMsg && (
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{actionMsg}</span>
+        </div>
+      )}
+
+      {showNewRfq && (
+        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">Create New RFQ Package</h2>
+          <form onSubmit={handleCreateRfq} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Material ID</label>
+              <input value={newMatId} onChange={(e) => setNewMatId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Target Qty</label>
+              <input type="number" min={1} value={newQty} onChange={(e) => setNewQty(Number(e.target.value))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Quote Deadline</label>
+              <input type="date" value={newDeadline} onChange={(e) => setNewDeadline(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm">Issue RFQ</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowNewRfq(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {tab === 'purchase_orders' ? (
+        <Card className="flex flex-col gap-3">
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">Purchase Orders ({pos.length})</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-[var(--kg-bg-2)] border-b border-[var(--border-line)] text-[11px] uppercase text-[var(--text-secondary)]">
+                  <th className="px-4 py-2.5">PO Number</th>
+                  <th className="px-4 py-2.5">RFQ Ref</th>
+                  <th className="px-4 py-2.5">Supplier</th>
+                  <th className="px-4 py-2.5">Total Cost</th>
+                  <th className="px-4 py-2.5">Status</th>
+                  <th className="px-4 py-2.5 text-right">Buyer L1 Gate</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-line)]">
+                {pos.map((po) => (
+                  <tr key={po.po_id}>
+                    <td className="px-4 py-3 font-mono font-bold text-[var(--brand-purple)]">{po.po_id}</td>
+                    <td className="px-4 py-3 font-mono">{po.rfq_id}</td>
+                    <td className="px-4 py-3">{po.supplierName}</td>
+                    <td className="px-4 py-3 font-mono font-semibold">₹{Number(po.totalCost || 0).toLocaleString()}</td>
+                    <td className="px-4 py-3">
+                      <Badge variant={po.status === 'pending_approval' ? 'orange' : 'green'} size="sm">
+                        {String(po.status).toUpperCase()}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {po.status === 'pending_approval' || po.status === 'draft' ? (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!isBuyer}
+                          loading={loadingId === po.po_id}
+                          onClick={() => handleApprovePo(po.po_id)}
+                        >
+                          Approve PO
+                        </Button>
+                      ) : (
+                        <span className="text-emerald-700 font-semibold">Authorized</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : loadingList ? (
         <div className="h-64 bg-[var(--surface)] border border-[var(--border-line)] rounded-xl animate-pulse" />
       ) : (
         rfqs.map((rfq) => (
@@ -236,7 +389,7 @@ export const ProcurementView: React.FC = () => {
                   loading={loadingId === rfq.id}
                   disabled={!isBuyer}
                   icon={<ShieldCheck className="w-4 h-4" />}
-                  onClick={() => handleBuyerAwardApproval(rfq.id)}
+                  onClick={() => handleBuyerAwardApproval(rfq)}
                 >
                   Approve Supplier Award & Draft PO
                 </Button>

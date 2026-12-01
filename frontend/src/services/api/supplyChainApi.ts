@@ -2,11 +2,14 @@ import { apiClient } from './client';
 import type {
   AgentOperationsDto,
   AgentPipelineDto,
+  AnalyticsOverviewDto,
+  ApprovalDelegationDto,
   ApprovalDto,
   AuditTelemetryDto,
   DashboardDto,
   DatasetHealthDto,
   InboundReceiptDto,
+  IntegrationHealthDto,
   InventorySummaryDto,
   OrderDetailDto,
   OrderSummaryDto,
@@ -14,10 +17,14 @@ import type {
   RfqDto,
   ShipmentDto,
   ShortageDto,
+  WorkflowExceptionDto,
 } from './types';
 
 export const systemApi = {
   getDatasetHealth: () => apiClient.get<DatasetHealthDto>('/system/dataset-health'),
+  getNotifications: () => apiClient.get<Array<Record<string, string>>>('/me/notifications'),
+  getWorkspaces: () =>
+    apiClient.get<{ tenantId: string; plants: Array<Record<string, string>>; allowedPlants: string[] }>('/workspaces'),
 };
 
 export const dashboardApi = {
@@ -79,6 +86,9 @@ export const inventoryApi = {
 
   createTransfer: (payload: { materialId: string; fromPlant: string; toPlant: string; quantity: number }) =>
     apiClient.post<any>('/inventory/transfers', payload),
+
+  requestTransferExecution: (transferId: string) =>
+    apiClient.post<any>(`/inventory/transfers/${encodeURIComponent(transferId)}/request-execution`),
 };
 
 export const procurementApi = {
@@ -89,12 +99,21 @@ export const procurementApi = {
       limit: params?.limit,
     }),
 
+  createRfq: (payload: { materialId: string; quantity: number; deadline: string; plantId?: string }) =>
+    apiClient.post<any>('/procurement/rfqs', payload),
+
+  createAward: (payload: { rfqId: string; quoteId: string; reason: string }) =>
+    apiClient.post<any>('/procurement/awards', payload),
+
   listPurchaseOrders: (params?: { plantId?: string; page?: number; limit?: number }) =>
     apiClient.get<PaginatedResponse<any>>('/procurement/purchase-orders', {
       plant_id: params?.plantId,
       page: params?.page,
       limit: params?.limit,
     }),
+
+  approvePurchaseOrder: (poId: string) =>
+    apiClient.post<any>(`/procurement/purchase-orders/${encodeURIComponent(poId)}/approve`),
 };
 
 export const approvalsApi = {
@@ -126,6 +145,11 @@ export const inboundApi = {
       limit: params?.limit,
     }),
 
+  listAsns: (plantId?: string) => apiClient.get<Array<Record<string, string>>>('/inbound/asns', { plant_id: plantId }),
+
+  recordReceipt: (payload: { poId: string; asnId?: string; receivedQty: number; rejectedQty?: number; qcResult?: 'pass' | 'conditional' | 'fail' }) =>
+    apiClient.post<InboundReceiptDto>('/inbound/receipts', payload),
+
   releaseQuarantine: (grnId: string) =>
     apiClient.post<any>(`/inbound/receipts/${encodeURIComponent(grnId)}/qms-release`),
 };
@@ -137,6 +161,39 @@ export const logisticsApi = {
       page: params?.page,
       limit: params?.limit,
     }),
+
+  getShipment: (shipmentId: string) =>
+    apiClient.get<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}`),
+
+  approveBooking: (shipmentId: string) =>
+    apiClient.post<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}/approve-booking`),
+
+  getPod: (podId: string) =>
+    apiClient.get<any>(`/logistics/pod/${encodeURIComponent(podId)}`),
+};
+
+export const delegationsApi = {
+  list: (plantId?: string) => apiClient.get<ApprovalDelegationDto[]>('/approvals/delegations', { plant_id: plantId }),
+  create: (payload: { delegateUserId: string; scope?: string; validFrom: string; validTo: string; reason: string }) =>
+    apiClient.post<ApprovalDelegationDto>('/approvals/delegations', payload),
+  revoke: (delegationId: string) =>
+    apiClient.delete<any>(`/approvals/delegations/${encodeURIComponent(delegationId)}`),
+};
+
+export const exceptionsApi = {
+  list: (params?: { plantId?: string; status?: string; page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<WorkflowExceptionDto>>('/exceptions', {
+      plant_id: params?.plantId,
+      status: params?.status,
+      page: params?.page,
+      limit: params?.limit,
+    }),
+  resolve: (exceptionId: string, reason: string) =>
+    apiClient.post<any>(`/exceptions/${encodeURIComponent(exceptionId)}/resolve`, { reason }),
+};
+
+export const analyticsApi = {
+  getOverview: (plantId?: string) => apiClient.get<AnalyticsOverviewDto>('/analytics/overview', { plant_id: plantId }),
 };
 
 export const suppliersApi = {
@@ -150,6 +207,8 @@ export const productionApi = {
 export const agentOpsApi = {
   getOperations: (plantId?: string) => apiClient.get<AgentOperationsDto>('/agent-operations/runs', { plant_id: plantId }),
   getPipeline: (plantId?: string) => apiClient.get<AgentPipelineDto>('/agent-operations/pipeline', { plant_id: plantId }),
+  getIntegrations: (plantId?: string) => apiClient.get<IntegrationHealthDto>('/agent-operations/integrations', { plant_id: plantId }),
+  retryRun: (taskId: string) => apiClient.post<any>(`/agent-operations/runs/${encodeURIComponent(taskId)}/retry`),
 };
 
 export const auditApi = {
@@ -163,4 +222,10 @@ export const auditApi = {
 
 export const adminApi = {
   getOverview: () => apiClient.get<any>('/admin/overview'),
+  inviteUser: (payload: { name: string; email: string; role: string; plantId?: string }) =>
+    apiClient.post<any>('/admin/users', payload),
+  assignRole: (payload: { userId: string; role: string }) =>
+    apiClient.post<any>('/admin/roles/assign', payload),
+  updatePolicy: (ruleId: string, patch: { active?: boolean; limitAmount?: string }) =>
+    apiClient.patch<any>(`/admin/policies/${encodeURIComponent(ruleId)}`, patch),
 };

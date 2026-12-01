@@ -31,7 +31,10 @@ function mapStatusToBadge(status: string): OrderStatusType {
   return 'VALIDATING';
 }
 
-export const OrdersView: React.FC<{ onNavigate: (route: string) => void }> = ({ onNavigate }) => {
+export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initialCreateOpen?: boolean }> = ({
+  onNavigate,
+  initialCreateOpen = false,
+}) => {
   const { currentPlant, currentUser } = useAuth();
   const [orders, setOrders] = useState<OrderSummaryDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,7 +42,7 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void }> = ({ 
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalOrders, setTotalOrders] = useState(0);
-  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(initialCreateOpen);
   const [newCustomerPo, setNewCustomerPo] = useState('');
   const [newQty, setNewQty] = useState(2500);
   const [newReqDate, setNewReqDate] = useState('2026-12-28');

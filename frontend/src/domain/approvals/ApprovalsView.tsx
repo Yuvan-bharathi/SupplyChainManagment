@@ -3,8 +3,8 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DecisionActionBar } from '@/components/decision/DecisionActionBar';
-import { approvalsApi } from '@/services/api/supplyChainApi';
-import type { ApprovalDto } from '@/services/api/types';
+import { approvalsApi, delegationsApi } from '@/services/api/supplyChainApi';
+import type { ApprovalDto, ApprovalDelegationDto } from '@/services/api/types';
 import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import {
@@ -15,10 +15,17 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-export const ApprovalsView: React.FC = () => {
+export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' | 'delegations' }> = ({
+  initialScope = 'department',
+}) => {
   const { currentUser, currentPlant } = useAuth();
   const [approvals, setApprovals] = useState<ApprovalDto[]>([]);
-  const [scope, setScope] = useState<'assigned' | 'department'>('department');
+  const [delegations, setDelegations] = useState<ApprovalDelegationDto[]>([]);
+  const [scope, setScope] = useState<'assigned' | 'department' | 'delegations'>(initialScope);
+  const [delUser, setDelUser] = useState('USR-01');
+  const [delFrom, setDelFrom] = useState('2026-12-01');
+  const [delTo, setDelTo] = useState('2026-12-15');
+  const [delReason, setDelReason] = useState('Planned PTO coverage');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -28,6 +35,11 @@ export const ApprovalsView: React.FC = () => {
   const loadApprovals = async () => {
     setErrorMessage(null);
     try {
+      if (scope === 'delegations') {
+        const dels = await delegationsApi.list(currentPlant);
+        setDelegations(dels);
+        return;
+      }
       const res = await approvalsApi.list(scope, { plantId: currentPlant, page, limit: 12 });
       setApprovals(res.items);
       setTotalPages(res.pagination.totalPages);
@@ -131,6 +143,17 @@ export const ApprovalsView: React.FC = () => {
           >
             Department Queue ({totalCount.toLocaleString()})
           </button>
+          <button
+            type="button"
+            onClick={() => setScope('delegations')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+              scope === 'delegations'
+                ? 'bg-[var(--brand-purple)] text-white border-[var(--brand-purple)]'
+                : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-line)]'
+            }`}
+          >
+            Delegations
+          </button>
         </div>
       </div>
 
@@ -147,7 +170,65 @@ export const ApprovalsView: React.FC = () => {
         </div>
       )}
 
-      {/* Approval List */}
+      {/* Approval List / Delegations */}
+      {scope === 'delegations' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {(currentUser.permissions.includes('system.all') || currentUser.permissions.includes('approval.delegate')) && (
+            <Card className="flex flex-col gap-3">
+              <h2 className="text-sm font-bold">Create Temporary Delegation</h2>
+              <div className="flex flex-col gap-2 text-xs">
+                <label className="font-semibold text-[var(--text-secondary)]">Delegate User ID</label>
+                <input value={delUser} onChange={(e) => setDelUser(e.target.value)} className="px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+                <label className="font-semibold text-[var(--text-secondary)]">Valid From / To</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="date" value={delFrom} onChange={(e) => setDelFrom(e.target.value)} className="px-2 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+                  <input type="date" value={delTo} onChange={(e) => setDelTo(e.target.value)} className="px-2 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+                </div>
+                <label className="font-semibold text-[var(--text-secondary)]">Reason</label>
+                <input value={delReason} onChange={(e) => setDelReason(e.target.value)} className="px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      await delegationsApi.create({ delegateUserId: delUser, validFrom: delFrom, validTo: delTo, reason: delReason });
+                      setFeedbackMessage(`Delegation to ${delUser} created.`);
+                      await loadApprovals();
+                    } catch (e: any) {
+                      setErrorMessage(e?.message || 'Unable to create delegation.');
+                    }
+                  }}
+                >
+                  Save Delegation
+                </Button>
+              </div>
+            </Card>
+          )}
+          <Card className="lg:col-span-2 flex flex-col gap-3">
+            <h2 className="text-sm font-bold">Active & Historical Delegations ({delegations.length})</h2>
+            {delegations.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)]">No delegations active in Plant {currentPlant}.</p>
+            ) : (
+              delegations.map((d) => (
+                <div key={d.delegationId} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex items-center justify-between text-xs">
+                  <div>
+                    <div className="font-bold text-[var(--brand-purple)]">{d.delegatorName} → {d.delegateName}</div>
+                    <div className="text-[var(--text-secondary)]">{d.validFrom} to {d.validTo} • {d.reason}</div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={d.status === 'active' ? 'green' : 'neutral'} size="sm">{d.status}</Badge>
+                    {d.status === 'active' && (
+                      <Button variant="outline" size="sm" onClick={async () => { await delegationsApi.revoke(d.delegationId); await loadApprovals(); }}>
+                        Revoke
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </Card>
+        </div>
+      ) : (
       <div className="flex flex-col gap-4">
         {approvals.length === 0 ? (
           <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
@@ -219,6 +300,7 @@ export const ApprovalsView: React.FC = () => {
           ))
         )}
       </div>
+      )}
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">

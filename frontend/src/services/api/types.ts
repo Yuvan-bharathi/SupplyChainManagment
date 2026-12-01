@@ -463,3 +463,78 @@ export interface AuditTelemetryDto {
   groundingScore: number;
   timestamp: string;
 }
+
+export interface WorkflowExceptionDto {
+  id: string;
+  exceptionId: string;
+  workflowId: string;
+  orderId: string | null;
+  taskId: string;
+  exceptionType: string;
+  recommendation: string;
+  status: string;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  plantId: string;
+  createdAt: string;
+}
+
+export interface ApprovalDelegationDto {
+  delegationId: string;
+  delegatorUserId: string;
+  delegatorName: string;
+  delegateUserId: string;
+  delegateName: string;
+  scope: string;
+  validFrom: string;
+  validTo: string;
+  reason: string;
+  status: string;
+  plantId: string;
+}
+
+export interface AnalyticsOverviewDto {
+  plantId: string;
+  orders: {
+    total: number;
+    byStatus: Array<{ status: string; count: number }>;
+  };
+  inventory: {
+    totalShortageAlerts: number;
+    openShortages: number;
+    estimatedRiskInr: number;
+  };
+  suppliers: {
+    total: number;
+    avgOtifPct: number;
+    avgFillRatePct: number;
+    highRiskCount: number;
+  };
+  logistics: {
+    totalShipments: number;
+    inTransit: number;
+    delivered: number;
+    podsVerified: number;
+    podsDisputed: number;
+  };
+  agents: {
+    totalLlmCalls: number;
+    totalTokens: number;
+    totalCostInr: number;
+    avgLatencyMs: number;
+    groundingPassedPct: number;
+  };
+}
+
+export interface IntegrationHealthDto {
+  connectors: Array<{
+    id: string;
+    name: string;
+    protocol: string;
+    status: string;
+    messagesCount: number;
+    errorRatePct: number;
+  }>;
+  dlqCount: number;
+  failedTools: Array<Record<string, string>>;
+}

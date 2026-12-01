@@ -3,6 +3,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
+import { Drawer } from '@/components/drawer/Drawer';
 import { logisticsApi } from '@/services/api/supplyChainApi';
 import type { ShipmentDto } from '@/services/api/types';
 import { mockRepository } from '@/services/mock/MockRepository';
@@ -12,16 +13,20 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Truck,
 } from 'lucide-react';
 
-export const LogisticsView: React.FC = () => {
-  const { currentPlant } = useAuth();
+export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: string }> = ({ focusShipmentId, focusPodId }) => {
+  const { currentPlant, currentUser } = useAuth();
   const { navigate } = useRouter();
   const [shipments, setShipments] = useState<ShipmentDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
+  const [detail, setDetail] = useState<any>(null);
+  const [podDetail, setPodDetail] = useState<any>(null);
+  const [msg, setMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -37,6 +42,14 @@ export const LogisticsView: React.FC = () => {
           setShipments(res.items);
           setTotalPages(res.pagination.totalPages);
           setTotalCount(res.pagination.total);
+        }
+        if (focusShipmentId) {
+          const d = await logisticsApi.getShipment(focusShipmentId);
+          if (active) setDetail(d);
+        }
+        if (focusPodId) {
+          const p = await logisticsApi.getPod(focusPodId);
+          if (active) setPodDetail(p);
         }
       } catch {
         const fallback = await mockRepository.getShipments();
@@ -163,12 +176,27 @@ export const LogisticsView: React.FC = () => {
       </div>
 
       <Card className="flex flex-col gap-4">
+        {msg && (
+          <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{msg}</span>
+          </div>
+        )}
         <DataTable
           data={shipments}
           columns={columns}
           loading={loading}
           pageSize={20}
           keyExtractor={(item) => item.id}
+          exportFilename={`shipments-${currentPlant}.csv`}
+          onRowClick={async (row) => {
+            try {
+              const d = await logisticsApi.getShipment(row.id);
+              setDetail(d);
+            } catch {
+              setDetail(row);
+            }
+          }}
         />
 
         {totalPages > 1 && (
@@ -199,6 +227,64 @@ export const LogisticsView: React.FC = () => {
           </div>
         )}
       </Card>
+
+      <Drawer
+        isOpen={Boolean(detail || podDetail)}
+        onClose={() => {
+          setDetail(null);
+          setPodDetail(null);
+        }}
+        title={podDetail ? `Digital POD: ${podDetail.podId}` : `Shipment Detail: ${detail?.id || detail?.shipmentNumber || ''}`}
+        subtitle={podDetail ? `Shipment ${podDetail.shipmentId} • Order ${podDetail.orderId || ''}` : `${detail?.carrierName || ''} • Vehicle ${detail?.vehicleNo || ''}`}
+        width="md"
+      >
+        {detail && (
+          <div className="flex flex-col gap-4 text-xs">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)]">
+                Status: <strong className="uppercase">{detail.status}</strong>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)]">
+                E-Way Bill: <strong className="font-mono">{detail.eWayBillNumber}</strong>
+              </div>
+            </div>
+            {detail.pod && (
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex flex-col gap-1">
+                <div className="font-bold text-emerald-900">Digital POD Signed: {detail.pod.podId}</div>
+                <div className="text-emerald-800">Signed by {detail.pod.signedBy} ({detail.pod.receiverDesignation})</div>
+                <div className="text-[11px] font-mono text-emerald-700">Discrepancy: {detail.pod.discrepancyStatus} • Delivered {detail.pod.deliveredAt}</div>
+              </div>
+            )}
+            {(currentUser.permissions.includes('system.all') || currentUser.permissions.includes('shipment.booking.approve')) && (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<Truck className="w-3.5 h-3.5" />}
+                onClick={async () => {
+                  try {
+                    await logisticsApi.approveBooking(detail.id);
+                    setMsg(`Truck booking approved by Logistics Lead for ${detail.id}.`);
+                    setDetail(null);
+                  } catch (e: any) {
+                    setMsg(e?.message || 'Unable to approve booking.');
+                  }
+                }}
+              >
+                Approve Truck Booking (Logistics Lead)
+              </Button>
+            )}
+          </div>
+        )}
+        {podDetail && !detail && (
+          <div className="flex flex-col gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex flex-col gap-1">
+              <div className="font-bold text-emerald-900">{podDetail.receiverOrganisation}</div>
+              <div>Signed By: <strong>{podDetail.signedBy}</strong> ({podDetail.receiverDesignation})</div>
+              <div className="font-mono">Delivered: {podDetail.deliveredAt} • Status: {podDetail.discrepancyStatus}</div>
+            </div>
+          </div>
+        )}
+      </Drawer>
     </div>
   );
 };

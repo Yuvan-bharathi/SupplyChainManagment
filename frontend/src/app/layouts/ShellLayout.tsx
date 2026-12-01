@@ -1,6 +1,10 @@
-import React, { useState, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
+import { CommandPalette } from '@/components/command/CommandPalette';
+import { Drawer } from '@/components/drawer/Drawer';
+import { Badge } from '@/components/primitives/Badge';
+import { systemApi } from '@/services/api/supplyChainApi';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -18,6 +22,9 @@ import {
   BarChart3,
   Settings,
   Lock,
+  Search,
+  Bell,
+  AlertTriangle,
 } from 'lucide-react';
 
 // Development persona toolbar is strictly isolated to DEV environments
@@ -33,6 +40,32 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   const { currentUser, currentPlant, isSimulatedDev, hasPermission } = useAuth();
   const { pathname, navigate } = useRouter();
   const [collapsed, setCollapsed] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<Array<Record<string, string>>>([]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const openNotifications = async () => {
+    setNotifOpen(true);
+    try {
+      const list = await systemApi.getNotifications();
+      setNotifications(list);
+    } catch {
+      setNotifications([]);
+    }
+  };
 
   const navGroups = [
     {
@@ -67,6 +100,12 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           route: '/app/approvals',
           icon: <CheckSquare className="w-4 h-4" />,
           permission: 'approval.assigned.view',
+        },
+        {
+          label: 'Workflow Exceptions',
+          route: '/app/exceptions',
+          icon: <AlertTriangle className="w-4 h-4" />,
+          permission: 'exception.view',
         },
       ],
     },
@@ -172,18 +211,50 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          {/* Quick Search / Command Palette Trigger (Ctrl+K / Cmd+K) */}
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] hover:border-[var(--brand-purple)]/40 text-xs text-[var(--text-secondary)] cursor-pointer transition-colors"
+            title="Open Command Palette (Ctrl+K)"
+          >
+            <Search className="w-3.5 h-3.5 text-[var(--brand-purple)]" />
+            <span>Quick Jump...</span>
+            <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-[var(--surface)] border border-[var(--border-line)] rounded">
+              Ctrl+K
+            </kbd>
+          </button>
+
+          {/* Notifications Bell */}
+          <button
+            type="button"
+            onClick={openNotifications}
+            className="p-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] hover:bg-[var(--brand-purple-soft)] text-[var(--text-secondary)] hover:text-[var(--brand-purple)] cursor-pointer transition-colors"
+            title="Platform Notifications"
+          >
+            <Bell className="w-4 h-4" />
+          </button>
+
           {/* Active Tenant / Plant Indicator */}
-          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs text-[var(--text-secondary)]">
+          <button
+            type="button"
+            onClick={() => navigate('/app/workspaces')}
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs text-[var(--text-secondary)] hover:border-[var(--brand-blue)]/40 cursor-pointer"
+          >
             <Building2 className="w-3.5 h-3.5 text-[var(--brand-blue)]" />
             <span className="font-medium text-[var(--text-primary)]">
               {currentPlant === 'P01' ? 'Chennai (P01)' : 'Noida (P02)'}
             </span>
             <span className="text-[10px] text-[var(--text-muted)] font-mono">T001</span>
-          </div>
+          </button>
 
           {/* User Profile Badge */}
-          <div className="flex items-center gap-2 pl-2 border-l border-[var(--border-line)]">
+          <button
+            type="button"
+            onClick={() => navigate('/app/profile')}
+            className="flex items-center gap-2 pl-2 border-l border-[var(--border-line)] cursor-pointer text-left hover:opacity-85"
+          >
             <div className="w-8 h-8 rounded-full bg-[var(--brand-purple-soft)] text-[var(--brand-purple)] font-bold text-xs flex items-center justify-center border border-[var(--brand-purple)]/30">
               {currentUser.name
                 .split(' ')
@@ -199,7 +270,7 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
                 {currentUser.role}
               </span>
             </div>
-          </div>
+          </button>
         </div>
       </header>
 
@@ -275,6 +346,42 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           <div className="max-w-7xl mx-auto flex flex-col gap-6">{children}</div>
         </main>
       </div>
+
+      <CommandPalette isOpen={cmdOpen} onClose={() => setCmdOpen(false)} />
+
+      <Drawer
+        isOpen={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        title="Platform Notifications"
+        subtitle={`Recent system & agent events for ${currentUser.name}`}
+        width="md"
+      >
+        <div className="flex flex-col gap-2.5 text-xs">
+          {notifications.length === 0 ? (
+            <div className="p-6 text-center text-[var(--text-muted)]">No notifications recorded.</div>
+          ) : (
+            notifications.map((n) => (
+              <div
+                key={n.notification_id}
+                className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-1"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[var(--text-primary)]">
+                    {String(n.template || 'event').replace(/_/g, ' ').toUpperCase()}
+                  </span>
+                  <Badge variant={n.status === 'acknowledged' ? 'green' : 'orange'} size="sm">
+                    {n.status}
+                  </Badge>
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)] font-mono">
+                  Ref: {n.reference_type} / {n.reference_id} • Plant {n.plant_id}
+                </div>
+                <div className="text-[10px] text-[var(--text-muted)]">{n.sent_at}</div>
+              </div>
+            ))
+          )}
+        </div>
+      </Drawer>
     </div>
   );
 };

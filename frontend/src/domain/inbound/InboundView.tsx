@@ -13,25 +13,38 @@ import {
   FileCheck,
   ChevronLeft,
   ChevronRight,
+  Plus,
 } from 'lucide-react';
 
-export const InboundView: React.FC = () => {
+export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ initialTab = 'receipts' }) => {
   const { currentUser, currentPlant } = useAuth();
+  const [tab, setTab] = useState<'receipts' | 'asns'>(initialTab);
   const [receipts, setReceipts] = useState<InboundReceiptDto[]>([]);
+  const [asns, setAsns] = useState<Array<Record<string, string>>>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
   const [releasingId, setReleasingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [showNewGrn, setShowNewGrn] = useState(false);
+  const [grnPoId, setGrnPoId] = useState('PO-000001');
+  const [grnQty, setGrnQty] = useState(500);
+  const [grnRejected, setGrnRejected] = useState(0);
+  const [grnQc, setGrnQc] = useState<'pass' | 'conditional'>('conditional');
 
   const loadReceipts = async () => {
     setLoading(true);
     try {
-      const res = await inboundApi.listReceipts({ plantId: currentPlant, page, limit: 20 });
-      setReceipts(res.items);
-      setTotalPages(res.pagination.totalPages);
-      setTotalCount(res.pagination.total);
+      if (tab === 'receipts') {
+        const res = await inboundApi.listReceipts({ plantId: currentPlant, page, limit: 20 });
+        setReceipts(res.items);
+        setTotalPages(res.pagination.totalPages);
+        setTotalCount(res.pagination.total);
+      } else {
+        const asnList = await inboundApi.listAsns(currentPlant);
+        setAsns(asnList);
+      }
     } catch {
       const fallback = await mockRepository.getInboundReceipts();
       setReceipts(
@@ -50,11 +63,29 @@ export const InboundView: React.FC = () => {
 
   useEffect(() => {
     setPage(1);
-  }, [currentPlant]);
+  }, [currentPlant, tab]);
 
   useEffect(() => {
     loadReceipts();
-  }, [currentPlant, page]);
+  }, [currentPlant, page, tab, currentUser.id]);
+
+  const handleRecordGrn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      const created = await inboundApi.recordReceipt({
+        poId: grnPoId,
+        receivedQty: Number(grnQty),
+        rejectedQty: Number(grnRejected),
+        qcResult: grnQc,
+      });
+      setFeedback(`Recorded ${created.grnNumber} (QMS: ${created.qmsDisposition}).`);
+      setShowNewGrn(false);
+      await loadReceipts();
+    } catch (err: any) {
+      setFeedback(err?.message || 'Unable to record GRN.');
+    }
+  };
 
   const handleQmsRelease = async (grnId: string) => {
     setReleasingId(grnId);
@@ -155,6 +186,10 @@ export const InboundView: React.FC = () => {
     },
   ];
 
+  const canRecordGrn =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('grn.record');
+
   return (
     <div className="flex flex-col gap-6">
       {/* Title */}
@@ -162,13 +197,54 @@ export const InboundView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Inbound Receiving & Goods Receipt Notes</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {totalCount.toLocaleString()} GRN receipts in Plant {currentPlant} &bull; Physical receiving & QMS handoff
+            {totalCount.toLocaleString()} GRN receipts in Plant {currentPlant} &bull; Physical receiving, ASNs & QMS handoff
           </p>
         </div>
-        <Badge variant="blue" dot>
-          Specialist Agent: AGT-10 Monitoring
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant={tab === 'receipts' ? 'primary' : 'outline'} size="sm" onClick={() => setTab('receipts')}>
+            GRN Receipts
+          </Button>
+          <Button variant={tab === 'asns' ? 'primary' : 'outline'} size="sm" onClick={() => setTab('asns')}>
+            ASNs Dock Tracker
+          </Button>
+          {canRecordGrn && tab === 'receipts' && (
+            <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowNewGrn((v) => !v)}>
+              Record GRN
+            </Button>
+          )}
+        </div>
       </div>
+
+      {showNewGrn && (
+        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
+          <h2 className="text-sm font-bold">Record Physical Goods Receipt (GRN)</h2>
+          <form onSubmit={handleRecordGrn} className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs items-end">
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">PO Reference</label>
+              <input value={grnPoId} onChange={(e) => setGrnPoId(e.target.value)} className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Received Qty</label>
+              <input type="number" min={1} value={grnQty} onChange={(e) => setGrnQty(Number(e.target.value))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Short / Rejected</label>
+              <input type="number" min={0} value={grnRejected} onChange={(e) => setGrnRejected(Number(e.target.value))} className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]" />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Initial QMS Status</label>
+              <select value={grnQc} onChange={(e) => setGrnQc(e.target.value as any)} className="mt-1 w-full px-2.5 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]">
+                <option value="conditional">Quarantine (Conditional)</option>
+                <option value="pass">Pass (Usable)</option>
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm">Save GRN</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowNewGrn(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       {feedback && (
         <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
@@ -177,7 +253,38 @@ export const InboundView: React.FC = () => {
         </div>
       )}
 
-      {/* Receipts Table */}
+      {tab === 'asns' ? (
+        <Card className="flex flex-col gap-3">
+          <h2 className="text-sm font-bold">Advance Shipment Notices ({asns.length})</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="bg-[var(--kg-bg-2)] border-b border-[var(--border-line)] text-[11px] uppercase text-[var(--text-secondary)]">
+                  <th className="px-4 py-2.5">ASN #</th>
+                  <th className="px-4 py-2.5">PO #</th>
+                  <th className="px-4 py-2.5">Supplier</th>
+                  <th className="px-4 py-2.5">Ship Date</th>
+                  <th className="px-4 py-2.5">ETA</th>
+                  <th className="px-4 py-2.5">E-Way Bill</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--border-line)]">
+                {asns.map((a) => (
+                  <tr key={a.asn_id}>
+                    <td className="px-4 py-3 font-mono font-bold text-[var(--brand-purple)]">{a.asn_id}</td>
+                    <td className="px-4 py-3 font-mono">{a.po_id}</td>
+                    <td className="px-4 py-3 font-mono">{a.supplier_id}</td>
+                    <td className="px-4 py-3 font-mono">{a.ship_date}</td>
+                    <td className="px-4 py-3 font-mono">{a.eta}</td>
+                    <td className="px-4 py-3 font-mono">{a.eway_bill_no}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      ) : (
+      /* Receipts Table */
       <Card className="flex flex-col gap-4">
         <DataTable
           data={receipts}
@@ -215,6 +322,7 @@ export const InboundView: React.FC = () => {
           </div>
         )}
       </Card>
+      )}
     </div>
   );
 };

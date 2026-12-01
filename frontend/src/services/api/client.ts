@@ -106,6 +106,10 @@ class HttpApiClient {
   public patch<T>(path: string, body?: unknown): Promise<T> {
     return this.request<T>('PATCH', path, { body });
   }
+
+  public delete<T>(path: string): Promise<T> {
+    return this.request<T>('DELETE', path);
+  }
 }
 
 export const apiClient = new HttpApiClient();

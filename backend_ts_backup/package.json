@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/index.ts",
     "dev": "node --watch src/index.ts",
-    "test": "node --test src/**/*.test.ts"
+    "test": "node --test src/**/*.test.ts",
+    "typecheck": "..\\frontend\\node_modules\\.bin\\tsc.cmd -p tsconfig.json"
   }
 }

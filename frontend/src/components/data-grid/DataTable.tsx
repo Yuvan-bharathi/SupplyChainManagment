@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { ArrowUpDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ArrowUpDown, ChevronLeft, ChevronRight, Download, Search } from 'lucide-react';
 import { Button } from '@/components/primitives/Button';
 
 export interface Column<T> {
@@ -20,6 +20,7 @@ export interface DataTableProps<T> {
   pageSize?: number;
   emptyMessage?: string;
   onRowClick?: (row: T) => void;
+  exportFilename?: string;
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -32,11 +33,30 @@ export function DataTable<T extends Record<string, any>>({
   pageSize = 10,
   emptyMessage = 'No records found',
   onRowClick,
+  exportFilename,
 }: DataTableProps<T>) {
   const [searchTerm, setSearchTerm] = useState('');
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
   const [page, setPage] = useState(1);
+  const [compact, setCompact] = useState(false);
+
+  const exportCsv = () => {
+    const headerRow = columns.map((c) => `"${c.header.replace(/"/g, '""')}"`).join(',');
+    const bodyRows = sortedData.map((row) =>
+      columns
+        .map((c) => `"${String(row[c.key] ?? '').replace(/"/g, '""')}"`)
+        .join(',')
+    );
+    const csv = [headerRow, ...bodyRows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = exportFilename || 'export.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Search filter
   const filteredData = useMemo(() => {
@@ -96,8 +116,25 @@ export function DataTable<T extends Record<string, any>>({
               className="w-full pl-9 pr-4 py-2 text-xs rounded-lg border border-[var(--border-line)] bg-[var(--surface)] text-[var(--text-primary)] focus:outline-none focus:ring-1 focus:ring-[var(--brand-purple)]"
             />
           </div>
-          <div className="text-xs text-[var(--text-secondary)] font-medium">
-            Showing {filteredData.length} entries
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] font-medium">
+            <span>Showing {filteredData.length} entries</span>
+            <button
+              type="button"
+              onClick={() => setCompact((v) => !v)}
+              className="px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface)] text-[11px] hover:bg-[var(--muted-fill)] cursor-pointer"
+            >
+              {compact ? 'Standard' : 'Compact'}
+            </button>
+            {exportFilename && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={exportCsv}
+                icon={<Download className="w-3.5 h-3.5" />}
+              >
+                CSV
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -152,7 +189,10 @@ export function DataTable<T extends Record<string, any>>({
                   }`}
                 >
                   {columns.map((col) => (
-                    <td key={col.key} className={`px-4 py-3 text-[var(--text-primary)] ${col.className ?? ''}`}>
+                    <td
+                      key={col.key}
+                      className={`px-4 ${compact ? 'py-1.5' : 'py-3'} text-[var(--text-primary)] ${col.className ?? ''}`}
+                    >
                       {col.render ? col.render(row) : String(row[col.key] ?? '—')}
                     </td>
                   ))}
