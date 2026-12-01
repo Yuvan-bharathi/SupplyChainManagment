@@ -1,0 +1,2 @@
+tenant_code,name,status,isolation_mode,configuration_ref,tenant_id,created_at,updated_at
+GWC-MOBILES,GWC Mobiles (synthetic),active,shared_rls,policy_rules; sla_policies; business_calendars,T001,2025-12-01 00:05:00,2025-12-01 00:05:00

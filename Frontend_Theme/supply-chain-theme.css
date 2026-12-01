@@ -1,0 +1,50 @@
+/* Supply Chain Agentic Platform — theme tokens
+   Confirmed values are documented in Supply_Chain_Frontend_Theme_Specification_v1_0.docx.
+   Semantic values not explicitly defined in the source are PROPOSED defaults. */
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap');
+
+:root {
+  color-scheme: light;
+  --font-family-base: 'Montserrat', sans-serif;
+
+  /* Confirmed brand tokens */
+  --color-brand-purple: #6F3DBA;
+  --color-brand-blue: #4D8EEB;
+  --color-brand-orange: #F58A3A;
+  --color-brand-navy: #1F2F59;
+
+  /* Confirmed page backgrounds */
+  --color-page: #F5F7FA;
+  --color-page-dark: #090E1A;
+
+  /* PROPOSED semantic defaults — validate contrast and brand mapping */
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #EEF1F6;
+  --color-text-primary: #1F2F59;
+  --color-text-secondary: #596579;
+  --color-border: #DCE2EB;
+  --color-action-primary: var(--color-brand-purple);
+  --color-action-secondary: var(--color-brand-blue);
+  --color-accent: var(--color-brand-orange);
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --shadow-card: 0 2px 10px rgb(31 47 89 / 7%);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-page: #090E1A;
+  /* PROPOSED semantic defaults — validate contrast */
+  --color-surface: #111827;
+  --color-surface-muted: #182235;
+  --color-text-primary: #F3F5F9;
+  --color-text-secondary: #B5C0D0;
+  --color-border: #2B3850;
+  --shadow-card: 0 2px 12px rgb(0 0 0 / 25%);
+}
+
+html, body {
+  font-family: var(--font-family-base);
+  background: var(--color-page);
+  color: var(--color-text-primary);
+}

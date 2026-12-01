@@ -1,0 +1,8 @@
+agent_id,name,domain,is_active,tenant_id,plant_id,created_at,updated_at
+A-INT,Intake Watcher,intake,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+A-ORC,Orchestrator,orchestration,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+A-ORD,Order Agent,order,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+A-INV,Inventory Agent,inventory,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+A-RFQ,RFQ Agent,rfq,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+A-SUP,Supplier Agent,supplier,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+A-LOG,Logistics Agent,logistics,True,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

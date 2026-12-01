@@ -1,0 +1,219 @@
+exception_id,workflow_id,task_id,exception_type,recommendation,status,resolved_by,resolved_at,tenant_id,plant_id,created_at,updated_at
+EXC-000001,WF-000010,TSK-000086,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-01-05 06:13:00,T001,P02,2026-01-04 17:13:00,2026-01-05 06:13:00
+EXC-000002,WF-000030,TSK-000242,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2025-12-25 13:24:00,T001,P01,2025-12-25 10:24:00,2025-12-25 13:24:00
+EXC-000003,WF-000031,TSK-000253,delivery_delayed,Delivered 7 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-01-13 11:20:00,T001,P01,2026-01-12 17:20:00,2026-01-13 11:20:00
+EXC-000004,WF-000037,TSK-000298,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2025-12-27 19:10:00,T001,P02,2025-12-27 13:10:00,2025-12-27 19:10:00
+EXC-000005,WF-000042,TSK-000343,delivery_delayed,Delivered 4 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-01-09 19:02:00,T001,P01,2026-01-09 12:02:00,2026-01-09 19:02:00
+EXC-000006,WF-000047,TSK-000379,promise_infeasible,Decline order and offer revised date 2026-01-17,resolved,USR-006,2025-12-21 04:54:51,T001,P02,2025-12-20 09:54:51,2025-12-21 04:54:51
+EXC-000007,WF-000048,TSK-000389,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-01-02 23:52:00,T001,P01,2026-01-02 14:52:00,2026-01-02 23:52:00
+EXC-000008,WF-000054,TSK-000431,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-01-03 07:49:00,T001,P02,2026-01-02 17:49:00,2026-01-03 07:49:00
+EXC-000009,WF-000056,TSK-000452,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-01-09 09:54:00,T001,P02,2026-01-08 14:54:00,2026-01-09 09:54:00
+EXC-000010,WF-000057,TSK-000462,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-01-14 06:04:00,T001,P01,2026-01-13 17:04:00,2026-01-14 06:04:00
+EXC-000011,WF-000069,TSK-000558,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2025-12-31 01:46:38,T001,P02,2025-12-30 05:46:38,2025-12-31 01:46:38
+EXC-000012,WF-000075,TSK-000605,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-01-01 07:26:32,T001,P02,2026-01-01 01:26:32,2026-01-01 07:26:32
+EXC-000013,WF-000096,TSK-000776,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-01-25 06:42:00,T001,P02,2026-01-24 11:42:00,2026-01-25 06:42:00
+EXC-000014,WF-000100,TSK-000805,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-01-21 05:07:00,T001,P02,2026-01-20 17:07:00,2026-01-21 05:07:00
+EXC-000015,WF-000110,TSK-000879,delivery_delayed,Delivered 4 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-02-08 09:38:00,T001,P02,2026-02-07 17:38:00,2026-02-08 09:38:00
+EXC-000016,WF-000114,TSK-000915,delivery_delayed,Delivered 8 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-02-11 16:22:00,T001,P02,2026-02-10 17:22:00,2026-02-11 16:22:00
+EXC-000017,WF-000119,TSK-000957,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-02-18 20:43:00,T001,P01,2026-02-17 15:43:00,2026-02-18 20:43:00
+EXC-000018,WF-000126,TSK-001009,promise_infeasible,Decline order and offer revised date 2026-02-23,resolved,USR-006,2026-01-28 05:55:25,T001,P02,2026-01-27 16:55:25,2026-01-28 05:55:25
+EXC-000019,WF-000151,TSK-001204,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-03-13 15:01:00,T001,P01,2026-03-12 11:01:00,2026-03-13 15:01:00
+EXC-000020,WF-000158,TSK-001257,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-02-10 19:29:13,T001,P02,2026-02-10 13:29:13,2026-02-10 19:29:13
+EXC-000021,WF-000174,TSK-001374,promise_infeasible,Decline order and offer revised date 2026-03-23,resolved,USR-006,2026-02-19 17:46:36,T001,P01,2026-02-19 11:46:36,2026-02-19 17:46:36
+EXC-000022,WF-000181,TSK-001423,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-03-01 02:25:00,T001,P01,2026-02-28 16:25:00,2026-03-01 02:25:00
+EXC-000023,WF-000191,TSK-001512,delivery_delayed,Delivered 11 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-03-28 08:37:00,T001,P01,2026-03-27 15:37:00,2026-03-28 08:37:00
+EXC-000024,WF-000192,TSK-001519,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-03-12 07:22:00,T001,P01,2026-03-11 13:22:00,2026-03-12 07:22:00
+EXC-000025,WF-000197,TSK-001555,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-03-16 12:18:00,T001,P01,2026-03-15 17:18:00,2026-03-16 12:18:00
+EXC-000026,WF-000230,TSK-001823,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-04-13 17:57:00,T001,P01,2026-04-12 12:57:00,2026-04-13 17:57:00
+EXC-000027,WF-000231,TSK-001830,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-04-04 08:13:00,T001,P01,2026-04-03 14:13:00,2026-04-04 08:13:00
+EXC-000028,WF-000235,TSK-001857,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-03-28 19:57:52,T001,P01,2026-03-28 04:57:52,2026-03-28 19:57:52
+EXC-000029,WF-000254,TSK-002002,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-05-03 00:10:00,T001,P01,2026-05-02 14:10:00,2026-05-03 00:10:00
+EXC-000030,WF-000257,TSK-002027,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-04-28 13:56:00,T001,P02,2026-04-27 16:56:00,2026-04-28 13:56:00
+EXC-000031,WF-000266,TSK-002096,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-04-25 16:36:00,T001,P01,2026-04-25 12:36:00,2026-04-25 16:36:00
+EXC-000032,WF-000269,TSK-002117,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-04-25 15:11:00,T001,P02,2026-04-25 10:11:00,2026-04-25 15:11:00
+EXC-000033,WF-000270,TSK-002124,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-04-27 13:27:00,T001,P02,2026-04-26 17:27:00,2026-04-27 13:27:00
+EXC-000034,WF-000276,TSK-002167,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-04-26 17:18:00,T001,P02,2026-04-26 10:18:00,2026-04-26 17:18:00
+EXC-000035,WF-000282,TSK-002213,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-05-01 10:58:00,T001,P01,2026-04-30 12:58:00,2026-05-01 10:58:00
+EXC-000036,WF-000285,TSK-002239,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-05-07 09:48:00,T001,P01,2026-05-06 12:48:00,2026-05-07 09:48:00
+EXC-000037,WF-000287,TSK-002254,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-05-07 15:27:00,T001,P01,2026-05-06 12:27:00,2026-05-07 15:27:00
+EXC-000038,WF-000303,TSK-002382,delivery_delayed,Delivered 5 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-05-17 13:21:00,T001,P02,2026-05-16 17:21:00,2026-05-17 13:21:00
+EXC-000039,WF-000312,TSK-002459,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-13 21:19:00,T001,P02,2026-06-13 15:19:00,2026-06-13 21:19:00
+EXC-000040,WF-000319,TSK-002515,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-05-23 23:54:00,T001,P01,2026-05-23 15:54:00,2026-05-23 23:54:00
+EXC-000041,WF-000330,TSK-002601,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-05-31 08:54:00,T001,P02,2026-05-30 14:54:00,2026-05-31 08:54:00
+EXC-000042,WF-000341,TSK-002685,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-07 04:22:00,T001,P02,2026-06-06 17:22:00,2026-06-07 04:22:00
+EXC-000043,WF-000344,TSK-002713,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-06-14 18:35:00,T001,P01,2026-06-14 13:35:00,2026-06-14 18:35:00
+EXC-000044,WF-000348,TSK-002741,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-06-05 09:41:00,T001,P01,2026-06-04 13:41:00,2026-06-05 09:41:00
+EXC-000045,WF-000351,TSK-002765,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-25 15:00:00,T001,P02,2026-06-24 13:00:00,2026-06-25 15:00:00
+EXC-000046,WF-000354,TSK-002790,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-06-10 17:32:00,T001,P01,2026-06-10 14:32:00,2026-06-10 17:32:00
+EXC-000047,WF-000355,TSK-002797,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-10 03:45:00,T001,P02,2026-06-09 11:45:00,2026-06-10 03:45:00
+EXC-000048,WF-000361,TSK-002840,delivery_delayed,Delivered 4 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-17 13:15:00,T001,P02,2026-06-16 16:15:00,2026-06-17 13:15:00
+EXC-000049,WF-000362,TSK-002850,delivery_delayed,Delivered 11 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-07-07 17:56:00,T001,P01,2026-07-07 10:56:00,2026-07-07 17:56:00
+EXC-000050,WF-000364,TSK-002864,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-06-16 10:39:00,T001,P01,2026-06-15 14:39:00,2026-06-16 10:39:00
+EXC-000051,WF-000368,TSK-002896,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-07-08 00:32:00,T001,P01,2026-07-07 12:32:00,2026-07-08 00:32:00
+EXC-000052,WF-000382,TSK-003002,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-26 14:51:00,T001,P02,2026-06-25 13:51:00,2026-06-26 14:51:00
+EXC-000053,WF-000383,TSK-003009,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-25 21:52:00,T001,P02,2026-06-25 17:52:00,2026-06-25 21:52:00
+EXC-000054,WF-000385,TSK-003026,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-06-29 01:09:00,T001,P02,2026-06-28 11:09:00,2026-06-29 01:09:00
+EXC-000055,WF-000388,TSK-003050,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-09 02:17:00,T001,P02,2026-07-08 17:17:00,2026-07-09 02:17:00
+EXC-000056,WF-000398,TSK-003124,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-07-02 04:13:00,T001,P01,2026-07-01 13:13:00,2026-07-02 04:13:00
+EXC-000057,WF-000404,TSK-003173,delivery_delayed,Delivered 6 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-27 01:56:00,T001,P02,2026-07-26 12:56:00,2026-07-27 01:56:00
+EXC-000058,WF-000418,TSK-003280,promise_infeasible,Decline order and offer revised date 2026-08-04,resolved,USR-006,2026-07-03 00:17:17,T001,P01,2026-07-02 12:17:17,2026-07-03 00:17:17
+EXC-000059,WF-000422,TSK-003314,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-07-14 01:05:00,T001,P01,2026-07-13 14:05:00,2026-07-14 01:05:00
+EXC-000060,WF-000436,TSK-003415,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-14 18:00:00,T001,P02,2026-07-14 12:00:00,2026-07-14 18:00:00
+EXC-000061,WF-000437,TSK-003422,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-18 02:26:00,T001,P02,2026-07-17 13:26:00,2026-07-18 02:26:00
+EXC-000062,WF-000443,TSK-003467,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-07-22 18:24:00,T001,P01,2026-07-22 13:24:00,2026-07-22 18:24:00
+EXC-000063,WF-000448,TSK-003506,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-21 23:37:00,T001,P02,2026-07-21 17:37:00,2026-07-21 23:37:00
+EXC-000064,WF-000449,TSK-003513,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-23 06:47:00,T001,P02,2026-07-22 11:47:00,2026-07-23 06:47:00
+EXC-000065,WF-000451,TSK-003530,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-07-22 03:41:00,T001,P02,2026-07-21 12:41:00,2026-07-22 03:41:00
+EXC-000066,WF-000463,TSK-003620,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-08-14 05:11:00,T001,P01,2026-08-13 14:11:00,2026-08-14 05:11:00
+EXC-000067,WF-000464,TSK-003627,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-08-03 13:55:00,T001,P02,2026-08-02 15:55:00,2026-08-03 13:55:00
+EXC-000068,WF-000484,TSK-003788,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-08-10 18:49:00,T001,P01,2026-08-10 10:49:00,2026-08-10 18:49:00
+EXC-000069,WF-000499,TSK-003897,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-08-14 23:56:00,T001,P02,2026-08-14 15:56:00,2026-08-14 23:56:00
+EXC-000070,WF-000509,TSK-003974,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-08-19 17:13:00,T001,P01,2026-08-19 14:13:00,2026-08-19 17:13:00
+EXC-000071,WF-000514,TSK-004015,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-09-09 12:32:00,T001,P02,2026-09-08 15:32:00,2026-09-09 12:32:00
+EXC-000072,WF-000515,TSK-004025,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-08-28 17:40:00,T001,P02,2026-08-27 16:40:00,2026-08-28 17:40:00
+EXC-000073,WF-000517,TSK-004042,promise_infeasible,Decline order and offer revised date 2026-09-14,resolved,USR-006,2026-08-16 04:42:04,T001,P01,2026-08-15 16:42:04,2026-08-16 04:42:04
+EXC-000074,WF-000522,TSK-004077,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-08-27 23:02:00,T001,P01,2026-08-27 16:02:00,2026-08-27 23:02:00
+EXC-000075,WF-000524,TSK-004094,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-09-11 00:46:00,T001,P02,2026-09-10 15:46:00,2026-09-11 00:46:00
+EXC-000076,WF-000530,TSK-004141,delivery_delayed,Delivered 9 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-09 21:45:00,T001,P01,2026-09-09 14:45:00,2026-09-09 21:45:00
+EXC-000077,WF-000534,TSK-004169,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-08-28 19:49:00,T001,P01,2026-08-27 16:49:00,2026-08-28 19:49:00
+EXC-000078,WF-000541,TSK-004221,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-02 19:47:00,T001,P01,2026-09-01 14:47:00,2026-09-02 19:47:00
+EXC-000079,WF-000542,TSK-004231,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-11 20:35:00,T001,P01,2026-09-11 13:35:00,2026-09-11 20:35:00
+EXC-000080,WF-000544,TSK-004252,delivery_delayed,Delivered 9 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-09-19 14:27:00,T001,P02,2026-09-18 17:27:00,2026-09-19 14:27:00
+EXC-000081,WF-000545,TSK-004262,delivery_delayed,Delivered 8 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-17 04:56:00,T001,P01,2026-09-16 13:56:00,2026-09-17 04:56:00
+EXC-000082,WF-000550,TSK-004300,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-24 23:01:00,T001,P01,2026-09-24 16:01:00,2026-09-24 23:01:00
+EXC-000083,WF-000566,TSK-004424,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-25 09:18:00,T001,P01,2026-09-24 14:18:00,2026-09-25 09:18:00
+EXC-000084,WF-000567,TSK-004431,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-16 23:49:00,T001,P01,2026-09-16 14:49:00,2026-09-16 23:49:00
+EXC-000085,WF-000572,TSK-004471,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-17 21:05:00,T001,P01,2026-09-17 14:05:00,2026-09-17 21:05:00
+EXC-000086,WF-000573,TSK-004481,delivery_delayed,Delivered 4 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-04 03:37:00,T001,P02,2026-10-03 12:37:00,2026-10-04 03:37:00
+EXC-000087,WF-000579,TSK-004530,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-09-17 04:59:00,T001,P02,2026-09-16 12:59:00,2026-09-17 04:59:00
+EXC-000088,WF-000583,TSK-004564,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-21 03:56:00,T001,P01,2026-09-20 16:56:00,2026-09-21 03:56:00
+EXC-000089,WF-000590,TSK-004614,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-23 01:52:00,T001,P01,2026-09-22 15:52:00,2026-09-23 01:52:00
+EXC-000090,WF-000591,TSK-004624,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-09-30 12:26:00,T001,P02,2026-09-29 14:26:00,2026-09-30 12:26:00
+EXC-000091,WF-000593,TSK-004641,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-27 23:49:00,T001,P01,2026-09-27 10:49:00,2026-09-27 23:49:00
+EXC-000092,WF-000596,TSK-004660,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-09-16 17:33:39,T001,P02,2026-09-16 05:33:39,2026-09-16 17:33:39
+EXC-000093,WF-000597,TSK-004667,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-24 21:50:00,T001,P01,2026-09-24 12:50:00,2026-09-24 21:50:00
+EXC-000094,WF-000603,TSK-004719,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-18 19:27:00,T001,P01,2026-10-17 16:27:00,2026-10-18 19:27:00
+EXC-000095,WF-000606,TSK-004740,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-09-28 23:40:00,T001,P01,2026-09-27 17:40:00,2026-09-28 23:40:00
+EXC-000096,WF-000609,TSK-004764,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-09-27 19:47:00,T001,P02,2026-09-27 15:47:00,2026-09-27 19:47:00
+EXC-000097,WF-000626,TSK-004899,delivery_delayed,Delivered 4 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-23 21:27:00,T001,P02,2026-10-23 17:27:00,2026-10-23 21:27:00
+EXC-000098,WF-000627,TSK-004904,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-09-23 17:44:23,T001,P01,2026-09-22 23:44:23,2026-09-23 17:44:23
+EXC-000099,WF-000630,TSK-004925,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-02 23:39:00,T001,P02,2026-10-02 12:39:00,2026-10-02 23:39:00
+EXC-000100,WF-000636,TSK-004968,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-07 17:49:00,T001,P02,2026-10-07 11:49:00,2026-10-07 17:49:00
+EXC-000101,WF-000639,TSK-004993,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-06 18:15:00,T001,P01,2026-10-06 14:15:00,2026-10-06 18:15:00
+EXC-000102,WF-000642,TSK-005018,delivery_delayed,Delivered 5 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-25 17:13:00,T001,P01,2026-10-24 15:13:00,2026-10-25 17:13:00
+EXC-000103,WF-000651,TSK-005085,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-08 21:13:00,T001,P01,2026-10-08 13:13:00,2026-10-08 21:13:00
+EXC-000104,WF-000657,TSK-005131,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-12 14:46:00,T001,P02,2026-10-11 11:46:00,2026-10-12 14:46:00
+EXC-000105,WF-000661,TSK-005158,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-16 12:50:00,T001,P02,2026-10-15 15:50:00,2026-10-16 12:50:00
+EXC-000106,WF-000662,TSK-005168,delivery_delayed,Delivered 8 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-06 18:56:00,T001,P02,2026-11-06 13:56:00,2026-11-06 18:56:00
+EXC-000107,WF-000666,TSK-005200,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-31 19:23:00,T001,P01,2026-10-31 15:23:00,2026-10-31 19:23:00
+EXC-000108,WF-000674,TSK-005264,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-20 00:00:00,T001,P01,2026-10-19 14:00:00,2026-10-20 00:00:00
+EXC-000109,WF-000698,TSK-005462,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-10-14 22:39:07,T001,P01,2026-10-14 19:39:07,2026-10-14 22:39:07
+EXC-000110,WF-000700,TSK-005480,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-28 15:37:00,T001,P02,2026-10-27 16:37:00,2026-10-28 15:37:00
+EXC-000111,WF-000704,TSK-005508,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-25 18:12:00,T001,P02,2026-10-25 14:12:00,2026-10-25 18:12:00
+EXC-000112,WF-000705,TSK-005518,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-03 20:38:00,T001,P01,2026-11-02 17:38:00,2026-11-03 20:38:00
+EXC-000113,WF-000709,TSK-005551,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-30 20:06:00,T001,P02,2026-10-29 15:06:00,2026-10-30 20:06:00
+EXC-000114,WF-000713,TSK-005579,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-01 08:23:00,T001,P02,2026-10-31 10:23:00,2026-11-01 08:23:00
+EXC-000115,WF-000714,TSK-005586,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-10-28 17:13:00,T001,P02,2026-10-28 11:13:00,2026-10-28 17:13:00
+EXC-000116,WF-000717,TSK-005613,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-09 16:25:00,T001,P01,2026-11-08 14:25:00,2026-11-09 16:25:00
+EXC-000117,WF-000719,TSK-005627,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-01 11:22:00,T001,P02,2026-10-31 15:22:00,2026-11-01 11:22:00
+EXC-000118,WF-000725,TSK-005674,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-10-31 10:44:00,T001,P01,2026-10-30 10:44:00,2026-10-31 10:44:00
+EXC-000119,WF-000729,TSK-005706,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-17 14:42:00,T001,P02,2026-11-16 12:42:00,2026-11-17 14:42:00
+EXC-000120,WF-000736,TSK-005764,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-10 15:44:00,T001,P02,2026-11-09 14:44:00,2026-11-10 15:44:00
+EXC-000121,WF-000739,TSK-005785,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-06 22:42:00,T001,P02,2026-11-06 12:42:00,2026-11-06 22:42:00
+EXC-000122,WF-000747,TSK-005849,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-05 11:09:00,T001,P02,2026-11-04 13:09:00,2026-11-05 11:09:00
+EXC-000123,WF-000748,TSK-005857,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-05 17:19:00,T001,P02,2026-11-04 11:19:00,2026-11-05 17:19:00
+EXC-000124,WF-000756,TSK-005916,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-13 10:36:00,T001,P02,2026-11-12 14:36:00,2026-11-13 10:36:00
+EXC-000125,WF-000759,TSK-005944,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-22 10:25:00,T001,P02,2026-11-21 10:25:00,2026-11-22 10:25:00
+EXC-000126,WF-000760,TSK-005951,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-06 04:53:00,T001,P01,2026-11-05 17:53:00,2026-11-06 04:53:00
+EXC-000127,WF-000763,TSK-005975,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-13 01:20:00,T001,P01,2026-11-12 16:20:00,2026-11-13 01:20:00
+EXC-000128,WF-000770,TSK-006030,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-12 03:37:00,T001,P01,2026-11-11 16:37:00,2026-11-12 03:37:00
+EXC-000129,WF-000773,TSK-006054,delivery_delayed,Delivered 6 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-30 13:06:00,T001,P02,2026-11-29 16:06:00,2026-11-30 13:06:00
+EXC-000130,WF-000774,TSK-006064,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-11 04:23:00,T001,P02,2026-11-10 12:23:00,2026-11-11 04:23:00
+EXC-000131,WF-000776,TSK-006078,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-12 22:49:00,T001,P02,2026-11-12 11:49:00,2026-11-12 22:49:00
+EXC-000132,WF-000793,TSK-006212,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-18 13:48:00,T001,P01,2026-11-17 15:48:00,2026-11-18 13:48:00
+EXC-000133,WF-000802,TSK-006287,delivery_delayed,Delivered 3 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-17 02:12:00,T001,P01,2026-11-16 17:12:00,2026-11-17 02:12:00
+EXC-000134,WF-000807,TSK-006334,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-20 12:54:00,T001,P01,2026-11-19 12:54:00,2026-11-20 12:54:00
+EXC-000135,WF-000813,TSK-006381,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-19 04:31:00,T001,P01,2026-11-18 12:31:00,2026-11-19 04:31:00
+EXC-000136,WF-000815,TSK-006395,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-20 19:16:00,T001,P01,2026-11-20 11:16:00,2026-11-20 19:16:00
+EXC-000137,WF-000816,TSK-006402,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-23 00:38:00,T001,P01,2026-11-22 11:38:00,2026-11-23 00:38:00
+EXC-000138,WF-000818,TSK-006421,delivery_delayed,Delivered 2 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-21 16:16:00,T001,P01,2026-11-21 13:16:00,2026-11-21 16:16:00
+EXC-000139,WF-000819,TSK-006428,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-23 21:32:00,T001,P01,2026-11-22 16:32:00,2026-11-23 21:32:00
+EXC-000140,WF-000831,TSK-006513,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-25 04:08:00,T001,P02,2026-11-24 12:08:00,2026-11-25 04:08:00
+EXC-000141,WF-000838,TSK-006564,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-010,2026-11-30 12:17:00,T001,P02,2026-11-29 12:17:00,2026-11-30 12:17:00
+EXC-000142,WF-000841,TSK-006587,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-26 02:03:00,T001,P01,2026-11-25 14:03:00,2026-11-26 02:03:00
+EXC-000143,WF-000851,TSK-006659,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-28 01:03:00,T001,P01,2026-11-27 13:03:00,2026-11-28 01:03:00
+EXC-000144,WF-000858,TSK-006713,delivery_delayed,Delivered 1 day(s) after promise; notify customer and review carrier,resolved,USR-009,2026-11-30 02:10:00,T001,P01,2026-11-29 11:10:00,2026-11-30 02:10:00
+EXC-000145,WF-000884,TSK-006904,credit_rejected,Request advance payment before re-submitting,resolved,USR-006,2026-11-29 01:02:25,T001,P02,2026-11-28 14:02:25,2026-11-29 01:02:25
+EXC-000146,WF-001742,TSK-008669,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2025-11-30 17:31:05,T001,P02,2025-11-29 11:31:05,2025-11-30 17:31:05
+EXC-000147,WF-001744,TSK-008671,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2025-12-02 10:13:07,T001,P02,2025-12-01 16:13:07,2025-12-02 10:13:07
+EXC-000148,WF-001759,TSK-008686,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2025-12-30 04:33:05,T001,P01,2025-12-28 12:33:05,2025-12-30 04:33:05
+EXC-000149,WF-001760,TSK-008687,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2025-12-31 03:51:09,T001,P01,2025-12-30 13:51:09,2025-12-31 03:51:09
+EXC-000150,WF-001765,TSK-008692,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-01-17 22:24:07,T001,P02,2026-01-16 13:24:07,2026-01-17 22:24:07
+EXC-000151,WF-001766,TSK-008693,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-01-13 23:57:13,T001,P02,2026-01-13 14:57:13,2026-01-13 23:57:13
+EXC-000152,WF-001767,TSK-008694,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-01-24 02:56:08,T001,P02,2026-01-22 14:56:08,2026-01-24 02:56:08
+EXC-000153,WF-001770,TSK-008697,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-01-27 04:03:04,T001,P02,2026-01-26 12:03:04,2026-01-27 04:03:04
+EXC-000154,WF-001772,TSK-008699,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-01-25 02:31:06,T001,P02,2026-01-23 10:31:06,2026-01-25 02:31:06
+EXC-000155,WF-001773,TSK-008700,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-02-01 01:05:07,T001,P02,2026-01-30 13:05:07,2026-02-01 01:05:07
+EXC-000156,WF-001775,TSK-008702,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-02-07 13:17:09,T001,P02,2026-02-06 16:17:09,2026-02-07 13:17:09
+EXC-000157,WF-001776,TSK-008703,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-02-05 13:22:14,T001,P01,2026-02-04 14:22:14,2026-02-05 13:22:14
+EXC-000158,WF-001777,TSK-008704,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-02-08 21:39:08,T001,P02,2026-02-08 14:39:08,2026-02-08 21:39:08
+EXC-000159,WF-001778,TSK-008705,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-02-14 23:10:08,T001,P01,2026-02-13 13:10:08,2026-02-14 23:10:08
+EXC-000160,WF-001779,TSK-008706,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-02-07 14:32:07,T001,P01,2026-02-06 12:32:07,2026-02-07 14:32:07
+EXC-000161,WF-001780,TSK-008707,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-02-12 01:08:07,T001,P01,2026-02-11 10:08:07,2026-02-12 01:08:07
+EXC-000162,WF-001781,TSK-008708,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-02-10 18:34:06,T001,P02,2026-02-09 13:34:06,2026-02-10 18:34:06
+EXC-000163,WF-001782,TSK-008709,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-02-15 21:11:09,T001,P02,2026-02-15 09:11:09,2026-02-15 21:11:09
+EXC-000164,WF-001783,TSK-008710,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-02-13 22:24:08,T001,P01,2026-02-12 16:24:08,2026-02-13 22:24:08
+EXC-000165,WF-001787,TSK-008714,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-03-09 19:06:07,T001,P02,2026-03-08 13:06:07,2026-03-09 19:06:07
+EXC-000166,WF-001788,TSK-008715,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-03-09 09:59:10,T001,P01,2026-03-08 09:59:10,2026-03-09 09:59:10
+EXC-000167,WF-001789,TSK-008716,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-03-09 03:35:07,T001,P02,2026-03-07 16:35:07,2026-03-09 03:35:07
+EXC-000168,WF-001790,TSK-008717,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-03-07 08:08:09,T001,P01,2026-03-05 16:08:09,2026-03-07 08:08:09
+EXC-000169,WF-001792,TSK-008719,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-03-17 15:26:10,T001,P01,2026-03-16 13:26:10,2026-03-17 15:26:10
+EXC-000170,WF-001794,TSK-008721,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-03-23 18:42:08,T001,P01,2026-03-23 13:42:08,2026-03-23 18:42:08
+EXC-000171,WF-001797,TSK-008724,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-03-27 18:03:06,T001,P01,2026-03-27 14:03:06,2026-03-27 18:03:06
+EXC-000172,WF-001801,TSK-008728,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-04-08 07:25:07,T001,P02,2026-04-07 15:25:07,2026-04-08 07:25:07
+EXC-000173,WF-001802,TSK-008729,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-04-10 12:07:07,T001,P02,2026-04-09 15:07:07,2026-04-10 12:07:07
+EXC-000174,WF-001807,TSK-008734,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-04-22 10:18:08,T001,P02,2026-04-21 14:18:08,2026-04-22 10:18:08
+EXC-000175,WF-001810,TSK-008737,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-05-05 11:12:08,T001,P02,2026-05-04 15:12:08,2026-05-05 11:12:08
+EXC-000176,WF-001811,TSK-008738,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-05-03 13:11:13,T001,P02,2026-05-02 13:11:13,2026-05-03 13:11:13
+EXC-000177,WF-001812,TSK-008739,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-05-08 09:40:02,T001,P02,2026-05-07 13:40:02,2026-05-08 09:40:02
+EXC-000178,WF-001813,TSK-008740,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-05-12 03:56:03,T001,P01,2026-05-11 16:56:03,2026-05-12 03:56:03
+EXC-000179,WF-001819,TSK-008746,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-05-23 13:44:05,T001,P01,2026-05-22 09:44:05,2026-05-23 13:44:05
+EXC-000180,WF-001820,TSK-008747,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-05-27 03:26:14,T001,P01,2026-05-26 11:26:14,2026-05-27 03:26:14
+EXC-000181,WF-001822,TSK-008749,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-05-31 22:41:09,T001,P02,2026-05-30 13:41:09,2026-05-31 22:41:09
+EXC-000182,WF-001827,TSK-008754,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-05-31 20:34:07,T001,P01,2026-05-31 12:34:07,2026-05-31 20:34:07
+EXC-000183,WF-001828,TSK-008755,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-06-07 03:53:05,T001,P01,2026-06-06 13:53:05,2026-06-07 03:53:05
+EXC-000184,WF-001829,TSK-008756,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-06-06 09:19:07,T001,P02,2026-06-05 10:19:07,2026-06-06 09:19:07
+EXC-000185,WF-001836,TSK-008763,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-06-18 22:25:07,T001,P01,2026-06-17 11:25:07,2026-06-18 22:25:07
+EXC-000186,WF-001843,TSK-008770,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-07-01 18:10:11,T001,P02,2026-06-30 15:10:11,2026-07-01 18:10:11
+EXC-000187,WF-001845,TSK-008772,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-07-03 16:29:06,T001,P01,2026-07-02 15:29:06,2026-07-03 16:29:06
+EXC-000188,WF-001847,TSK-008774,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-07-13 07:53:11,T001,P02,2026-07-12 11:53:11,2026-07-13 07:53:11
+EXC-000189,WF-001848,TSK-008775,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-07-08 10:19:05,T001,P02,2026-07-07 11:19:05,2026-07-08 10:19:05
+EXC-000190,WF-001850,TSK-008777,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-07-18 05:34:06,T001,P01,2026-07-17 13:34:06,2026-07-18 05:34:06
+EXC-000191,WF-001855,TSK-008782,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-07-26 23:54:05,T001,P01,2026-07-26 16:54:05,2026-07-26 23:54:05
+EXC-000192,WF-001858,TSK-008785,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-08-13 00:56:08,T001,P01,2026-08-11 11:56:08,2026-08-13 00:56:08
+EXC-000193,WF-001859,TSK-008786,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-08-09 14:38:11,T001,P02,2026-08-08 10:38:11,2026-08-09 14:38:11
+EXC-000194,WF-001862,TSK-008789,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-08-12 17:32:03,T001,P01,2026-08-11 11:32:03,2026-08-12 17:32:03
+EXC-000195,WF-001866,TSK-008793,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-08-16 00:10:06,T001,P01,2026-08-14 16:10:06,2026-08-16 00:10:06
+EXC-000196,WF-001870,TSK-008797,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-08-22 13:03:06,T001,P01,2026-08-21 09:03:06,2026-08-22 13:03:06
+EXC-000197,WF-001872,TSK-008799,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-08-30 19:00:09,T001,P02,2026-08-29 13:00:09,2026-08-30 19:00:09
+EXC-000198,WF-001873,TSK-008800,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-08-28 19:14:07,T001,P01,2026-08-27 15:14:07,2026-08-28 19:14:07
+EXC-000199,WF-001875,TSK-008802,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-09-03 19:27:04,T001,P02,2026-09-02 17:27:04,2026-09-03 19:27:04
+EXC-000200,WF-001881,TSK-008808,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-09-09 23:03:09,T001,P02,2026-09-08 10:03:09,2026-09-09 23:03:09
+EXC-000201,WF-001882,TSK-008809,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-09-08 11:38:13,T001,P01,2026-09-07 14:38:13,2026-09-08 11:38:13
+EXC-000202,WF-001883,TSK-008810,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-09-17 10:05:06,T001,P01,2026-09-16 15:05:06,2026-09-17 10:05:06
+EXC-000203,WF-001885,TSK-008812,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-09-19 15:06:09,T001,P02,2026-09-18 12:06:09,2026-09-19 15:06:09
+EXC-000204,WF-001886,TSK-008813,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-09-24 04:57:09,T001,P01,2026-09-23 10:57:09,2026-09-24 04:57:09
+EXC-000205,WF-001887,TSK-008814,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-09-22 22:57:15,T001,P01,2026-09-22 09:57:15,2026-09-22 22:57:15
+EXC-000206,WF-001890,TSK-008817,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-10-02 02:10:06,T001,P02,2026-09-30 15:10:06,2026-10-02 02:10:06
+EXC-000207,WF-001892,TSK-008819,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-10-08 16:14:06,T001,P02,2026-10-08 10:14:06,2026-10-08 16:14:06
+EXC-000208,WF-001893,TSK-008820,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-10-11 23:54:03,T001,P01,2026-10-10 11:54:03,2026-10-11 23:54:03
+EXC-000209,WF-001894,TSK-008821,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-10-07 01:57:07,T001,P02,2026-10-05 10:57:07,2026-10-07 01:57:07
+EXC-000210,WF-001897,TSK-008824,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-10-16 19:09:05,T001,P01,2026-10-15 09:09:05,2026-10-16 19:09:05
+EXC-000211,WF-001899,TSK-008826,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-10-18 11:32:09,T001,P02,2026-10-17 10:32:09,2026-10-18 11:32:09
+EXC-000212,WF-001901,TSK-008828,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-10-20 09:22:09,T001,P02,2026-10-19 13:22:09,2026-10-20 09:22:09
+EXC-000213,WF-001911,TSK-008838,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-11-06 02:45:11,T001,P01,2026-11-05 14:45:11,2026-11-06 02:45:11
+EXC-000214,WF-001912,TSK-008839,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-11-12 03:19:10,T001,P02,2026-11-11 11:19:10,2026-11-12 03:19:10
+EXC-000215,WF-001913,TSK-008840,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-11-14 00:39:06,T001,P01,2026-11-13 13:39:06,2026-11-14 00:39:06
+EXC-000216,WF-001914,TSK-008841,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-11-15 01:11:08,T001,P02,2026-11-13 10:11:08,2026-11-15 01:11:08
+EXC-000217,WF-001916,TSK-008843,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-004,2026-11-15 23:55:06,T001,P02,2026-11-15 12:55:06,2026-11-15 23:55:06
+EXC-000218,WF-001917,TSK-008844,supplier_delay,Expedite alternate source or re-sequence affected work orders,resolved,USR-003,2026-11-17 04:28:09,T001,P01,2026-11-15 17:28:09,2026-11-17 04:28:09

@@ -1,0 +1,3 @@
+name,state,gstin,tenant_id,plant_id,created_at,updated_at
+Chennai Plant,TN,33TPBWZ0678Z1ZA,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+Noida Plant,UP,09IAFXQ2993C1ZW,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00

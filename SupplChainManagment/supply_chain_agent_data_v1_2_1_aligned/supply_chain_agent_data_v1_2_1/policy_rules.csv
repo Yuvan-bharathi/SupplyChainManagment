@@ -1,0 +1,19 @@
+rule_id,action,limit_amount,approver_role,active,tenant_id,plant_id,created_at,updated_at
+POL-0001,po_approval,20000000,procurement_manager,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0002,po_approval,50000000,plant_head,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0003,po_approval,100000000,finance_controller,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0004,order_approval,30000000,sales_manager,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0005,order_approval,60000000,plant_head,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0006,award_approval,2500000,procurement_manager,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0007,award_approval,20000000,plant_head,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0008,credit_hold,0,finance_controller,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0009,discount_exception,0,sales_manager,True,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0010,po_approval,20000000,procurement_manager,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0011,po_approval,50000000,plant_head,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0012,po_approval,100000000,finance_controller,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0013,order_approval,30000000,sales_manager,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0014,order_approval,60000000,plant_head,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0015,award_approval,2500000,procurement_manager,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0016,award_approval,20000000,plant_head,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0017,credit_hold,0,finance_controller,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+POL-0018,discount_exception,0,sales_manager,True,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
