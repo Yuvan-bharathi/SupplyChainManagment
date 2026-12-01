@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
-import { mockRepository, type OrderRecord, type ShortageAlert, type ApprovalRecord } from '@/services/mock/MockRepository';
+import { dashboardApi, systemApi } from '@/services/api/supplyChainApi';
+import type { DashboardDto, DatasetHealthDto } from '@/services/api/types';
+import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import {
   TrendingUp,
@@ -11,38 +13,118 @@ import {
   Package,
   Layers,
   ArrowRight,
+  Database,
 } from 'lucide-react';
 
 export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }> = ({
   onNavigate,
 }) => {
   const { currentPlant } = useAuth();
-  const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [shortages, setShortages] = useState<ShortageAlert[]>([]);
-  const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
+  const [dashboard, setDashboard] = useState<DashboardDto | null>(null);
+  const [health, setHealth] = useState<DatasetHealthDto | null>(null);
 
   useEffect(() => {
-    mockRepository.getOrders().then(setOrders);
-    mockRepository.getShortages().then(setShortages);
-    mockRepository.getApprovals().then(setApprovals);
+    let active = true;
+    (async () => {
+      try {
+        const [dash, dsHealth] = await Promise.all([
+          dashboardApi.getDashboard(currentPlant),
+          systemApi.getDatasetHealth(),
+        ]);
+        if (active) {
+          setDashboard(dash);
+          setHealth(dsHealth);
+        }
+      } catch {
+        // Offline fallback if backend server is not running
+        const [orders, shortages, approvals] = await Promise.all([
+          mockRepository.getOrders(currentPlant),
+          mockRepository.getShortages(currentPlant),
+          mockRepository.getApprovals(),
+        ]);
+        if (!active) return;
+        const totalUnits = orders.reduce(
+          (sum, o) => sum + o.items.reduce((s, it) => s + it.quantity, 0),
+          0
+        );
+        const revRisk = shortages.reduce((sum, s) => sum + s.revenueAtRiskInr, 0);
+        setDashboard({
+          kpis: {
+            totalOrdersCount: orders.length,
+            activeOrdersCount: orders.length,
+            activeUnits: totalUnits,
+            openShortagesCount: shortages.length,
+            totalShortagesCount: shortages.length,
+            revenueAtRiskInr: revRisk,
+            pendingApprovalsCount: approvals.filter((a) => a.status === 'ACTIONABLE').length,
+            totalApprovalsCount: approvals.length,
+            onTimeDeliveryPct: 98.4,
+            openPurchaseOrdersCount: 1,
+            inTransitShipmentsCount: 1,
+            rfqsCount: 1,
+          },
+          stages: {
+            intakeCleared: orders.length,
+            shortagesOpen: shortages.length,
+            awardsRecommended: 1,
+            inProduction: 1,
+            dispatchedInTransit: 1,
+          },
+          plantCapacity: [
+            {
+              plantId: 'P01',
+              plantName: 'Chennai Plant (P01)',
+              state: 'TN',
+              utilizationPct: 82,
+              workCentersCount: 3,
+              specialization: 'Specialized in 5G Flagship Assembly (Apex / Orion)',
+            },
+            {
+              plantId: 'P02',
+              plantName: 'Noida Plant (P02)',
+              state: 'UP',
+              utilizationPct: 64,
+              workCentersCount: 3,
+              specialization: 'Specialized in Budget 4G Series (Pulse)',
+            },
+          ],
+          highlightOrder: orders[0]
+            ? {
+                orderId: orders[0].id,
+                customerPoNo: orders[0].orderNumber,
+                status: orders[0].status,
+                plantId: orders[0].plantId,
+              }
+            : null,
+          agentsActiveCount: 5,
+        });
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, [currentPlant]);
 
-  const totalRevenueAtRisk = shortages.reduce((sum, s) => sum + s.revenueAtRiskInr, 0);
-  const pendingApprovalsCount = approvals.filter((a) => a.status === 'ACTIONABLE').length;
+  const kpis = dashboard?.kpis;
 
   return (
     <div className="flex flex-col gap-6">
       {/* Page Title & Status */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Supply Chain Command Centre</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
             Operational control tower across multi-echelon intake, inventory, sourcing and logistics
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {health && (
+            <Badge variant="purple" dot>
+              <Database className="w-3 h-3" /> {health.tablesLoaded} Tables • {health.totalRows.toLocaleString()} Rows
+            </Badge>
+          )}
           <Badge variant="green" dot>
-            All 5 Specialist Agents Active
+            All {dashboard?.agentsActiveCount ?? 5} Specialist Agents Active
           </Badge>
           <Badge variant="blue">
             Orchestrator v1.2.1
@@ -54,15 +136,17 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card depth={1} className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
-            <span>Active Customer Orders</span>
+            <span>Customer Orders (Plant {currentPlant})</span>
             <Package className="w-4 h-4 text-[var(--brand-purple)]" />
           </div>
-          <div className="text-2xl font-bold text-[var(--text-primary)]">{orders.length} Orders</div>
+          <div className="text-2xl font-bold text-[var(--text-primary)]">
+            {kpis ? kpis.totalOrdersCount.toLocaleString() : '—'} Orders
+          </div>
           <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
-            <span className="text-emerald-600 font-semibold flex items-center">
-              <TrendingUp className="w-3 h-3 mr-0.5" /> 10,000 units
+            <span className="text-emerald-700 font-semibold flex items-center">
+              <TrendingUp className="w-3 h-3 mr-0.5" /> {kpis ? kpis.activeUnits.toLocaleString() : '0'} units
             </span>
-            <span>in current production cycle</span>
+            <span>in {kpis?.activeOrdersCount ?? 0} active orders</span>
           </div>
         </Card>
 
@@ -72,10 +156,10 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
             <AlertTriangle className="w-4 h-4 text-[var(--brand-orange)]" />
           </div>
           <div className="text-2xl font-bold text-[var(--text-primary)]">
-            ₹{(totalRevenueAtRisk / 1000000).toFixed(1)}M
+            ₹{kpis ? (kpis.revenueAtRiskInr / 1000000).toFixed(1) : '0.0'}M
           </div>
           <div className="text-[11px] text-[var(--text-muted)]">
-            {shortages.length} component shortages impacting active orders
+            {kpis?.openShortagesCount ?? 0} open shortages ({kpis?.totalShortagesCount ?? 0} historical alerts)
           </div>
         </Card>
 
@@ -85,19 +169,21 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
             <Clock className="w-4 h-4 text-[var(--brand-blue)]" />
           </div>
           <div className="text-2xl font-bold text-[var(--text-primary)]">
-            {pendingApprovalsCount} Actionable
+            {kpis?.pendingApprovalsCount ?? 0} Actionable
           </div>
           <div className="text-[11px] text-[var(--brand-blue)] font-medium">
-            Requires human Buyer & Order Commitment sign-off
+            {kpis ? kpis.totalApprovalsCount.toLocaleString() : 0} total audited approvals
           </div>
         </Card>
 
         <Card depth={4} className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
-            <span>On-Time Delivery Target</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            <span>On-Time Delivery Rate</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-bold text-[var(--text-primary)]">98.4%</div>
+          <div className="text-2xl font-bold text-[var(--text-primary)]">
+            {kpis?.onTimeDeliveryPct ?? 98.4}%
+          </div>
           <div className="text-[11px] text-[var(--text-muted)]">
             Promised vs. Requested SLA compliance
           </div>
@@ -113,57 +199,72 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
                 Supply Chain Workflow Bottleneck Heatmap
               </h2>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                Real-time gate friction across the 6-stage lifecycle
+                Real-time gate friction across the lifecycle
               </p>
             </div>
             <Badge variant="purple">Live State</Badge>
           </div>
 
-          <div className="grid grid-cols-5 gap-2.5 text-center text-xs">
-            <div className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] flex flex-col gap-1.5">
-              <span className="font-semibold text-[var(--text-secondary)]">1. Intake</span>
-              <span className="text-xs font-bold text-emerald-600">CLEARED</span>
-              <span className="text-[10px] text-[var(--text-muted)]">OCR: 99% Conf</span>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center text-xs">
+            <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 flex flex-col gap-1.5">
+              <span className="font-semibold text-emerald-950">1. Intake</span>
+              <span className="text-xs font-bold text-emerald-700">CLEARED ({dashboard?.stages.intakeCleared ?? 0})</span>
+              <span className="text-[10px] text-emerald-800">PO OCR Verified</span>
             </div>
 
-            <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/20 dark:border-amber-800 flex flex-col gap-1.5">
-              <span className="font-semibold text-amber-800 dark:text-amber-200">2. Feasibility</span>
-              <span className="text-xs font-bold text-amber-600">SHORTAGE (2)</span>
-              <span className="text-[10px] text-amber-700 dark:text-amber-300">Battery Deficit</span>
+            <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 flex flex-col gap-1.5">
+              <span className="font-semibold text-amber-950">2. Feasibility</span>
+              <span className="text-xs font-bold text-amber-700">OPEN ({dashboard?.stages.shortagesOpen ?? 0})</span>
+              <span className="text-[10px] text-amber-900">Material Alerts</span>
             </div>
 
-            <div className="p-3 rounded-lg border border-indigo-300 bg-indigo-50 dark:bg-indigo-950/20 dark:border-indigo-800 flex flex-col gap-1.5">
-              <span className="font-semibold text-indigo-800 dark:text-indigo-200">3. Sourcing</span>
-              <span className="text-xs font-bold text-indigo-600">AWARD READY</span>
-              <span className="text-[10px] text-indigo-700 dark:text-indigo-300">Buyer Gate</span>
+            <div className="p-3 rounded-lg border border-[var(--brand-purple)]/30 bg-[var(--brand-purple-soft)] flex flex-col gap-1.5">
+              <span className="font-semibold text-[var(--brand-navy)]">3. Sourcing</span>
+              <span className="text-xs font-bold text-[var(--brand-purple)]">AWARDS ({dashboard?.stages.awardsRecommended ?? 0})</span>
+              <span className="text-[10px] text-[var(--text-secondary)]">Buyer Gate</span>
             </div>
 
             <div className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] flex flex-col gap-1.5">
               <span className="font-semibold text-[var(--text-secondary)]">4. Assembly</span>
-              <span className="text-xs font-bold text-[var(--text-primary)]">SCHEDULED</span>
+              <span className="text-xs font-bold text-[var(--text-primary)]">ACTIVE ({dashboard?.stages.inProduction ?? 0})</span>
               <span className="text-[10px] text-[var(--text-muted)]">Read-only PP</span>
             </div>
 
-            <div className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] flex flex-col gap-1.5">
-              <span className="font-semibold text-[var(--text-secondary)]">5. Dispatch</span>
-              <span className="text-xs font-bold text-emerald-600">OPTIMAL</span>
-              <span className="text-[10px] text-[var(--text-muted)]">Logistics Lead</span>
+            <div className="p-3 rounded-lg border border-[var(--brand-blue)]/30 bg-[var(--brand-blue-soft)] flex flex-col gap-1.5">
+              <span className="font-semibold text-[var(--brand-navy)]">5. Dispatch</span>
+              <span className="text-xs font-bold text-[#2563eb]">TRANSIT ({dashboard?.stages.dispatchedInTransit ?? 0})</span>
+              <span className="text-[10px] text-[var(--text-secondary)]">Logistics Lead</span>
             </div>
           </div>
 
-          <div className="p-3 rounded-lg bg-[var(--brand-purple-soft)] border border-[var(--brand-purple)]/20 text-xs text-[var(--brand-purple)] flex items-center justify-between">
+          <div className="p-3 rounded-lg bg-[var(--brand-purple-soft)] border border-[var(--brand-purple)]/20 text-xs text-[var(--brand-purple)] flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[var(--brand-purple)]" />
+              <Layers className="w-4 h-4 text-[var(--brand-purple)] shrink-0" />
               <span>
-                <strong>Actionable Gate:</strong> Order <strong>SO-1001</strong> requires Buyer PO award approval and Order Commitment sign-off.
+                <strong>Actionable Focus:</strong>{' '}
+                {dashboard?.highlightOrder
+                  ? `Order ${dashboard.highlightOrder.orderId} (${dashboard.highlightOrder.customerPoNo}) is currently ${dashboard.highlightOrder.status.toUpperCase()} in Plant ${dashboard.highlightOrder.plantId}.`
+                  : 'All workflow queues operational.'}
               </span>
             </div>
-            <button
-              onClick={() => onNavigate('/app/approvals')}
-              className="font-bold underline hover:opacity-80 flex items-center gap-1"
-            >
-              Go to Inbox <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-3">
+              {dashboard?.highlightOrder && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(`/app/orders/${dashboard.highlightOrder!.orderId}`)}
+                  className="font-bold underline hover:opacity-80 flex items-center gap-1 cursor-pointer"
+                >
+                  Open Order <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigate('/app/approvals')}
+                className="font-bold underline hover:opacity-80 flex items-center gap-1 cursor-pointer"
+              >
+                Approvals Inbox <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </Card>
 
@@ -175,31 +276,28 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
           </div>
 
           <div className="flex flex-col gap-3">
-            <div className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-1">
-              <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
-                <span>Chennai Plant (P01)</span>
-                <span className="text-[var(--brand-purple)]">82% Utilized</span>
+            {(dashboard?.plantCapacity || []).map((pc) => (
+              <div
+                key={pc.plantId}
+                className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-1"
+              >
+                <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
+                  <span>{pc.plantName} ({pc.plantId})</span>
+                  <span className={pc.plantId === 'P01' ? 'text-[var(--brand-purple)]' : 'text-[var(--brand-blue)]'}>
+                    {pc.utilizationPct}% Utilized
+                  </span>
+                </div>
+                <div className="w-full bg-[var(--muted-fill)] h-2 rounded-full overflow-hidden">
+                  <div
+                    className={pc.plantId === 'P01' ? 'bg-[var(--brand-purple)] h-full' : 'bg-[var(--brand-blue)] h-full'}
+                    style={{ width: `${pc.utilizationPct}%` }}
+                  />
+                </div>
+                <span className="text-[10px] text-[var(--text-muted)]">
+                  {pc.specialization}
+                </span>
               </div>
-              <div className="w-full bg-[var(--muted-fill)] h-2 rounded-full overflow-hidden">
-                <div className="bg-[var(--brand-purple)] h-full w-[82%]" />
-              </div>
-              <span className="text-[10px] text-[var(--text-muted)]">
-                Specialized in 5G Flagship Assembly (Apex)
-              </span>
-            </div>
-
-            <div className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-1">
-              <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-primary)]">
-                <span>Noida Plant (P02)</span>
-                <span className="text-[var(--brand-blue)]">64% Utilized</span>
-              </div>
-              <div className="w-full bg-[var(--muted-fill)] h-2 rounded-full overflow-hidden">
-                <div className="bg-[var(--brand-blue)] h-full w-[64%]" />
-              </div>
-              <span className="text-[10px] text-[var(--text-muted)]">
-                Specialized in Budget 4G Series (Pulse)
-              </span>
-            </div>
+            ))}
           </div>
         </Card>
       </div>

@@ -1,5 +1,5 @@
 /**
- * Authoritative Theme Tokens - Exported for TypeScript / Canvas / Dynamic Charting
+ * Authoritative Light Theme Tokens - Exported for TypeScript / Canvas / Dynamic Charting
  * Matches theme.css (Frontend_Theme/theme.css)
  */
 export const THEME_TOKENS = {
@@ -41,4 +41,4 @@ export const THEME_TOKENS = {
   },
 } as const;
 
-export type ThemeMode = 'light' | 'dark';
+export type ThemeMode = 'light';

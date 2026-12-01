@@ -6,9 +6,10 @@ import { DeferredRouteView } from '@/app/views/DeferredRouteView';
 import { AccessDeniedView } from '@/app/views/AccessDeniedView';
 import { ParamRouteView } from '@/app/views/ParamRouteView';
 
-// Existing domain views
+// Domain views
 import { CommandCentreView } from '@/domain/command-centre/CommandCentreView';
 import { OrdersView } from '@/domain/orders/OrdersView';
+import { OrderDetailView } from '@/domain/orders/OrderDetailView';
 import { InventoryView } from '@/domain/inventory/InventoryView';
 import { ProcurementView } from '@/domain/procurement/ProcurementView';
 import { ApprovalsView } from '@/domain/approvals/ApprovalsView';
@@ -50,8 +51,9 @@ export const AppRoutes: React.FC = () => {
           Session established. Active user verified via enterprise Single Sign-On (SSO).
         </p>
         <button
+          type="button"
           onClick={() => navigate('/app/dashboard')}
-          className="px-4 py-2 rounded-lg bg-[var(--brand-purple)] text-white text-xs font-semibold"
+          className="px-4 py-2 rounded-lg bg-[var(--brand-purple)] text-white text-xs font-semibold cursor-pointer"
         >
           Enter Platform Workspace
         </button>
@@ -66,6 +68,18 @@ export const AppRoutes: React.FC = () => {
 
     case '/app/orders':
       return <OrdersView onNavigate={navigate} />;
+
+    case '/app/orders/:orderId':
+      return <OrderDetailView orderId={params.orderId} initialTab="overview" />;
+
+    case '/app/orders/:orderId/workflow':
+      return <OrderDetailView orderId={params.orderId} initialTab="workflow" />;
+
+    case '/app/orders/:orderId/fulfilment':
+      return <OrderDetailView orderId={params.orderId} initialTab="fulfilment" />;
+
+    case '/app/orders/:orderId/commitment':
+      return <OrderDetailView orderId={params.orderId} initialTab="commitment" />;
 
     case '/app/inventory':
       return <InventoryView />;

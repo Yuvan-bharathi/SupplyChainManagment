@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useMemo } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
 import type { UserIdentity, UserPersona, AuthContextType } from './types';
+import { apiClient } from '@/services/api/client';
 
 export type { UserIdentity, UserPersona, AuthContextType };
 
@@ -31,6 +32,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const tenantId = 'T001';
 
   const isSimulatedDev = import.meta.env.DEV;
+
+  useEffect(() => {
+    apiClient.setContext({
+      tenantId,
+      plantId: currentPlant,
+      ...(import.meta.env.DEV
+        ? {
+            devUserId: currentUser.id,
+            devRole: currentUser.role,
+          }
+        : {}),
+    });
+  }, [tenantId, currentPlant, currentUser]);
 
   const setPlant = (plantId: string) => {
     setCurrentPlant(plantId);

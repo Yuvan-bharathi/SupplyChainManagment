@@ -1,0 +1,111 @@
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details?: unknown;
+
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface ApiContextHeaders {
+  tenantId: string;
+  plantId: string;
+  devUserId?: string;
+  devRole?: string;
+}
+
+class HttpApiClient {
+  private baseUrl: string = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1';
+  private context: ApiContextHeaders = {
+    tenantId: 'T001',
+    plantId: 'P01',
+  };
+
+  public setContext(next: Partial<ApiContextHeaders>): void {
+    this.context = { ...this.context, ...next };
+  }
+
+  public getContext(): ApiContextHeaders {
+    return { ...this.context };
+  }
+
+  private buildHeaders(extra?: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Tenant-Id': this.context.tenantId,
+      'X-Plant-Id': this.context.plantId,
+      ...extra,
+    };
+
+    // Dev impersonation headers strictly isolated behind compile-time DEV guard
+    if (import.meta.env.DEV) {
+      if (this.context.devUserId) headers['X-Dev-User-Id'] = this.context.devUserId;
+      if (this.context.devRole) headers['X-Dev-Role'] = this.context.devRole;
+    }
+
+    return headers;
+  }
+
+  public async request<T>(
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+    path: string,
+    options?: {
+      query?: Record<string, string | number | boolean | undefined>;
+      body?: unknown;
+      idempotencyKey?: string;
+    }
+  ): Promise<T> {
+    const url = new URL(`${this.baseUrl}${path}`, window.location.origin);
+    if (options?.query) {
+      for (const [k, v] of Object.entries(options.query)) {
+        if (v !== undefined && v !== '') {
+          url.searchParams.set(k, String(v));
+        }
+      }
+    }
+
+    const extraHeaders: Record<string, string> = {};
+    if (options?.idempotencyKey) {
+      extraHeaders['Idempotency-Key'] = options.idempotencyKey;
+    }
+
+    const response = await fetch(url.toString(), {
+      method,
+      headers: this.buildHeaders(extraHeaders),
+      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+
+    const json = await response.json().catch(() => null);
+
+    if (!response.ok || (json && json.ok === false)) {
+      const errObj = json?.error;
+      throw new ApiError(
+        response.status,
+        errObj?.code || 'HTTP_ERROR',
+        errObj?.message || `API request failed with status ${response.status}`,
+        errObj?.details
+      );
+    }
+
+    return (json?.data ?? json) as T;
+  }
+
+  public get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
+    return this.request<T>('GET', path, { query });
+  }
+
+  public post<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+    return this.request<T>('POST', path, { body, idempotencyKey });
+  }
+
+  public patch<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>('PATCH', path, { body });
+  }
+}
+
+export const apiClient = new HttpApiClient();

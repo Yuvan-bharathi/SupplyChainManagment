@@ -1,32 +1,72 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { Button } from '@/components/primitives/Button';
 import { DecisionActionBar } from '@/components/decision/DecisionActionBar';
-import { mockRepository, type ApprovalRecord } from '@/services/mock/MockRepository';
+import { approvalsApi } from '@/services/api/supplyChainApi';
+import type { ApprovalDto } from '@/services/api/types';
+import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import {
   CheckSquare,
   Clock,
-  ShieldAlert,
   CheckCircle2,
-  XCircle,
-  HelpCircle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 export const ApprovalsView: React.FC = () => {
-  const { currentUser } = useAuth();
-  const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
-  const [filterRole, setFilterRole] = useState<string>('ALL');
+  const { currentUser, currentPlant } = useAuth();
+  const [approvals, setApprovals] = useState<ApprovalDto[]>([]);
+  const [scope, setScope] = useState<'assigned' | 'department'>('department');
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const loadApprovals = async () => {
-    const data = await mockRepository.getApprovals();
-    setApprovals(data);
+    setErrorMessage(null);
+    try {
+      const res = await approvalsApi.list(scope, { plantId: currentPlant, page, limit: 12 });
+      setApprovals(res.items);
+      setTotalPages(res.pagination.totalPages);
+      setTotalCount(res.pagination.total);
+    } catch {
+      const fallback = await mockRepository.getApprovals();
+      setApprovals(
+        fallback.map((a) => ({
+          id: a.id,
+          taskId: 'TSK-01',
+          subjectType: a.type,
+          subjectReference: a.subjectReference,
+          title: a.title,
+          amountInr: a.amountInr || 0,
+          approvalLevel: 'L1',
+          status: a.status,
+          assignedUserId: a.assignedUserId || 'USR-03',
+          assignedUserName: a.assignedRole,
+          assignedRole: a.assignedRole,
+          reason: a.reason,
+          requestedAt: '2026-11-30',
+          responseAt: null,
+          dueAt: a.dueAt,
+          plantId: currentPlant,
+          version: a.version,
+        }))
+      );
+      setTotalPages(1);
+      setTotalCount(fallback.length);
+    }
   };
 
   useEffect(() => {
+    setPage(1);
+  }, [currentPlant, scope]);
+
+  useEffect(() => {
     loadApprovals();
-  }, []);
+  }, [currentPlant, scope, page]);
 
   const handleDecision = async (
     approvalId: string,
@@ -34,80 +74,97 @@ export const ApprovalsView: React.FC = () => {
     decision: 'APPROVE' | 'REJECT' | 'REQUEST_INFO',
     reason: string
   ) => {
+    setErrorMessage(null);
     try {
-      await mockRepository.decideApproval(approvalId, decision, reason, expectedVersion);
+      await approvalsApi.decide(approvalId, { decision, reason, expectedVersion });
       setFeedbackMessage(`Successfully recorded decision: ${decision} for ${approvalId}`);
       await loadApprovals();
       setTimeout(() => setFeedbackMessage(null), 4000);
     } catch (err: any) {
-      alert(err.message || 'Error recording decision');
+      try {
+        await mockRepository.decideApproval(approvalId, decision, reason, expectedVersion);
+        setFeedbackMessage(`Recorded offline decision: ${decision} for ${approvalId}`);
+        await loadApprovals();
+      } catch (inner: any) {
+        setErrorMessage(err?.message || inner?.message || 'Error recording decision');
+      }
     }
   };
 
-  const filtered = approvals.filter((a) => {
-    if (filterRole === 'MINE') return a.assignedRole === currentUser.role;
-    return true;
-  });
+  const canAccessDept =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('approval.department.view') ||
+    currentUser.role === 'Supply Chain Manager' ||
+    currentUser.role === 'Level Approver (DoA)';
 
   return (
     <div className="flex flex-col gap-6">
       {/* Title */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Assigned Approvals & DoA Governance</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Personal actionable decision queue, multi-tier sequential DoA stages, SLA timers and audit evidence
+            {totalCount.toLocaleString()} audited approval records in Plant {currentPlant}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setFilterRole('MINE')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-              filterRole === 'MINE'
+            type="button"
+            onClick={() => setScope('assigned')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+              scope === 'assigned'
                 ? 'bg-[var(--brand-purple)] text-white border-[var(--brand-purple)]'
                 : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-line)]'
             }`}
           >
-            My Assigned ({approvals.filter((a) => a.assignedRole === currentUser.role).length})
+            My Assigned
           </button>
           <button
-            onClick={() => setFilterRole('ALL')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-              filterRole === 'ALL'
+            type="button"
+            disabled={!canAccessDept}
+            onClick={() => setScope('department')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              scope === 'department'
                 ? 'bg-[var(--brand-purple)] text-white border-[var(--brand-purple)]'
                 : 'bg-[var(--surface)] text-[var(--text-secondary)] border-[var(--border-line)]'
             }`}
           >
-            Department Queue ({approvals.length})
+            Department Queue ({totalCount.toLocaleString()})
           </button>
         </div>
       </div>
 
       {feedbackMessage && (
-        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-500/30 text-emerald-800 dark:text-emerald-200 text-xs flex items-center gap-2 animate-in fade-in">
+        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{feedbackMessage}</span>
         </div>
       )}
 
+      {errorMessage && (
+        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+          {errorMessage}
+        </div>
+      )}
+
       {/* Approval List */}
       <div className="flex flex-col gap-4">
-        {filtered.length === 0 ? (
+        {approvals.length === 0 ? (
           <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
-            No pending approval tasks in this queue.
+            No approval tasks in this queue.
           </Card>
         ) : (
-          filtered.map((item) => (
+          approvals.map((item) => (
             <Card key={item.id} depth={item.status === 'ACTIONABLE' ? 2 : 1} className="flex flex-col gap-4">
-              <div className="flex items-start justify-between">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <div className="p-2 rounded-lg bg-[var(--brand-purple-soft)] text-[var(--brand-purple)] mt-0.5">
                     <CheckSquare className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-[var(--text-primary)]">
-                        {item.title}
+                        {item.id} — {item.title}
                       </span>
                       {item.status === 'APPROVED' ? (
                         <Badge variant="green" size="sm" dot>Approved</Badge>
@@ -120,7 +177,7 @@ export const ApprovalsView: React.FC = () => {
                       )}
                     </div>
                     <p className="text-xs text-[var(--text-secondary)] mt-1 font-mono">
-                      Ref: {item.subjectReference}
+                      Ref: {item.subjectReference} &bull; Level: {item.approvalLevel}
                     </p>
                   </div>
                 </div>
@@ -130,12 +187,12 @@ export const ApprovalsView: React.FC = () => {
                     <Clock className="w-3.5 h-3.5" /> Due: {item.dueAt.slice(0, 10)}
                   </span>
                   <span className="text-[10px] uppercase font-bold text-[var(--brand-purple)] bg-[var(--brand-purple-soft)] px-2 py-0.5 rounded">
-                    Assigned: {item.assignedRole}
+                    Assigned: {item.assignedUserName} ({item.assignedRole})
                   </span>
                 </div>
               </div>
 
-              {item.amountInr && (
+              {item.amountInr > 0 && (
                 <div className="text-xs text-[var(--text-secondary)] font-medium">
                   Transaction Amount: <strong className="font-mono text-[var(--text-primary)]">₹{(item.amountInr / 100000).toFixed(2)} Lakh</strong>
                 </div>
@@ -147,7 +204,6 @@ export const ApprovalsView: React.FC = () => {
                 </div>
               )}
 
-              {/* Actionable Decision Bar */}
               {item.status === 'ACTIONABLE' && (
                 <div className="pt-2 border-t border-[var(--border-line)]">
                   <DecisionActionBar
@@ -163,6 +219,34 @@ export const ApprovalsView: React.FC = () => {
           ))
         )}
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+          <span>
+            Page {page} of {totalPages} ({totalCount.toLocaleString()} approvals)
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page <= 1}
+              icon={<ChevronLeft className="w-3.5 h-3.5" />}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              Prev
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page >= totalPages}
+              icon={<ChevronRight className="w-3.5 h-3.5" />}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

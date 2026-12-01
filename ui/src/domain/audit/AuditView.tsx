@@ -1,29 +1,72 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
-import { mockRepository, type TelemetryEvent } from '@/services/mock/MockRepository';
+import { auditApi } from '@/services/api/supplyChainApi';
+import type { AuditTelemetryDto } from '@/services/api/types';
+import { mockRepository } from '@/services/mock/MockRepository';
+import { useAuth } from '@/core/auth/AuthContext';
 import {
-  ShieldCheck,
-  Cpu,
-  Coins,
-  Clock,
-  Sparkles,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 
 export const AuditView: React.FC = () => {
-  const [telemetry, setTelemetry] = useState<TelemetryEvent[]>([]);
+  const { currentPlant } = useAuth();
+  const [telemetry, setTelemetry] = useState<AuditTelemetryDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalCount, setTotalCount] = useState(0);
 
   useEffect(() => {
-    mockRepository.getTelemetry().then(setTelemetry);
-  }, []);
+    setPage(1);
+  }, [currentPlant]);
 
-  const columns: Column<TelemetryEvent>[] = [
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await auditApi.listEvents({ plantId: currentPlant, page, limit: 25 });
+        if (active) {
+          setTelemetry(res.items);
+          setTotalPages(res.pagination.totalPages);
+          setTotalCount(res.pagination.total);
+        }
+      } catch {
+        const fallback = await mockRepository.getTelemetry();
+        if (!active) return;
+        setTelemetry(
+          fallback.map((t) => ({
+            ...t,
+            taskId: t.workflowId,
+          }))
+        );
+        setTotalPages(1);
+        setTotalCount(fallback.length);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [currentPlant, page]);
+
+  const columns: Column<AuditTelemetryDto>[] = [
     {
-      key: 'workflowId',
-      header: 'Workflow ID',
+      key: 'id',
+      header: 'Call / Task ID',
       sortable: true,
-      render: (row) => <span className="font-mono text-xs font-bold text-[var(--brand-purple)]">{row.workflowId}</span>,
+      render: (row) => (
+        <div className="flex flex-col">
+          <span className="font-mono text-xs font-bold text-[var(--brand-purple)]">{row.id}</span>
+          <span className="font-mono text-[10px] text-[var(--text-muted)]">{row.taskId}</span>
+        </div>
+      ),
     },
     {
       key: 'agentName',
@@ -38,7 +81,7 @@ export const AuditView: React.FC = () => {
     },
     {
       key: 'model',
-      header: 'Model / Gateway',
+      header: 'Model / Provider',
       sortable: true,
       render: (row) => <span className="font-mono text-[11px] text-[var(--text-secondary)]">{row.model}</span>,
     },
@@ -48,8 +91,8 @@ export const AuditView: React.FC = () => {
       sortable: true,
       render: (row) => (
         <div className="flex items-center gap-1.5">
-          <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
-          <span className="font-bold text-xs text-emerald-600">
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+          <span className="font-bold text-xs text-emerald-700">
             {(row.groundingScore * 100).toFixed(0)}% Verified
           </span>
         </div>
@@ -82,11 +125,11 @@ export const AuditView: React.FC = () => {
   return (
     <div className="flex flex-col gap-6">
       {/* Title */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Audit Trail & AI Model Telemetry</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Immutable causal audit logs, model latency, token cost tracking and RAG hallucination grounding checks
+            {totalCount.toLocaleString()} immutable LLM calls & grounding checks in Plant {currentPlant}
           </p>
         </div>
         <Badge variant="green" dot>
@@ -98,8 +141,38 @@ export const AuditView: React.FC = () => {
         <DataTable
           data={telemetry}
           columns={columns}
+          loading={loading}
+          pageSize={25}
           keyExtractor={(item) => item.id}
         />
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between pt-2 border-t border-[var(--border-line)] text-xs text-[var(--text-secondary)]">
+            <span>
+              Page {page} of {totalPages} ({totalCount.toLocaleString()} total telemetry events)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                icon={<ChevronLeft className="w-3.5 h-3.5" />}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Prev
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                icon={<ChevronRight className="w-3.5 h-3.5" />}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </Card>
     </div>
   );

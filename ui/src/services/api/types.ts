@@ -1,0 +1,402 @@
+export interface PaginationMeta {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  pagination: PaginationMeta;
+}
+
+export interface DatasetHealthDto {
+  status: string;
+  datasetVersion: string;
+  tablesLoaded: number;
+  totalRows: number;
+  loadDurationMs: number;
+}
+
+export interface DashboardDto {
+  kpis: {
+    totalOrdersCount: number;
+    activeOrdersCount: number;
+    activeUnits: number;
+    openShortagesCount: number;
+    totalShortagesCount: number;
+    revenueAtRiskInr: number;
+    pendingApprovalsCount: number;
+    totalApprovalsCount: number;
+    onTimeDeliveryPct: number;
+    openPurchaseOrdersCount: number;
+    inTransitShipmentsCount: number;
+    rfqsCount: number;
+  };
+  stages: {
+    intakeCleared: number;
+    shortagesOpen: number;
+    awardsRecommended: number;
+    inProduction: number;
+    dispatchedInTransit: number;
+  };
+  plantCapacity: Array<{
+    plantId: string;
+    plantName: string;
+    state: string;
+    utilizationPct: number;
+    workCentersCount: number;
+    specialization: string;
+  }>;
+  highlightOrder: {
+    orderId: string;
+    customerPoNo: string;
+    status: string;
+    plantId: string;
+  } | null;
+  agentsActiveCount: number;
+}
+
+export interface OrderSummaryDto {
+  id: string;
+  orderNumber: string;
+  customerPoNo: string;
+  customerId: string;
+  customerName: string;
+  plantId: string;
+  shipTo: string;
+  priority: string;
+  paymentTerms: string;
+  requestedDate: string;
+  promisedDate: string | null;
+  feasibilityStatus: string;
+  status: string;
+  currency: string;
+  totalAmount: number;
+  totalUnits: number;
+  lineCount: number;
+  financeStatus: 'PASS' | 'FAIL' | 'PENDING';
+  shortageCount: number;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface OrderDetailDto extends OrderSummaryDto {
+  customer: {
+    customerId: string;
+    name: string;
+    email: string;
+    gstin: string;
+    billingAddress: string;
+    creditLimit: number | null;
+    paymentTerms: string;
+  } | null;
+  items: Array<{
+    lineNo: number;
+    itemId: string;
+    productId: string;
+    sku: string;
+    productName: string;
+    quantity: number;
+    unitPrice: number;
+    totalPrice: number;
+    uom: string;
+    lineStatus: string;
+    bomId: string;
+    bomVersion: string;
+    bomComponentsCount: number;
+    bomItems: Array<{
+      materialId: string;
+      materialCode: string;
+      materialName: string;
+      qtyPerUnit: number;
+      uom: string;
+    }>;
+  }>;
+  financeGate: {
+    checkId: string | null;
+    status: 'PASS' | 'FAIL' | 'PENDING';
+    creditOk: boolean;
+    marginOk: boolean;
+    advanceRequired: boolean;
+    marginPct: number;
+    requests: Array<Record<string, string>>;
+  };
+  inventoryGate: {
+    status: 'PASS' | 'HOLD' | 'PENDING';
+    bomExplosionComplete: boolean;
+    hasShortage: boolean;
+    shortageItemsCount: number;
+    shortages: Array<{
+      impactId: string;
+      alertId: string;
+      materialId: string;
+      materialName: string;
+      qtyShort: number;
+      needBy: string;
+      productionOrderId: string;
+      status: string;
+    }>;
+  };
+  feasibilityPlans: Array<{
+    planId: string;
+    workflowId: string;
+    totalQty: number;
+    verdict: string;
+    deliveryDate: string;
+    deadlineDate: string;
+    bufferDays: number;
+    biggestRisk: string;
+    createdAt: string;
+    steps: Array<{
+      stepId: string;
+      stepName: string;
+      startDay: number;
+      endDay: number;
+      qty: number | null;
+    }>;
+  }>;
+  promiseChecks: Array<{
+    checkId: string;
+    workflowId: string;
+    planId: string;
+    stockOk: boolean;
+    capacityOk: boolean;
+    promisedDate: string;
+    confidence: number;
+    risks: unknown;
+    bomRefs: unknown;
+    createdAt: string;
+  }>;
+  fulfilmentSchedules: Array<{
+    scheduleId: string;
+    orderItemId: string;
+    shipmentId: string;
+    plannedQuantity: number;
+    requestedDate: string;
+    approvedDate: string;
+    status: string;
+  }>;
+  statusHistory: Array<{
+    historyId: string;
+    fromStatus: string | null;
+    toStatus: string;
+    changedAt: string;
+  }>;
+  orderChanges: Array<Record<string, string>>;
+  workflows: Array<{
+    workflowId: string;
+    status: string;
+    startedAt: string;
+    sharedContext: unknown;
+    tasks: Array<{
+      taskId: string;
+      agentId: string;
+      agentName: string;
+      status: string;
+      confidence: number;
+      reasoningSummary: string;
+      groundingPassed: boolean;
+      createdAt: string;
+    }>;
+    events: Array<{
+      eventId: string;
+      eventType: string;
+      payload: unknown;
+      timestamp: string;
+    }>;
+    exceptions: Array<Record<string, string>>;
+  }>;
+  approvals: Array<{
+    approvalId: string;
+    subjectType: string;
+    amount: number;
+    approvalLevel: string;
+    status: string;
+    decisionReason: string;
+    requestedAt: string;
+    responseAt: string | null;
+    dueAt: string;
+    version: number;
+  }>;
+  shipments: Array<{
+    shipmentId: string;
+    carrierName: string;
+    trackingNumber: string;
+    dispatchDate: string;
+    eta: string;
+    vehicleNo: string;
+    status: string;
+    eWayBillNo: string | null;
+    podStatus: string;
+    signedBy: string | null;
+  }>;
+  productionWorkOrders: Array<{
+    pwoId: string;
+    bomId: string;
+    targetDate: string;
+    startDate: string;
+    finishDate: string;
+    quantity: number;
+    status: string;
+  }>;
+}
+
+export interface InventorySummaryDto {
+  materialId: string;
+  materialCode: string;
+  materialName: string;
+  category: string;
+  plantId: string;
+  unit: string;
+  standardCost: number;
+  inTransitExcluded: number;
+  locationsCount: number;
+  reorderPoint: number;
+  buckets: {
+    grossPhysicalOnHand: number;
+    allocated: number;
+    reserved: number;
+    overlappingAllocReserved: number;
+    blocked: number;
+    qualityHeld: number;
+    damagedOrRejected: number;
+    safetyStock: number;
+  };
+  currentNetAvailable: number;
+}
+
+export interface ShortageDto {
+  id: string;
+  materialId: string;
+  materialName: string;
+  orderId: string;
+  plantId: string;
+  shortageDate: string;
+  deficitQuantity: number;
+  uom: string;
+  alertType: string;
+  affectedOrdersCount: number;
+  revenueAtRiskInr: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface RfqDto {
+  id: string;
+  rfqNumber: string;
+  proposalId: string;
+  plantId: string;
+  materialId: string;
+  materialName: string;
+  targetQuantity: number;
+  requiredDate: string;
+  status: string;
+  quotes: Array<{
+    quoteId: string;
+    supplierId: string;
+    supplierName: string;
+    supplierCountry: string;
+    unitPriceInr: number;
+    leadTimeDays: number;
+    freightInr: number;
+    landedCostInr: number;
+    qualityRating: number;
+    esgScore: number;
+    isRecommended: boolean;
+  }>;
+  awardDecision: {
+    awardId: string;
+    quoteId: string;
+    recommendedBy: string;
+    decidedBy: string;
+    reason: string;
+    decidedAt: string;
+  } | null;
+  linkedPoId: string | null;
+}
+
+export interface ApprovalDto {
+  id: string;
+  taskId: string;
+  subjectType: string;
+  subjectReference: string;
+  title: string;
+  amountInr: number;
+  approvalLevel: string;
+  status: string;
+  assignedUserId: string;
+  assignedUserName: string;
+  assignedRole: string;
+  reason?: string;
+  requestedAt: string;
+  responseAt: string | null;
+  dueAt: string;
+  plantId: string;
+  version: number;
+}
+
+export interface InboundReceiptDto {
+  id: string;
+  grnNumber: string;
+  poNumber: string;
+  asnNumber: string;
+  supplierName: string;
+  plantId: string;
+  receivedAt: string;
+  receivedQty: number;
+  discrepancyQty: number;
+  status: string;
+  qmsDisposition: 'PASS' | 'QUARANTINE' | 'FAIL';
+  quarantineReleased: boolean;
+}
+
+export interface ShipmentDto {
+  id: string;
+  shipmentNumber: string;
+  orderNumber: string;
+  customerName: string;
+  carrierName: string;
+  plantId: string;
+  dispatchDate: string;
+  eta: string;
+  vehicleNo: string;
+  packagesCount: number;
+  totalUnits: number;
+  truckBookingApproved: boolean;
+  eWayBillNumber: string;
+  status: string;
+  podStatus: 'PENDING' | 'VERIFIED' | 'DISPUTED';
+}
+
+export interface AgentOperationsDto {
+  agents: Array<{
+    id: string;
+    name: string;
+    domain: string;
+    isActive: boolean;
+    tasksCompleted: number;
+    avgLatencyMs: number;
+    status: string;
+    currentTask: string;
+  }>;
+  exceptionsCount: number;
+  openExceptionsCount: number;
+  recentExceptions: Array<Record<string, string>>;
+}
+
+export interface AuditTelemetryDto {
+  id: string;
+  taskId: string;
+  workflowId: string;
+  agentId: string;
+  agentName: string;
+  toolName: string;
+  model: string;
+  tokensUsed: number;
+  costInr: number;
+  latencyMs: number;
+  groundingScore: number;
+  timestamp: string;
+}

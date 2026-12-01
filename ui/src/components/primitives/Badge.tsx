@@ -21,22 +21,22 @@ export const Badge: React.FC<BadgeProps> = ({
   };
 
   const variantStyles = {
-    purple: 'bg-[var(--brand-purple-soft)] text-[var(--brand-purple)] border border-[var(--brand-purple)]/20',
-    blue: 'bg-[var(--brand-blue-soft)] text-[var(--brand-blue)] border border-[var(--brand-blue)]/20',
-    orange: 'bg-[var(--brand-peach-soft)] text-[var(--brand-orange)] border border-[var(--brand-orange)]/20',
-    green: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-500/20',
-    red: 'bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-500/20',
-    gray: 'bg-[var(--muted-fill)] text-[var(--muted-ink)] border border-[var(--border-line)]',
-    neutral: 'bg-[var(--dr-card)] text-[var(--text-secondary)] border border-[var(--border-line)]',
+    purple: 'bg-[var(--brand-purple-soft)] text-[var(--brand-purple)] border border-[var(--brand-purple)]/25',
+    blue: 'bg-[var(--brand-blue-soft)] text-[#2563eb] border border-[var(--brand-blue)]/25',
+    orange: 'bg-[var(--brand-peach-soft)] text-[#c2410c] border border-[var(--brand-orange)]/30',
+    green: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
+    red: 'bg-rose-50 text-rose-800 border border-rose-200',
+    gray: 'bg-[var(--muted-fill)] text-[var(--text-secondary)] border border-[var(--border-line)]',
+    neutral: 'bg-[var(--kg-bg-2)] text-[var(--text-secondary)] border border-[var(--border-line)]',
   };
 
   const dotColors = {
     purple: 'bg-[var(--brand-purple)]',
     blue: 'bg-[var(--brand-blue)]',
     orange: 'bg-[var(--brand-orange)]',
-    green: 'bg-emerald-500',
-    red: 'bg-rose-500',
-    gray: 'bg-gray-400',
+    green: 'bg-emerald-600',
+    red: 'bg-rose-600',
+    gray: 'bg-slate-400',
     neutral: 'bg-slate-400',
   };
 

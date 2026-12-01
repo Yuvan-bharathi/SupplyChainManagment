@@ -279,8 +279,8 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
       'Quality User',
       'Auditor',
     ],
-    status: 'ROUTE REGISTERED',
-    notes: 'Detailed line-item grid with independent Finance and Inventory gate audit cards',
+    status: 'WORKFLOW FUNCTIONAL',
+    notes: 'Dedicated Order 360 drilldown page with line items, BOM explosion, Finance & Inventory gates, workflows and shipments',
   },
   {
     path: '/app/orders/:orderId/workflow',
@@ -298,7 +298,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
       'Auditor',
       'Platform Support / Operations',
     ],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     notes: 'Chronological timeline of specialist agent tasks, handoffs and state machine transitions',
   },
   {
@@ -331,7 +331,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
       },
     ],
     permittedRoles: ['Order Manager', 'Supply Chain Manager', 'Logistics Manager'],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     unresolvedDependencies: [
       'order.fulfilment.propose (Table 35 proposed)',
       'order.fulfilment.acceptance.record (Table 35 proposed)',
@@ -356,7 +356,7 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
       },
     ],
     permittedRoles: ['Order Commitment Approver', 'Supply Chain Manager', 'Auditor'],
-    status: 'ROUTE REGISTERED',
+    status: 'SCREEN IMPLEMENTED',
     notes: 'Order Commitment gate: human approval required before customer confirmation dispatch',
   },
 

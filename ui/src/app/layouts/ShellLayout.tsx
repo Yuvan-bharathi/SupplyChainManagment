@@ -1,6 +1,5 @@
 import React, { useState, Suspense } from 'react';
 import { useAuth } from '@/core/auth/AuthContext';
-import { useTheme } from '@/core/theme/ThemeContext';
 import { useRouter } from '@/core/router/RouterContext';
 import {
   LayoutDashboard,
@@ -13,8 +12,6 @@ import {
   Activity,
   ShieldCheck,
   Building2,
-  Sun,
-  Moon,
   Layers,
   Factory,
   Users2,
@@ -34,7 +31,6 @@ interface ShellLayoutProps {
 
 export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   const { currentUser, currentPlant, isSimulatedDev, hasPermission } = useAuth();
-  const { theme, toggleTheme } = useTheme();
   const { pathname, navigate } = useRouter();
   const [collapsed, setCollapsed] = useState(false);
 
@@ -140,7 +136,7 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--page-bg)] text-[var(--text-primary)]">
+    <div className="h-screen overflow-hidden flex flex-col bg-[var(--page-bg)] text-[var(--text-primary)]">
       {/* Dev Persona Simulation Toolbar (Dev mode only, guarded at compile-time) */}
       {isSimulatedDev && DevPersonaToolbar && (
         <Suspense fallback={null}>
@@ -149,15 +145,21 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
       )}
 
       {/* Main Top Header */}
-      <header className="h-14 border-b border-[var(--border-line)] bg-[var(--surface)] px-5 flex items-center justify-between sticky top-0 z-40 shadow-xs">
+      <header className="h-14 shrink-0 border-b border-[var(--border-line)] bg-[var(--surface)] px-5 flex items-center justify-between z-40 shadow-xs">
         <div className="flex items-center gap-4">
           <button
+            type="button"
             onClick={() => setCollapsed(!collapsed)}
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--muted-fill)] hover:text-[var(--text-primary)] transition-colors"
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--brand-purple-soft)] hover:text-[var(--brand-purple)] transition-colors cursor-pointer"
+            title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
           >
             <Layers className="w-5 h-5 text-[var(--brand-purple)]" />
           </button>
-          <div className="flex items-center gap-2 cursor-pointer" onClick={() => navigate('/app/dashboard')}>
+          <button
+            type="button"
+            className="flex items-center gap-2 cursor-pointer text-left"
+            onClick={() => navigate('/app/dashboard')}
+          >
             <span className="font-bold text-sm text-[var(--text-primary)] tracking-tight">
               SUPPLY CHAIN
             </span>
@@ -167,7 +169,7 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
             <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-[var(--brand-blue-soft)] text-[var(--brand-blue)] border border-[var(--brand-blue)]/20 ml-1">
               v1.3.2 Baseline
             </span>
-          </div>
+          </button>
         </div>
 
         <div className="flex items-center gap-3">
@@ -179,15 +181,6 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
             </span>
             <span className="text-[10px] text-[var(--text-muted)] font-mono">T001</span>
           </div>
-
-          {/* Theme Toggle Button */}
-          <button
-            onClick={toggleTheme}
-            className="p-2 rounded-lg text-[var(--text-secondary)] hover:bg-[var(--muted-fill)] hover:text-[var(--text-primary)] transition-colors border border-[var(--border-line)]"
-            title={`Switch to ${theme === 'light' ? 'Dark' : 'Light'} Mode`}
-          >
-            {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-[var(--brand-orange)]" />}
-          </button>
 
           {/* User Profile Badge */}
           <div className="flex items-center gap-2 pl-2 border-l border-[var(--border-line)]">
@@ -210,19 +203,22 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
         </div>
       </header>
 
-      {/* Main Workspace Layout (Sidebar + Content) */}
-      <div className="flex-1 flex overflow-hidden">
-        {/* Collapsible Left Navigation */}
+      {/* Main Workspace Layout (Independent Scroll Sidebar + Independent Scroll Content) */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Light Purple Collapsible Left Navigation with independent scroll */}
         <aside
-          className={`border-r border-[var(--border-line)] bg-[var(--surface)] flex flex-col transition-all duration-200 select-none ${
+          className={`h-full shrink-0 border-r border-[var(--dr-border)] bg-[var(--brand-purple-soft)] flex flex-col overflow-hidden transition-all duration-200 select-none ${
             collapsed ? 'w-16' : 'w-64'
           }`}
         >
-          <div className="flex-1 overflow-y-auto py-4 px-2.5 flex flex-col gap-6">
+          <nav
+            aria-label="Primary Navigation"
+            className="flex-1 min-h-0 overflow-y-auto sidebar-scroll py-4 px-2.5 flex flex-col gap-5"
+          >
             {navGroups.map((group) => (
               <div key={group.label} className="flex flex-col gap-1">
                 {!collapsed && (
-                  <span className="px-3 text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                  <span className="px-3 text-[10px] font-bold text-[var(--brand-purple)]/75 uppercase tracking-wider mb-1">
                     {group.label}
                   </span>
                 )}
@@ -230,27 +226,29 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
                   const hasAccess = !item.permission || hasPermission(item.permission);
                   const isActive =
                     pathname === item.route ||
-                    (item.route !== '/app/dashboard' && pathname.startsWith(item.route.split('/').slice(0, 3).join('/')));
+                    (item.route !== '/app/dashboard' &&
+                      pathname.startsWith(item.route.split('/').slice(0, 3).join('/')));
 
                   return (
                     <button
+                      type="button"
                       key={item.route}
                       onClick={() => navigate(item.route)}
                       disabled={!hasAccess}
                       className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all text-left ${
                         isActive
-                          ? 'bg-[var(--brand-purple)] text-white font-semibold shadow-xs'
+                          ? 'bg-[var(--brand-purple)] text-white font-semibold shadow-xs cursor-pointer'
                           : hasAccess
-                          ? 'text-[var(--text-secondary)] hover:bg-[var(--muted-fill)] hover:text-[var(--text-primary)]'
+                          ? 'text-[var(--text-primary)] hover:bg-[var(--bx-wash-5)]/70 hover:text-[var(--brand-purple)] cursor-pointer'
                           : 'text-[var(--text-muted)] opacity-50 cursor-not-allowed'
                       }`}
                       title={collapsed ? item.label : undefined}
                     >
-                      <div className="flex items-center gap-3">
-                        <span className={isActive ? 'text-white' : 'text-[var(--text-muted)]'}>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className={isActive ? 'text-white' : 'text-[var(--brand-purple)]'}>
                           {item.icon}
                         </span>
-                        {!collapsed && <span>{item.label}</span>}
+                        {!collapsed && <span className="truncate">{item.label}</span>}
                       </div>
 
                       {!collapsed && !hasAccess && (
@@ -261,19 +259,19 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
                 })}
               </div>
             ))}
-          </div>
+          </nav>
 
           {/* Sidebar Footer info */}
           {!collapsed && (
-            <div className="p-3 border-t border-[var(--border-line)] bg-[var(--kg-bg-2)] text-[11px] text-[var(--text-muted)] flex items-center justify-between">
+            <div className="shrink-0 p-3 border-t border-[var(--dr-border)] bg-[var(--dr-active)] text-[11px] text-[var(--brand-purple)] font-medium flex items-center justify-between">
               <span>Tenant T001</span>
               <span>5 Specialist Agents</span>
             </div>
           )}
         </aside>
 
-        {/* Main Content Area */}
-        <main className="flex-1 overflow-y-auto p-6 bg-[var(--page-bg)]">
+        {/* Main Content Area with its own independent scroll */}
+        <main className="flex-1 h-full overflow-y-auto p-6 bg-[var(--page-bg)]">
           <div className="max-w-7xl mx-auto flex flex-col gap-6">{children}</div>
         </main>
       </div>
