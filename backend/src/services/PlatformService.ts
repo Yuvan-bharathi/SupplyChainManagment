@@ -51,8 +51,22 @@ export class PlatformService {
 
     const shortages = this.store.getTable('shortage_alerts').filter((s) => !plantId || s.plant_id === plantId);
     const openShortages = shortages.filter((s) => s.status === 'open');
-    const exposureOrders = new Set(openShortages.map((s) => s.order_id));
+    const exposureOrders = new Set<string>();
     let exposureValueInr = 0;
+    for (const s of openShortages) {
+      if (s.order_id) {
+        exposureOrders.add(s.order_id);
+      } else {
+        const impacts = this.store.shortageImpactsByAlertId.get(s.alert_id) || [];
+        for (const imp of impacts) {
+          if (imp.customer_order_id) exposureOrders.add(imp.customer_order_id);
+        }
+        if (impacts.length === 0) {
+          const mat = this.store.materialsById.get(s.material_id);
+          exposureValueInr += num(s.qty_short) * num(mat?.standard_cost || '500');
+        }
+      }
+    }
     for (const orderId of exposureOrders) {
       const ord = this.store.ordersById.get(orderId);
       if (ord) exposureValueInr += num(ord.total_amount);
@@ -248,7 +262,7 @@ export class PlatformService {
           materialId: bi.material_id,
           materialCode: mat?.code || bi.material_id,
           materialName: mat?.name || bi.material_id,
-          qtyPerUnit: num(bi.quantity_per_unit || bi.qty_per_unit || '1', 1),
+          qtyPerUnit: num(bi.quantity || bi.quantity_per_unit || bi.qty_per_unit || '1', 1),
           uom: mat?.unit_of_measure || 'PC',
         };
       });
@@ -415,6 +429,28 @@ export class PlatformService {
     }));
 
     const orderChanges = this.store.orderChangesByOrderId.get(orderId) || [];
+    const primaryWorkflowId = workflows[0]?.workflowId;
+    const inboundMessages = (primaryWorkflowId ? this.store.inboundMessagesByWorkflowId.get(primaryWorkflowId) || [] : []).map((m) => ({
+      messageId: m.message_id,
+      channel: m.channel,
+      sender: m.sender,
+      receivedAt: m.received_at,
+    }));
+    const outboundMessages = (primaryWorkflowId ? this.store.outboundMessagesByWorkflowId.get(primaryWorkflowId) || [] : []).map((m) => ({
+      messageId: m.message_id,
+      channel: m.channel,
+      approvedBy: m.approved_by,
+      subject: m.subject,
+      messageType: m.message_type,
+      sentAt: m.sent_at,
+    }));
+    const stockReservations = (this.store.reservationsByOrderId.get(orderId) || []).map((r) => ({
+      reservationId: r.reservation_id,
+      stockId: r.stock_id,
+      quantity: num(r.quantity),
+      reservationType: r.reservation_type,
+      expiresAt: r.expires_at,
+    }));
 
     return {
       ...this.formatOrderSummary(o),
@@ -471,6 +507,9 @@ export class PlatformService {
       approvals,
       shipments,
       productionWorkOrders,
+      inboundMessages,
+      outboundMessages,
+      stockReservations,
     };
   }
 
@@ -1233,6 +1272,96 @@ export class PlatformService {
       exceptionsCount: exceptions.length,
       openExceptionsCount: exceptions.filter((e) => e.status !== 'resolved').length,
       recentExceptions: exceptions.slice(-15).reverse(),
+    };
+  }
+
+  public getAgentPipeline(plantId: string | null) {
+    const inbound = this.store.getTable('inbound_messages').filter((m) => !plantId || m.plant_id === plantId);
+    const channelCounts = {
+      email: inbound.filter((m) => m.channel.toLowerCase() === 'email').length,
+      portal: inbound.filter((m) => m.channel.toLowerCase() === 'portal').length,
+      EDI: inbound.filter((m) => m.channel.toUpperCase() === 'EDI').length,
+      ERP: inbound.filter((m) => m.channel.toUpperCase() === 'ERP').length,
+    };
+
+    const orders = this.store.getTable('customer_orders').filter((o) => !plantId || o.plant_id === plantId);
+    const docsCount = this.store.getTable('trade_documents').filter((d) => !plantId || d.plant_id === plantId).length;
+    const workflows = this.store.getTable('workflows').filter((w) => !plantId || w.plant_id === plantId);
+    const tasks = this.store.getTable('workflow_tasks').filter((t) => !plantId || t.plant_id === plantId);
+    const llmCalls = this.store.getTable('llm_calls').filter((l) => !plantId || l.plant_id === plantId);
+    const policyRules = this.store.getTable('policy_rules').filter((r) => !plantId || !r.plant_id || r.plant_id === plantId);
+    const financeChecks = this.store.getTable('finance_checks').filter((f) => !plantId || f.plant_id === plantId);
+    const reservations = this.store.getTable('stock_reservations').filter((r) => !plantId || r.plant_id === plantId);
+    const purchaseOrders = this.store.getTable('purchase_orders').filter((p) => !plantId || p.plant_id === plantId);
+    const shipments = this.store.getTable('shipments').filter((s) => !plantId || s.plant_id === plantId);
+    const approvals = this.store.getTable('approval_requests').filter((a) => !plantId || a.plant_id === plantId);
+    const outbound = this.store.getTable('outbound_messages').filter((o) => !plantId || o.plant_id === plantId);
+    const events = this.store.getTable('workflow_events').filter((e) => !plantId || e.plant_id === plantId);
+    const grounding = this.store.getTable('grounding_checks').filter((g) => !plantId || g.plant_id === plantId);
+    const passedGrounding = grounding.filter((g) => bool(g.passed)).length;
+
+    const getAgentMetric = (agentId: string, fallbackName: string, domain: string) => {
+      const ag = this.store.agentsById.get(agentId);
+      const agTasks = tasks.filter((t) => t.agent_id === agentId);
+      const agCalls = llmCalls.filter((l) => l.agent_id === agentId);
+      const avgLatency =
+        agCalls.length > 0
+          ? Math.round(agCalls.reduce((s, c) => s + num(c.latency_ms), 0) / agCalls.length)
+          : 180;
+      return {
+        agentId,
+        name: ag?.name || fallbackName,
+        domain,
+        tasksCount: agTasks.length,
+        avgLatencyMs: avgLatency,
+        isActive: ag ? bool(ag.is_active) : true,
+      };
+    };
+
+    return {
+      plantId: plantId || 'ALL',
+      triggerCount: orders.length,
+      sources: [
+        { id: 'email', label: 'Email', count: channelCounts.email },
+        { id: 'portal', label: 'Portal', count: channelCounts.portal },
+        { id: 'EDI', label: 'EDI / API', count: channelCounts.EDI },
+        { id: 'ERP', label: 'ERP', count: channelCounts.ERP },
+      ],
+      intake: {
+        ...getAgentMetric('A-INT', 'Intake Watcher', 'intake'),
+        documentsExtracted: docsCount,
+        messagesIngested: inbound.length,
+      },
+      orchestrator: {
+        ...getAgentMetric('A-ORC', 'Orchestrator', 'orchestration'),
+        workflowsTotal: workflows.length,
+        workflowsActive: workflows.filter((w) => w.status !== 'completed').length,
+      },
+      specialists: [
+        getAgentMetric('A-INV', 'Inventory', 'inventory'),
+        getAgentMetric('A-RFQ', 'RFQ', 'rfq'),
+        getAgentMetric('A-SUP', 'Supplier', 'supplier'),
+        getAgentMetric('A-LOG', 'Logistics', 'logistics'),
+        getAgentMetric('A-ORD', 'Order & Context', 'order'),
+      ],
+      policyCheck: {
+        activeRulesCount: policyRules.filter((r) => bool(r.active)).length,
+        financeChecksCount: financeChecks.length,
+        passedCount: financeChecks.filter((f) => bool(f.credit_ok) && bool(f.margin_ok)).length,
+      },
+      actions: {
+        reserveStockCount: reservations.length,
+        purchaseOrdersCount: purchaseOrders.length,
+        shipmentsCount: shipments.length,
+        approvalsTotalCount: approvals.length,
+        approvalsPendingCount: approvals.filter((a) => a.status === 'pending').length,
+        confirmationsSentCount: outbound.length,
+      },
+      auditOutcomes: {
+        eventsLoggedCount: events.length,
+        groundingTotalCount: grounding.length,
+        groundingPassedPct: grounding.length > 0 ? Number(((passedGrounding / grounding.length) * 100).toFixed(1)) : 100,
+      },
     };
   }
 

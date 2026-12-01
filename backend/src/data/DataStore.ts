@@ -54,6 +54,9 @@ export class RelationalDataStore {
   toolExecutionsByTaskId: Map<string, CsvRow[]> = new Map();
   llmCallsByTaskId: Map<string, CsvRow[]> = new Map();
   groundingChecksByTaskId: Map<string, CsvRow> = new Map();
+  inboundMessagesByWorkflowId: Map<string, CsvRow[]> = new Map();
+  outboundMessagesByWorkflowId: Map<string, CsvRow[]> = new Map();
+  reservationsByOrderId: Map<string, CsvRow[]> = new Map();
 
   // Inventory indexes
   materialPoliciesByKey: Map<string, CsvRow> = new Map(); // plantId:materialId
@@ -201,6 +204,9 @@ export class RelationalDataStore {
     for (const r of this.getTable('agent_tool_executions')) this.pushGroup(this.toolExecutionsByTaskId, r.task_id, r);
     for (const r of this.getTable('llm_calls')) this.pushGroup(this.llmCallsByTaskId, r.task_id, r);
     for (const r of this.getTable('grounding_checks')) this.groundingChecksByTaskId.set(r.task_id, r);
+    for (const r of this.getTable('inbound_messages')) this.pushGroup(this.inboundMessagesByWorkflowId, r.workflow_id, r);
+    for (const r of this.getTable('outbound_messages')) this.pushGroup(this.outboundMessagesByWorkflowId, r.workflow_id, r);
+    for (const r of this.getTable('stock_reservations')) this.pushGroup(this.reservationsByOrderId, r.order_id, r);
 
     // Inventory
     for (const r of this.getTable('material_policies')) {

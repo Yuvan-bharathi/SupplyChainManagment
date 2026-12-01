@@ -5,6 +5,7 @@ import { Button } from '@/components/primitives/Button';
 import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/components/status/StatusBadge';
 import { ordersApi, approvalsApi } from '@/services/api/supplyChainApi';
 import type { OrderDetailDto } from '@/services/api/types';
+import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
 import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useAuthorization } from '@/core/auth/AuthorizationGuard';
@@ -530,6 +531,12 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
       {/* TAB 2: WORKFLOW & AGENT TASKS */}
       {activeTab === 'workflow' && (
         <div className="flex flex-col gap-4">
+          <AgentPipelineDiagram
+            orderTrace={order}
+            onNavigate={navigate}
+            title="Order Orchestration Execution Trace"
+            subtitle={`End-to-end execution path for ${order.orderNumber} (${order.customerPoNo})`}
+          />
           {order.workflows.length === 0 ? (
             <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
               No orchestrator workflows attached to this order.

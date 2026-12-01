@@ -241,6 +241,69 @@ export interface OrderDetailDto extends OrderSummaryDto {
     quantity: number;
     status: string;
   }>;
+  inboundMessages?: Array<{
+    messageId: string;
+    channel: string;
+    sender: string;
+    receivedAt: string;
+  }>;
+  outboundMessages?: Array<{
+    messageId: string;
+    channel: string;
+    approvedBy: string;
+    subject: string;
+    messageType: string;
+    sentAt: string;
+  }>;
+  stockReservations?: Array<{
+    reservationId: string;
+    stockId: string;
+    quantity: number;
+    reservationType: string;
+    expiresAt: string;
+  }>;
+}
+
+export interface AgentPipelineMetricDto {
+  agentId: string;
+  name: string;
+  domain: string;
+  tasksCount: number;
+  avgLatencyMs: number;
+  isActive: boolean;
+}
+
+export interface AgentPipelineDto {
+  plantId: string;
+  triggerCount: number;
+  sources: Array<{ id: string; label: string; count: number }>;
+  intake: AgentPipelineMetricDto & {
+    documentsExtracted: number;
+    messagesIngested: number;
+  };
+  orchestrator: AgentPipelineMetricDto & {
+    workflowsTotal: number;
+    workflowsActive: number;
+  };
+  specialists: AgentPipelineMetricDto[];
+  policyCheck: {
+    activeRulesCount: number;
+    financeChecksCount: number;
+    passedCount: number;
+  };
+  actions: {
+    reserveStockCount: number;
+    purchaseOrdersCount: number;
+    shipmentsCount: number;
+    approvalsTotalCount: number;
+    approvalsPendingCount: number;
+    confirmationsSentCount: number;
+  };
+  auditOutcomes: {
+    eventsLoggedCount: number;
+    groundingTotalCount: number;
+    groundingPassedPct: number;
+  };
 }
 
 export interface InventorySummaryDto {

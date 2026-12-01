@@ -1,23 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
 import { agentOpsApi } from '@/services/api/supplyChainApi';
-import type { AgentOperationsDto } from '@/services/api/types';
+import type { AgentOperationsDto, AgentPipelineDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { useRouter } from '@/core/router/RouterContext';
 import { Cpu } from 'lucide-react';
 
 export const AgentOpsView: React.FC = () => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
+  const { navigate } = useRouter();
   const [ops, setOps] = useState<AgentOperationsDto | null>(null);
+  const [pipeline, setPipeline] = useState<AgentPipelineDto | null>(null);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      try {
-        const res = await agentOpsApi.getOperations(currentPlant);
-        if (active) setOps(res);
-      } catch {
-        if (!active) return;
+      const [opsRes, pipeRes] = await Promise.allSettled([
+        agentOpsApi.getOperations(currentPlant),
+        agentOpsApi.getPipeline(currentPlant),
+      ]);
+      if (!active) return;
+
+      if (pipeRes.status === 'fulfilled') {
+        setPipeline(pipeRes.value);
+      }
+
+      if (opsRes.status === 'fulfilled') {
+        setOps(opsRes.value);
+      } else {
         setOps({
           agents: [
             {
@@ -80,7 +92,7 @@ export const AgentOpsView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [currentPlant]);
+  }, [currentPlant, currentUser.id, currentUser.role]);
 
   const agents = ops?.agents || [];
 
@@ -98,6 +110,9 @@ export const AgentOpsView: React.FC = () => {
           Central Orchestrator: All Systems Nominal
         </Badge>
       </div>
+
+      {/* Interactive Agent Orchestration Pipeline Topology */}
+      <AgentPipelineDiagram pipeline={pipeline} onNavigate={navigate} />
 
       {/* Specialist Agents Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -298,6 +298,11 @@ export function createApiHandler(service: PlatformService, store: RelationalData
       }
 
       // Agent Operations & Audit
+      if (method === 'GET' && pathname === '/api/v1/agent-operations/pipeline') {
+        assertPermission(ctx, 'platform.dashboard.view');
+        sendJson(res, 200, { ok: true, data: service.getAgentPipeline(plantId) });
+        return;
+      }
       if (method === 'GET' && pathname === '/api/v1/agent-operations/runs') {
         assertPermission(ctx, 'agent_run.view');
         sendJson(res, 200, { ok: true, data: service.getAgentOperations(plantId) });

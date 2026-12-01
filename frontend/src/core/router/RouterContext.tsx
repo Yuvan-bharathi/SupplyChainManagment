@@ -10,11 +10,19 @@ interface RouterProviderProps {
 }
 
 export const RouterProvider: React.FC<RouterProviderProps> = ({ children, initialPath }) => {
-  // Determine initial path from window location if in browser, or default fallback
+  // Determine initial path from window location if in browser, redirecting root '/' to '/app/dashboard'
   const getInitialUrl = (): string => {
     if (initialPath) return initialPath;
     if (typeof window !== 'undefined' && window.location) {
-      return window.location.pathname + window.location.search;
+      const path = window.location.pathname;
+      if (!path || path === '/') {
+        const target = `/app/dashboard${window.location.search || ''}`;
+        if (window.history) {
+          window.history.replaceState({}, '', target);
+        }
+        return target;
+      }
+      return path + window.location.search;
     }
     return '/app/dashboard';
   };
@@ -26,7 +34,14 @@ export const RouterProvider: React.FC<RouterProviderProps> = ({ children, initia
     if (typeof window === 'undefined') return;
 
     const handlePopState = () => {
-      setCurrentUrl(window.location.pathname + window.location.search);
+      const path = window.location.pathname;
+      if (!path || path === '/') {
+        const target = `/app/dashboard${window.location.search || ''}`;
+        window.history.replaceState({}, '', target);
+        setCurrentUrl(target);
+        return;
+      }
+      setCurrentUrl(path + window.location.search);
     };
 
     window.addEventListener('popstate', handlePopState);

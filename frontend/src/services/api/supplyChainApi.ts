@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type {
   AgentOperationsDto,
+  AgentPipelineDto,
   ApprovalDto,
   AuditTelemetryDto,
   DashboardDto,
@@ -148,6 +149,7 @@ export const productionApi = {
 
 export const agentOpsApi = {
   getOperations: (plantId?: string) => apiClient.get<AgentOperationsDto>('/agent-operations/runs', { plant_id: plantId }),
+  getPipeline: (plantId?: string) => apiClient.get<AgentPipelineDto>('/agent-operations/pipeline', { plant_id: plantId }),
 };
 
 export const auditApi = {

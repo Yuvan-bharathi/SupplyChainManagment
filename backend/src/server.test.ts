@@ -157,4 +157,26 @@ describe('94-Table Relational Data Engine & Backend API', () => {
     assert.equal(trRes.json.data.status, 'proposed');
     assert.equal(trRes.json.data.quantity, 500);
   });
+
+  it('serves live agent orchestration pipeline counts and enriched order trace payloads', async () => {
+    const pipeRes = await invokeHandler('GET', '/api/v1/agent-operations/pipeline?plant_id=P01', {
+      'X-Plant-Id': 'P01',
+      'X-Dev-Role': 'Supply Chain Manager',
+    });
+    assert.equal(pipeRes.status, 200);
+    assert.equal(pipeRes.json.data.plantId, 'P01');
+    assert.equal(pipeRes.json.data.sources.length, 4);
+    assert.equal(pipeRes.json.data.specialists.length, 5);
+    assert.ok(pipeRes.json.data.triggerCount > 0);
+    assert.ok(pipeRes.json.data.auditOutcomes.groundingTotalCount > 0);
+
+    const ordRes = await invokeHandler('GET', '/api/v1/orders/SO-000001', {
+      'X-Plant-Id': 'P02',
+      'X-Dev-Role': 'Order Manager',
+    });
+    assert.equal(ordRes.status, 200);
+    assert.ok(Array.isArray(ordRes.json.data.inboundMessages));
+    assert.ok(Array.isArray(ordRes.json.data.outboundMessages));
+    assert.ok(Array.isArray(ordRes.json.data.stockReservations));
+  });
 });

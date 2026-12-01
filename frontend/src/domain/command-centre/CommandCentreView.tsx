@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
-import { dashboardApi, systemApi } from '@/services/api/supplyChainApi';
-import type { DashboardDto, DatasetHealthDto } from '@/services/api/types';
+import { dashboardApi, systemApi, agentOpsApi } from '@/services/api/supplyChainApi';
+import type { DashboardDto, DatasetHealthDto, AgentPipelineDto } from '@/services/api/types';
+import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
 import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import {
@@ -19,21 +20,24 @@ import {
 export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }> = ({
   onNavigate,
 }) => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const [dashboard, setDashboard] = useState<DashboardDto | null>(null);
   const [health, setHealth] = useState<DatasetHealthDto | null>(null);
+  const [pipeline, setPipeline] = useState<AgentPipelineDto | null>(null);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [dash, dsHealth] = await Promise.all([
+        const [dash, dsHealth, pipe] = await Promise.all([
           dashboardApi.getDashboard(currentPlant),
           systemApi.getDatasetHealth(),
+          agentOpsApi.getPipeline(currentPlant),
         ]);
         if (active) {
           setDashboard(dash);
           setHealth(dsHealth);
+          setPipeline(pipe);
         }
       } catch {
         // Offline fallback if backend server is not running
@@ -103,7 +107,7 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
     return () => {
       active = false;
     };
-  }, [currentPlant]);
+  }, [currentPlant, currentUser.id, currentUser.role]);
 
   const kpis = dashboard?.kpis;
 
@@ -301,6 +305,9 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
           </div>
         </Card>
       </div>
+
+      {/* Live Agentic Orchestration Pipeline */}
+      <AgentPipelineDiagram pipeline={pipeline} onNavigate={onNavigate} />
     </div>
   );
 };

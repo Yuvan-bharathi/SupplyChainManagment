@@ -33,6 +33,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isSimulatedDev = import.meta.env.DEV;
 
+  // Sync API headers synchronously during render so child effects on mount/persona-switch
+  // always send the current plant and dev role headers on the very first request.
+  apiClient.setContext({
+    tenantId,
+    plantId: currentPlant,
+    ...(import.meta.env.DEV
+      ? {
+          devUserId: currentUser.id,
+          devRole: currentUser.role,
+        }
+      : {}),
+  });
+
   useEffect(() => {
     apiClient.setContext({
       tenantId,
