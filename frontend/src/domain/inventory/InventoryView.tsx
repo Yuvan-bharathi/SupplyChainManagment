@@ -4,8 +4,9 @@ import { Badge } from '@/components/primitives/Badge';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { inventoryApi } from '@/services/api/supplyChainApi';
 import type { InventorySummaryDto, ShortageDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   AlertTriangle,
   SlidersHorizontal,
@@ -18,11 +19,14 @@ export const InventoryView: React.FC = () => {
   const [shortages, setShortages] = useState<ShortageDto[]>([]);
   const [deductSafetyStock, setDeductSafetyStock] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
+      setLoadError(null);
       try {
         const [inv, sh] = await Promise.all([
           inventoryApi.getSummary(currentPlant, deductSafetyStock),
@@ -32,31 +36,38 @@ export const InventoryView: React.FC = () => {
           setInventory(inv);
           setShortages(sh);
         }
-      } catch {
-        const [inv, sh] = await Promise.all([
-          mockRepository.getInventory(currentPlant, { deductSafetyStock, isPreCleanedSource: false }),
-          mockRepository.getShortages(currentPlant),
-        ]);
-        if (!active) return;
-        setInventory(
-          inv.map((i) => ({
-            ...i,
-            materialCode: i.materialId,
-            standardCost: 500,
-            inTransitExcluded: 0,
-            locationsCount: 1,
-            reorderPoint: i.buckets.safetyStock * 2,
-          }))
-        );
-        setShortages(
-          sh.map((s) => ({
-            ...s,
-            orderId: 'SO-1001',
-            shortageDate: '2026-12-16',
-            alertType: 'shortage',
-            createdAt: '2026-11-30',
-          }))
-        );
+      } catch (err) {
+        if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true') {
+          const { mockRepository } = await import('@/services/mock/MockRepository');
+          const [inv, sh] = await Promise.all([
+            mockRepository.getInventory(currentPlant, { deductSafetyStock, isPreCleanedSource: false }),
+            mockRepository.getShortages(currentPlant),
+          ]);
+          if (!active) return;
+          setInventory(
+            inv.map((i) => ({
+              ...i,
+              materialCode: i.materialId,
+              standardCost: 500,
+              inTransitExcluded: 0,
+              locationsCount: 1,
+              reorderPoint: i.buckets.safetyStock * 2,
+            }))
+          );
+          setShortages(
+            sh.map((s) => ({
+              ...s,
+              orderId: 'SO-1001',
+              shortageDate: '2026-12-16',
+              alertType: 'shortage',
+              createdAt: '2026-11-30',
+            }))
+          );
+        } else if (active) {
+          setInventory([]);
+          setShortages([]);
+          setLoadError(classifyApiError(err, 'Unable to load inventory availability.'));
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -64,7 +75,7 @@ export const InventoryView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [currentPlant, deductSafetyStock]);
+  }, [currentPlant, deductSafetyStock, reloadSeq]);
 
   const columns: Column<InventorySummaryDto>[] = [
     {
@@ -200,15 +211,19 @@ export const InventoryView: React.FC = () => {
       </div>
 
       {/* Master Inventory Grid */}
-      <Card className="flex flex-col gap-4">
-        <DataTable
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+      ) : (
+        <Card className="flex flex-col gap-4">
+          <DataTable
           data={inventory}
           columns={columns}
           loading={loading}
           pageSize={15}
           keyExtractor={(item) => `${item.plantId}-${item.materialId}`}
         />
-      </Card>
+        </Card>
+      )}
 
       {/* Shortage Triage Table */}
       {displayShortages.length > 0 && (

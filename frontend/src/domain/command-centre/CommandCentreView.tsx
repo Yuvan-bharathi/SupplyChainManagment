@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
-import { dashboardApi, systemApi, agentOpsApi } from '@/services/api/supplyChainApi';
 import type { DashboardDto, DatasetHealthDto, AgentPipelineDto } from '@/services/api/types';
 import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
+import { fetchCommandCentreData } from '@/domain/criticalViewActions';
 import {
   TrendingUp,
   AlertTriangle,
@@ -24,90 +26,27 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
   const [dashboard, setDashboard] = useState<DashboardDto | null>(null);
   const [health, setHealth] = useState<DatasetHealthDto | null>(null);
   const [pipeline, setPipeline] = useState<AgentPipelineDto | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      try {
-        const [dash, dsHealth, pipe] = await Promise.all([
-          dashboardApi.getDashboard(currentPlant),
-          systemApi.getDatasetHealth(),
-          agentOpsApi.getPipeline(currentPlant),
-        ]);
-        if (active) {
-          setDashboard(dash);
-          setHealth(dsHealth);
-          setPipeline(pipe);
-        }
-      } catch {
-        // Offline fallback if backend server is not running
-        const [orders, shortages, approvals] = await Promise.all([
-          mockRepository.getOrders(currentPlant),
-          mockRepository.getShortages(currentPlant),
-          mockRepository.getApprovals(),
-        ]);
-        if (!active) return;
-        const totalUnits = orders.reduce(
-          (sum, o) => sum + o.items.reduce((s, it) => s + it.quantity, 0),
-          0
-        );
-        const revRisk = shortages.reduce((sum, s) => sum + s.revenueAtRiskInr, 0);
-        setDashboard({
-          kpis: {
-            totalOrdersCount: orders.length,
-            activeOrdersCount: orders.length,
-            activeUnits: totalUnits,
-            openShortagesCount: shortages.length,
-            totalShortagesCount: shortages.length,
-            revenueAtRiskInr: revRisk,
-            pendingApprovalsCount: approvals.filter((a) => a.status === 'ACTIONABLE').length,
-            totalApprovalsCount: approvals.length,
-            onTimeDeliveryPct: 98.4,
-            openPurchaseOrdersCount: 1,
-            inTransitShipmentsCount: 1,
-            rfqsCount: 1,
-          },
-          stages: {
-            intakeCleared: orders.length,
-            shortagesOpen: shortages.length,
-            awardsRecommended: 1,
-            inProduction: 1,
-            dispatchedInTransit: 1,
-          },
-          plantCapacity: [
-            {
-              plantId: 'P01',
-              plantName: 'Chennai Plant (P01)',
-              state: 'TN',
-              utilizationPct: 82,
-              workCentersCount: 3,
-              specialization: 'Specialized in 5G Flagship Assembly (Apex / Orion)',
-            },
-            {
-              plantId: 'P02',
-              plantName: 'Noida Plant (P02)',
-              state: 'UP',
-              utilizationPct: 64,
-              workCentersCount: 3,
-              specialization: 'Specialized in Budget 4G Series (Pulse)',
-            },
-          ],
-          highlightOrder: orders[0]
-            ? {
-                orderId: orders[0].id,
-                customerPoNo: orders[0].orderNumber,
-                status: orders[0].status,
-                plantId: orders[0].plantId,
-              }
-            : null,
-          agentsActiveCount: 5,
-        });
-      }
+      setLoading(true);
+      setLoadError(null);
+      const res = await fetchCommandCentreData(currentPlant);
+      if (!active) return;
+      setDashboard(res.dashboard);
+      setHealth(res.health);
+      setPipeline(res.pipeline);
+      setLoadError(res.error);
+      setLoading(false);
     })();
     return () => {
       active = false;
     };
-  }, [currentPlant, currentUser.id, currentUser.role]);
+  }, [currentPlant, currentUser.id, currentUser.role, reloadSeq]);
 
   const kpis = dashboard?.kpis;
 
@@ -137,7 +76,14 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
       </div>
 
       {/* High-Level Metric Ribbon */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {loading ? (
+        <GearLoader label={`Loading live Plant ${currentPlant} metrics...`} />
+      ) : loadError && !dashboard ? (
+        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+      ) : (
+        <>
+          {loadError && <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card depth={1} className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
             <span>Customer Orders (Plant {currentPlant})</span>
@@ -308,6 +254,8 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
 
       {/* Live Agentic Orchestration Pipeline */}
       <AgentPipelineDiagram pipeline={pipeline} onNavigate={onNavigate} />
+        </>
+      )}
     </div>
   );
 };

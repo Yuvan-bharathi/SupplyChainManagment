@@ -29,35 +29,85 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentUser, setCurrentUser] = useState<UserIdentity>(DEFAULT_PRODUCTION_IDENTITY);
   const [currentPlant, setCurrentPlant] = useState<string>('P01');
-  const tenantId = 'T001';
+  const [tenantId, setTenantId] = useState<string>('T001');
+  const [authMode, setAuthMode] = useState<'auth0' | 'dev'>(import.meta.env.DEV ? 'dev' : 'auth0');
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
 
-  const isSimulatedDev = import.meta.env.DEV;
+  const isSimulatedDev = import.meta.env.DEV && authMode !== 'auth0';
+
+  useEffect(() => {
+    let active = true;
+    const bootstrapAuth = async () => {
+      try {
+        const res = await fetch('/auth/me', { credentials: 'include' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!active || !data?.configured) return;
+
+        if (data.authenticated && data.user) {
+          const scm = data.scmUser;
+          const nextUser: UserIdentity = {
+            id: scm?.provisioned ? scm.userId : String(data.user.sub || 'USR-AUTH0'),
+            name: String(data.user.name || data.user.email || 'Authenticated User'),
+            email: String(data.user.email || ''),
+            role: scm?.provisioned ? String(scm.role) : 'Unprovisioned',
+            department: 'Enterprise Operations',
+            allowedPlants: Array.isArray(scm?.allowedPlants) && scm.allowedPlants.length > 0 ? scm.allowedPlants : ['P01'],
+            permissions: Array.isArray(scm?.permissions) ? scm.permissions : [],
+          };
+          setCurrentUser(nextUser);
+          if (scm?.tenantId) setTenantId(String(scm.tenantId));
+          if (nextUser.allowedPlants.length > 0) setCurrentPlant(nextUser.allowedPlants[0]);
+          setAuthMode('auth0');
+          setIsAuthenticated(true);
+        } else if (!import.meta.env.DEV) {
+          setAuthMode('auth0');
+          setIsAuthenticated(false);
+        }
+      } catch {
+        // Fallback to dev mode when /auth/me is unreachable in isolated unit tests
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    };
+    void bootstrapAuth();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Sync API headers synchronously during render so child effects on mount/persona-switch
   // always send the current plant and dev role headers on the very first request.
   apiClient.setContext({
     tenantId,
     plantId: currentPlant,
-    ...(import.meta.env.DEV
+    ...(isSimulatedDev
       ? {
           devUserId: currentUser.id,
           devRole: currentUser.role,
         }
-      : {}),
+      : {
+          devUserId: undefined,
+          devRole: undefined,
+        }),
   });
 
   useEffect(() => {
     apiClient.setContext({
       tenantId,
       plantId: currentPlant,
-      ...(import.meta.env.DEV
+      ...(isSimulatedDev
         ? {
             devUserId: currentUser.id,
             devRole: currentUser.role,
           }
-        : {}),
+        : {
+            devUserId: undefined,
+            devRole: undefined,
+          }),
     });
-  }, [tenantId, currentPlant, currentUser]);
+  }, [tenantId, currentPlant, currentUser, isSimulatedDev]);
 
   const setPlant = (plantId: string) => {
     setCurrentPlant(plantId);
@@ -65,10 +115,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setSimulatedUser = (user: UserIdentity) => {
     if (import.meta.env.DEV) {
+      setAuthMode('dev');
       setCurrentUser(user);
+      setIsAuthenticated(true);
     } else {
       console.warn('Unauthorized attempt: Persona simulation is restricted to development environments.');
     }
+  };
+
+  const login = (forceAccountSelect = false) => {
+    window.location.assign(forceAccountSelect ? '/auth/login?prompt=login' : '/auth/login');
+  };
+
+  const logout = () => {
+    if (authMode === 'auth0') {
+      const returnTo = encodeURIComponent(window.location.origin);
+      window.location.assign(`/auth/logout?return_to=${returnTo}`);
+      return;
+    }
+    setIsAuthenticated(false);
+    setCurrentUser(DEFAULT_PRODUCTION_IDENTITY);
   };
 
   const hasPermission = useMemo(() => {
@@ -88,6 +154,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSimulatedUser,
         hasPermission,
         isSimulatedDev,
+        isAuthenticated,
+        authLoading,
+        authMode,
+        login,
+        logout,
       }}
     >
       {children}

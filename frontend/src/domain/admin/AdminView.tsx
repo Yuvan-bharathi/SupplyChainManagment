@@ -3,6 +3,8 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { adminApi } from '@/services/api/supplyChainApi';
+import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { Settings, Shield, Users, Building2, CheckCircle2, UserPlus } from 'lucide-react';
 
 export const AdminView: React.FC = () => {
@@ -22,13 +24,15 @@ export const AdminView: React.FC = () => {
   const [invEmail, setInvEmail] = useState('');
   const [invRole, setInvRole] = useState('Order Manager');
   const [msg, setMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   const loadData = async () => {
+    setLoadError(null);
     try {
       const res = await adminApi.getOverview();
       if (res) setData(res);
-    } catch {
-      // Offline no-op
+    } catch (err) {
+      setLoadError(classifyApiError(err, 'Unable to load administration overview.'));
     }
   };
 
@@ -46,8 +50,8 @@ export const AdminView: React.FC = () => {
       setInvEmail('');
       setShowInvite(false);
       await loadData();
-    } catch (err: any) {
-      setMsg(err?.message || 'Unable to invite user.');
+    } catch (err: unknown) {
+      setMsg(formatMutationError(err, 'Unable to invite user.'));
     }
   };
 
@@ -57,8 +61,8 @@ export const AdminView: React.FC = () => {
       await adminApi.updatePolicy(ruleId, { active: !currentlyActive });
       setMsg(`Policy ${ruleId} updated to ${!currentlyActive ? 'ACTIVE' : 'DISABLED'}.`);
       await loadData();
-    } catch (err: any) {
-      setMsg(err?.message || 'Unable to update policy.');
+    } catch (err: unknown) {
+      setMsg(formatMutationError(err, 'Unable to update policy.'));
     }
   };
 
@@ -80,6 +84,8 @@ export const AdminView: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {loadError && <ApiErrorState error={loadError} onRetry={loadData} />}
 
       {msg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">

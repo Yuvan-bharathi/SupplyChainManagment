@@ -3,18 +3,26 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { systemApi } from '@/services/api/supplyChainApi';
 import { useAuth } from '@/core/auth/AuthContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { Building2, Shield, UserCheck } from 'lucide-react';
 
 export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | 'preferences' }> = ({ mode }) => {
   const { currentUser, currentPlant, setPlant, tenantId } = useAuth();
   const [plants, setPlants] = useState<Array<Record<string, string>>>([]);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
+    setLoadError(null);
     systemApi
       .getWorkspaces()
       .then((res) => setPlants(res.plants || []))
-      .catch(() => setPlants([]));
-  }, []);
+      .catch((err) => {
+        setPlants([]);
+        setLoadError(classifyApiError(err, 'Unable to load workspace plants.'));
+      });
+  }, [reloadSeq]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -28,8 +36,11 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
       </div>
 
       {mode === 'workspaces' && (
+        loadError ? (
+          <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(plants.length > 0 ? plants : [{ plant_id: 'P01', name: 'Chennai Assembly Plant' }, { plant_id: 'P02', name: 'Noida Assembly Plant' }]).map((p) => {
+          {plants.map((p) => {
             const allowed = currentUser.allowedPlants.includes(p.plant_id);
             const active = currentPlant === p.plant_id;
             return (
@@ -55,6 +66,7 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
             );
           })}
         </div>
+        )
       )}
 
       {mode !== 'workspaces' && (

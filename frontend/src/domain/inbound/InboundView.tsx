@@ -6,8 +6,10 @@ import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { QmsDispositionBadge } from '@/components/status/StatusBadge';
 import { inboundApi } from '@/services/api/supplyChainApi';
 import type { InboundReceiptDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { fetchInboundViewData, executeQmsRelease } from '@/domain/criticalViewActions';
 import {
   CheckCircle2,
   FileCheck,
@@ -27,6 +29,8 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
   const [totalCount, setTotalCount] = useState(0);
   const [releasingId, setReleasingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
   const [showNewGrn, setShowNewGrn] = useState(false);
   const [grnPoId, setGrnPoId] = useState('PO-000001');
   const [grnQty, setGrnQty] = useState(500);
@@ -35,30 +39,13 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
 
   const loadReceipts = async () => {
     setLoading(true);
-    try {
-      if (tab === 'receipts') {
-        const res = await inboundApi.listReceipts({ plantId: currentPlant, page, limit: 20 });
-        setReceipts(res.items);
-        setTotalPages(res.pagination.totalPages);
-        setTotalCount(res.pagination.total);
-      } else {
-        const asnList = await inboundApi.listAsns(currentPlant);
-        setAsns(asnList);
-      }
-    } catch {
-      const fallback = await mockRepository.getInboundReceipts();
-      setReceipts(
-        fallback.map((r) => ({
-          ...r,
-          plantId: currentPlant,
-          status: r.qmsDisposition === 'PASS' ? 'accepted' : 'partially_accepted',
-        }))
-      );
-      setTotalPages(1);
-      setTotalCount(fallback.length);
-    } finally {
-      setLoading(false);
-    }
+    const res = await fetchInboundViewData({ tab, plantId: currentPlant, page, limit: 20 });
+    setReceipts(res.receipts);
+    setAsns(res.asns);
+    setTotalPages(res.totalPages);
+    setTotalCount(res.totalCount);
+    setLoadError(res.error);
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -72,6 +59,7 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
   const handleRecordGrn = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    setActionError(null);
     try {
       const created = await inboundApi.recordReceipt({
         poId: grnPoId,
@@ -82,25 +70,24 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
       setFeedback(`Recorded ${created.grnNumber} (QMS: ${created.qmsDisposition}).`);
       setShowNewGrn(false);
       await loadReceipts();
-    } catch (err: any) {
-      setFeedback(err?.message || 'Unable to record GRN.');
+    } catch (err: unknown) {
+      setActionError(formatMutationError(err, 'Unable to record GRN.'));
     }
   };
 
   const handleQmsRelease = async (grnId: string) => {
     setReleasingId(grnId);
-    try {
-      await inboundApi.releaseQuarantine(grnId);
-      setFeedback('QMS Release Authorized: Stock moved from Quality-Held to Usable in single WMS/ERP inventory ledger update.');
+    setFeedback(null);
+    setActionError(null);
+    const res = await executeQmsRelease(grnId);
+    if (res.ok) {
+      setFeedback(res.feedback);
       await loadReceipts();
       setTimeout(() => setFeedback(null), 5000);
-    } catch {
-      await mockRepository.releaseQuarantine(grnId);
-      setFeedback('QMS Release Authorized (Offline): Stock moved from Quality-Held to Usable.');
-      await loadReceipts();
-    } finally {
-      setReleasingId(null);
+    } else {
+      setActionError(res.error);
     }
+    setReleasingId(null);
   };
 
   const isQualityUser =
@@ -253,7 +240,15 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
         </div>
       )}
 
-      {tab === 'asns' ? (
+      {actionError && (
+        <div className="p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+          {actionError}
+        </div>
+      )}
+
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={loadReceipts} />
+      ) : tab === 'asns' ? (
         <Card className="flex flex-col gap-3">
           <h2 className="text-sm font-bold">Advance Shipment Notices ({asns.length})</h2>
           <div className="overflow-x-auto">

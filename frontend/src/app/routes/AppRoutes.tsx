@@ -1,6 +1,8 @@
 import React from 'react';
 import { useRouter } from '@/core/router/RouterContext';
+import { useAuth } from '@/core/auth/AuthContext';
 import { useAuthorization } from '@/core/auth/AuthorizationGuard';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { NotFoundView } from '@/app/views/NotFoundView';
 import { DeferredRouteView } from '@/app/views/DeferredRouteView';
 import { AccessDeniedView } from '@/app/views/AccessDeniedView';
@@ -27,6 +29,7 @@ import { WorkspaceProfileView } from '@/domain/workspaces/WorkspaceProfileView';
 
 export const AppRoutes: React.FC = () => {
   const { matchedRoute, pathname, params, isNotFound, isDeferred, navigate } = useRouter();
+  const { authLoading } = useAuth();
   const { isAuthorized, missingPermissions } = useAuthorization();
 
   // 1. Not Found (404)
@@ -42,6 +45,11 @@ export const AppRoutes: React.FC = () => {
   // 3. Deferred Roadmap Route (Tier D)
   if (isDeferred) {
     return <DeferredRouteView route={matchedRoute} />;
+  }
+
+  // Wait for /auth/me session bootstrap before evaluating route permissions
+  if (authLoading) {
+    return <GearLoader label="Verifying session & permissions..." />;
   }
 
   // 4. Granular RBAC / ABAC Route Authorization Check

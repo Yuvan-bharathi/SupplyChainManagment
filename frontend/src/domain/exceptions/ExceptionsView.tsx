@@ -9,6 +9,8 @@ import type { WorkflowExceptionDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useAuthorization } from '@/core/auth/AuthorizationGuard';
 import { useRouter } from '@/core/router/RouterContext';
+import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { AlertTriangle, CheckCircle2, ArrowRight } from 'lucide-react';
 
 export const ExceptionsView: React.FC<{ focusExceptionId?: string }> = ({ focusExceptionId }) => {
@@ -21,9 +23,11 @@ export const ExceptionsView: React.FC<{ focusExceptionId?: string }> = ({ focusE
   const [selected, setSelected] = useState<WorkflowExceptionDto | null>(null);
   const [resolutionNote, setResolutionNote] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await exceptionsApi.list({
         plantId: currentPlant,
@@ -35,8 +39,9 @@ export const ExceptionsView: React.FC<{ focusExceptionId?: string }> = ({ focusE
         const match = res.items.find((x) => x.exceptionId === focusExceptionId);
         if (match) setSelected(match);
       }
-    } catch {
+    } catch (err) {
       setItems([]);
+      setLoadError(classifyApiError(err, 'Unable to load workflow exceptions.'));
     } finally {
       setLoading(false);
     }
@@ -124,6 +129,8 @@ export const ExceptionsView: React.FC<{ focusExceptionId?: string }> = ({ focusE
           ))}
         </div>
       </div>
+
+      {loadError && <ApiErrorState error={loadError} onRetry={loadData} />}
 
       {msg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">

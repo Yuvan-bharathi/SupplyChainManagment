@@ -4,8 +4,9 @@ import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { procurementApi } from '@/services/api/supplyChainApi';
 import type { RfqDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   FileSpreadsheet,
   Award,
@@ -36,6 +37,7 @@ export const ProcurementView: React.FC<{
   const [newQty, setNewQty] = useState(1000);
   const [newDeadline, setNewDeadline] = useState('2026-12-20');
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -43,6 +45,7 @@ export const ProcurementView: React.FC<{
 
   const loadData = async () => {
     setLoadingList(true);
+    setLoadError(null);
     try {
       if (tab === 'rfqs') {
         const res = await procurementApi.listRfqs({ plantId: currentPlant, page, limit: 6 });
@@ -55,8 +58,9 @@ export const ProcurementView: React.FC<{
         setTotalPages(res.pagination.totalPages);
         setTotalRfqs(res.pagination.total);
       }
-    } catch {
-      if (tab === 'rfqs') {
+    } catch (err) {
+      if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true' && tab === 'rfqs') {
+        const { mockRepository } = await import('@/services/mock/MockRepository');
         const fallback = await mockRepository.getRfqs();
         setRfqs(
           fallback.map((r) => ({
@@ -74,6 +78,12 @@ export const ProcurementView: React.FC<{
         );
         setTotalPages(1);
         setTotalRfqs(fallback.length);
+      } else {
+        setRfqs([]);
+        setPos([]);
+        setTotalPages(1);
+        setTotalRfqs(0);
+        setLoadError(classifyApiError(err, 'Unable to load procurement data.'));
       }
     } finally {
       setLoadingList(false);
@@ -205,7 +215,9 @@ export const ProcurementView: React.FC<{
         </Card>
       )}
 
-      {tab === 'purchase_orders' ? (
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={loadData} />
+      ) : tab === 'purchase_orders' ? (
         <Card className="flex flex-col gap-3">
           <h2 className="text-sm font-bold text-[var(--text-primary)]">Purchase Orders ({pos.length})</h2>
           <div className="overflow-x-auto">

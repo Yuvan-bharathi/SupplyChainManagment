@@ -6,9 +6,10 @@ import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { Drawer } from '@/components/drawer/Drawer';
 import { logisticsApi } from '@/services/api/supplyChainApi';
 import type { ShipmentDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -27,6 +28,9 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
   const [detail, setDetail] = useState<any>(null);
   const [podDetail, setPodDetail] = useState<any>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [detailError, setDetailError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     setPage(1);
@@ -36,6 +40,8 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
     let active = true;
     (async () => {
       setLoading(true);
+      setLoadError(null);
+      setDetailError(null);
       try {
         const res = await logisticsApi.listShipments({ plantId: currentPlant, page, limit: 20 });
         if (active) {
@@ -43,38 +49,55 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
           setTotalPages(res.pagination.totalPages);
           setTotalCount(res.pagination.total);
         }
-        if (focusShipmentId) {
-          const d = await logisticsApi.getShipment(focusShipmentId);
-          if (active) setDetail(d);
+      } catch (err) {
+        if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true') {
+          const { mockRepository } = await import('@/services/mock/MockRepository');
+          const fallback = await mockRepository.getShipments();
+          if (!active) return;
+          setShipments(
+            fallback.map((s) => ({
+              ...s,
+              plantId: currentPlant,
+              dispatchDate: '2026-11-30',
+              eta: '2026-12-03',
+              vehicleNo: 'TN-01-AB-9920',
+              totalUnits: s.packagesCount * 50,
+              status: s.podStatus === 'VERIFIED' ? 'delivered' : 'in_transit',
+            }))
+          );
+          setTotalPages(1);
+          setTotalCount(fallback.length);
+        } else if (active) {
+          setShipments([]);
+          setTotalPages(1);
+          setTotalCount(0);
+          setLoadError(classifyApiError(err, 'Unable to load logistics shipments.'));
         }
-        if (focusPodId) {
-          const p = await logisticsApi.getPod(focusPodId);
-          if (active) setPodDetail(p);
-        }
-      } catch {
-        const fallback = await mockRepository.getShipments();
-        if (!active) return;
-        setShipments(
-          fallback.map((s) => ({
-            ...s,
-            plantId: currentPlant,
-            dispatchDate: '2026-11-30',
-            eta: '2026-12-03',
-            vehicleNo: 'TN-01-AB-9920',
-            totalUnits: s.packagesCount * 50,
-            status: s.podStatus === 'VERIFIED' ? 'delivered' : 'in_transit',
-          }))
-        );
-        setTotalPages(1);
-        setTotalCount(fallback.length);
       } finally {
         if (active) setLoading(false);
+      }
+
+      if (focusShipmentId) {
+        try {
+          const d = await logisticsApi.getShipment(focusShipmentId);
+          if (active) setDetail(d);
+        } catch (err) {
+          if (active) setDetailError(classifyApiError(err, `Unable to load shipment ${focusShipmentId}.`));
+        }
+      }
+      if (focusPodId) {
+        try {
+          const p = await logisticsApi.getPod(focusPodId);
+          if (active) setPodDetail(p);
+        } catch (err) {
+          if (active) setDetailError(classifyApiError(err, `Unable to load POD ${focusPodId}.`));
+        }
       }
     })();
     return () => {
       active = false;
     };
-  }, [currentPlant, page]);
+  }, [currentPlant, page, focusShipmentId, focusPodId, reloadSeq]);
 
   const columns: Column<ShipmentDto>[] = [
     {
@@ -175,7 +198,12 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
         </Badge>
       </div>
 
-      <Card className="flex flex-col gap-4">
+      {detailError && <ApiErrorState error={detailError} compact />}
+
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+      ) : (
+        <Card className="flex flex-col gap-4">
         {msg && (
           <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -226,7 +254,8 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
             </div>
           </div>
         )}
-      </Card>
+        </Card>
+      )}
 
       <Drawer
         isOpen={Boolean(detail || podDetail)}

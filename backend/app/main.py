@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
@@ -10,11 +11,14 @@ from fastapi import FastAPI, Request
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.auth.auth0_client import Auth0IdentityVerifier, is_auth0_configured
+from app.auth.postgres_stores import PostgresExternalIdentityStore
 from app.data.data_store import RelationalDataStore
 from app.middleware.context import HttpError, IdentityVerifier
+from app.routers.auth_routes import router as auth_router
 from app.routers.mutation_routes import router as mutation_router
 from app.routers.read_routes import router as read_router
 from app.services.platform_service import PlatformService
@@ -33,7 +37,14 @@ def create_app(
             active_store.load_all()
         app.state.store = active_store
         app.state.service = PlatformService(active_store)
-        app.state.identity_verifier = identity_verifier
+        active_verifier = identity_verifier
+        database_url = os.environ.get("DATABASE_URL", "").strip()
+        if database_url:
+            external_store = PostgresExternalIdentityStore(dsn=database_url)
+            app.state.external_identity_store = external_store
+            if active_verifier is None and is_auth0_configured():
+                active_verifier = Auth0IdentityVerifier(external_store, active_store)
+        app.state.identity_verifier = active_verifier
         yield
         if owns_store:
             active_store.close()
@@ -44,9 +55,20 @@ def create_app(
         lifespan=lifespan,
     )
 
+    allowed_origins: List[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+    frontend_url = os.environ.get("FRONTEND_APP_URL", "").strip().rstrip("/")
+    if frontend_url and frontend_url not in allowed_origins:
+        allowed_origins.append(frontend_url)
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allowed_origins,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=[
             "Content-Type",
@@ -113,6 +135,12 @@ def create_app(
             },
         )
 
+    @app.get("/", include_in_schema=False)
+    async def root_redirect() -> RedirectResponse:
+        target = os.environ.get("FRONTEND_APP_URL", "").strip() or "http://localhost:5173"
+        return RedirectResponse(url=target, status_code=302)
+
+    app.include_router(auth_router)
     app.include_router(read_router)
     app.include_router(mutation_router)
     return app

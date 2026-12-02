@@ -5,8 +5,9 @@ import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { auditApi } from '@/services/api/supplyChainApi';
 import type { AuditTelemetryDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   CheckCircle2,
   ChevronLeft,
@@ -20,6 +21,8 @@ export const AuditView: React.FC = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     setPage(1);
@@ -29,6 +32,7 @@ export const AuditView: React.FC = () => {
     let active = true;
     (async () => {
       setLoading(true);
+      setLoadError(null);
       try {
         const res = await auditApi.listEvents({ plantId: currentPlant, page, limit: 25 });
         if (active) {
@@ -36,17 +40,25 @@ export const AuditView: React.FC = () => {
           setTotalPages(res.pagination.totalPages);
           setTotalCount(res.pagination.total);
         }
-      } catch {
-        const fallback = await mockRepository.getTelemetry();
-        if (!active) return;
-        setTelemetry(
-          fallback.map((t) => ({
-            ...t,
-            taskId: t.workflowId,
-          }))
-        );
-        setTotalPages(1);
-        setTotalCount(fallback.length);
+      } catch (err) {
+        if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true') {
+          const { mockRepository } = await import('@/services/mock/MockRepository');
+          const fallback = await mockRepository.getTelemetry();
+          if (!active) return;
+          setTelemetry(
+            fallback.map((t) => ({
+              ...t,
+              taskId: t.workflowId,
+            }))
+          );
+          setTotalPages(1);
+          setTotalCount(fallback.length);
+        } else if (active) {
+          setTelemetry([]);
+          setTotalPages(1);
+          setTotalCount(0);
+          setLoadError(classifyApiError(err, 'Unable to load audit telemetry.'));
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -54,7 +66,7 @@ export const AuditView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [currentPlant, page]);
+  }, [currentPlant, page, reloadSeq]);
 
   const columns: Column<AuditTelemetryDto>[] = [
     {
@@ -137,14 +149,17 @@ export const AuditView: React.FC = () => {
         </Badge>
       </div>
 
-      <Card className="flex flex-col gap-4">
-        <DataTable
-          data={telemetry}
-          columns={columns}
-          loading={loading}
-          pageSize={25}
-          keyExtractor={(item) => item.id}
-        />
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+      ) : (
+        <Card className="flex flex-col gap-4">
+          <DataTable
+            data={telemetry}
+            columns={columns}
+            loading={loading}
+            pageSize={25}
+            keyExtractor={(item) => item.id}
+          />
 
         {totalPages > 1 && (
           <div className="flex items-center justify-between pt-2 border-t border-[var(--border-line)] text-xs text-[var(--text-secondary)]">
@@ -173,7 +188,8 @@ export const AuditView: React.FC = () => {
             </div>
           </div>
         )}
-      </Card>
+        </Card>
+      )}
     </div>
   );
 };

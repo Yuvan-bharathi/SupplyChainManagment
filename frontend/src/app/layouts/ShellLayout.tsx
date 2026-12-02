@@ -5,6 +5,8 @@ import { CommandPalette } from '@/components/command/CommandPalette';
 import { Drawer } from '@/components/drawer/Drawer';
 import { Badge } from '@/components/primitives/Badge';
 import { systemApi } from '@/services/api/supplyChainApi';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   LayoutDashboard,
   ShoppingCart,
@@ -25,6 +27,8 @@ import {
   Search,
   Bell,
   AlertTriangle,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 
 // Development persona toolbar is strictly isolated to DEV environments
@@ -37,12 +41,13 @@ interface ShellLayoutProps {
 }
 
 export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
-  const { currentUser, currentPlant, isSimulatedDev, hasPermission } = useAuth();
+  const { currentUser, currentPlant, isSimulatedDev, hasPermission, isAuthenticated, login, logout } = useAuth();
   const { pathname, navigate } = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<Array<Record<string, string>>>([]);
+  const [notifError, setNotifError] = useState<ClassifiedApiError | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -59,11 +64,13 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
 
   const openNotifications = async () => {
     setNotifOpen(true);
+    setNotifError(null);
     try {
       const list = await systemApi.getNotifications();
       setNotifications(list);
-    } catch {
+    } catch (err) {
       setNotifications([]);
+      setNotifError(classifyApiError(err, 'Unable to load notifications.'));
     }
   };
 
@@ -205,9 +212,9 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
             <span className="font-bold text-sm text-[var(--brand-purple)] tracking-tight">
               AGENTIC PLATFORM
             </span>
-            <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-[var(--brand-blue-soft)] text-[var(--brand-blue)] border border-[var(--brand-blue)]/20 ml-1">
+            {/* <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-[var(--brand-blue-soft)] text-[var(--brand-blue)] border border-[var(--brand-blue)]/20 ml-1">
               v1.3.2 Baseline
-            </span>
+            </span> */}
           </button>
         </div>
 
@@ -271,6 +278,28 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
               </span>
             </div>
           </button>
+
+          {isAuthenticated ? (
+            <button
+              type="button"
+              onClick={() => logout?.()}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--border-line)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--kg-bg-2)] cursor-pointer"
+              title="Sign out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => login?.(true)}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[var(--brand-purple)] text-white text-xs font-medium hover:opacity-90 cursor-pointer"
+              title="Sign in with Auth0"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign In</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -357,7 +386,9 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
         width="md"
       >
         <div className="flex flex-col gap-2.5 text-xs">
-          {notifications.length === 0 ? (
+          {notifError ? (
+            <ApiErrorState error={notifError} onRetry={openNotifications} compact />
+          ) : notifications.length === 0 ? (
             <div className="p-6 text-center text-[var(--text-muted)]">No notifications recorded.</div>
           ) : (
             notifications.map((n) => (

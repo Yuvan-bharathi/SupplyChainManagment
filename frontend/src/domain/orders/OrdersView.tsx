@@ -6,8 +6,10 @@ import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/components/status/StatusBadge';
 import { ordersApi } from '@/services/api/supplyChainApi';
 import type { OrderSummaryDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { fetchOrdersViewData } from '@/domain/criticalViewActions';
 import {
   ShoppingCart,
   CheckCircle2,
@@ -47,51 +49,16 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
   const [newQty, setNewQty] = useState(2500);
   const [newReqDate, setNewReqDate] = useState('2026-12-28');
   const [creating, setCreating] = useState(false);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   const loadOrders = async () => {
     setLoading(true);
-    try {
-      const res = await ordersApi.list({
-        plantId: currentPlant,
-        status: statusFilter,
-        page,
-        limit: 20,
-      });
-      setOrders(res.items);
-      setTotalPages(res.pagination.totalPages);
-      setTotalOrders(res.pagination.total);
-    } catch {
-      const fallback = await mockRepository.getOrders(currentPlant);
-      const mapped: OrderSummaryDto[] = fallback.map((o) => ({
-        id: o.id,
-        orderNumber: o.orderNumber,
-        customerPoNo: `PO-${o.orderNumber}`,
-        customerId: o.customerId,
-        customerName: o.customerName,
-        plantId: o.plantId,
-        shipTo: o.plantId === 'P01' ? 'Chennai, TN' : 'Noida, UP',
-        priority: 'normal',
-        paymentTerms: 'Net 30',
-        requestedDate: o.requestedDate,
-        promisedDate: o.promisedDate,
-        feasibilityStatus: o.feasibility.plantCapacityAvailable ? 'feasible' : 'pending',
-        status: o.status,
-        currency: o.currency,
-        totalAmount: o.totalAmount,
-        totalUnits: o.items.reduce((s, i) => s + i.quantity, 0),
-        lineCount: o.items.length,
-        financeStatus: o.financeGate.status === 'PASS' ? 'PASS' : o.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
-        shortageCount: o.inventoryGate.shortageItemsCount,
-        createdAt: '2026-11-26',
-        updatedAt: '2026-11-30',
-        version: o.version,
-      }));
-      setOrders(mapped);
-      setTotalPages(1);
-      setTotalOrders(mapped.length);
-    } finally {
-      setLoading(false);
-    }
+    const res = await fetchOrdersViewData({ plantId: currentPlant, status: statusFilter, page, limit: 20 });
+    setOrders(res.orders);
+    setTotalPages(res.totalPages);
+    setTotalOrders(res.totalOrders);
+    setLoadError(res.error);
+    setLoading(false);
   };
 
   useEffect(() => {
@@ -211,7 +178,7 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Customer Order Management</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Click any order row to open its full Order 360 Cockpit drilldown page ({totalOrders.toLocaleString()} records in Plant {currentPlant})
+            Click any order row to open its full Order 360 Cockpit drilldown page ({loading ? 'loading...' : `${totalOrders.toLocaleString()} records in Plant ${currentPlant}`})
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -245,9 +212,11 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
         ))}
       </div>
 
-      {/* Orders Table — Navigates to dedicated drilldown page on click */}
-      <Card className="flex flex-col gap-4">
-        <DataTable
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={loadOrders} />
+      ) : (
+        <Card className="flex flex-col gap-4">
+          <DataTable
           data={orders}
           columns={columns}
           loading={loading}
@@ -283,7 +252,8 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
             </div>
           </div>
         )}
-      </Card>
+        </Card>
+      )}
 
       {/* New Order Intake Modal */}
       {showCreateModal && (

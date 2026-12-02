@@ -4,26 +4,39 @@ import { Badge } from '@/components/primitives/Badge';
 import { analyticsApi } from '@/services/api/supplyChainApi';
 import type { AnalyticsOverviewDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { BarChart3, Truck, Users2, Bot, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 export const AnalyticsView: React.FC = () => {
   const { currentPlant, currentUser } = useAuth();
   const [data, setData] = useState<AnalyticsOverviewDto | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
+      setLoading(true);
+      setLoadError(null);
       try {
         const res = await analyticsApi.getOverview(currentPlant);
         if (active) setData(res);
-      } catch {
-        if (active) setData(null);
+      } catch (err) {
+        if (active) {
+          setData(null);
+          setLoadError(classifyApiError(err, 'Unable to load analytics overview.'));
+        }
+      } finally {
+        if (active) setLoading(false);
       }
     })();
     return () => {
       active = false;
     };
-  }, [currentPlant, currentUser.id, currentUser.role]);
+  }, [currentPlant, currentUser.id, currentUser.role, reloadSeq]);
 
   const maxStatusCount = Math.max(1, ...(data?.orders.byStatus.map((s) => s.count) || [1]));
 
@@ -41,8 +54,14 @@ export const AnalyticsView: React.FC = () => {
         </Badge>
       </div>
 
-      {/* Top Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {loading ? (
+        <GearLoader label={`Loading Plant ${currentPlant} analytics...`} />
+      ) : loadError && !data ? (
+        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+      ) : (
+        <>
+          {/* Top Executive KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span>Total Plant Orders</span>
@@ -165,6 +184,8 @@ export const AnalyticsView: React.FC = () => {
           </Card>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

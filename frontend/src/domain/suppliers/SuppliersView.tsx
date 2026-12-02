@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
-import { suppliersApi } from '@/services/api/supplyChainApi';
+import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { fetchSuppliersData } from '@/domain/criticalViewActions';
 import { Users2, Globe, ShieldCheck } from 'lucide-react';
 
 interface SupplierRow {
@@ -19,37 +21,24 @@ interface SupplierRow {
 export const SuppliersView: React.FC = () => {
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
-      try {
-        const res = await suppliersApi.list();
-        if (active) setSuppliers(res);
-      } catch {
-        if (active) {
-          setSuppliers([
-            {
-              supplier_id: 'SUP-0001',
-              name: 'Shenzhen Luxin Electronics Co',
-              email: 'sales@shenzhenluxine.example',
-              country: 'CN',
-              risk_tier: 'A',
-              onTimePct: 98.5,
-              fillRate: 99.2,
-              rejectRate: 0.4,
-            },
-          ]);
-        }
-      } finally {
-        if (active) setLoading(false);
+      const res = await fetchSuppliersData<SupplierRow>();
+      if (active) {
+        setSuppliers(res.suppliers);
+        setLoadError(res.error);
+        setLoading(false);
       }
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadSeq]);
 
   const columns: Column<SupplierRow>[] = [
     {
@@ -127,15 +116,19 @@ export const SuppliersView: React.FC = () => {
         </Badge>
       </div>
 
-      <Card>
-        <DataTable
-          data={suppliers}
-          columns={columns}
-          loading={loading}
-          pageSize={20}
-          keyExtractor={(r) => r.supplier_id}
-        />
-      </Card>
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+      ) : (
+        <Card>
+          <DataTable
+            data={suppliers}
+            columns={columns}
+            loading={loading}
+            pageSize={20}
+            keyExtractor={(r) => r.supplier_id}
+          />
+        </Card>
+      )}
     </div>
   );
 };

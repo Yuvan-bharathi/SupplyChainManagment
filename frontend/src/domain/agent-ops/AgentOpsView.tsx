@@ -7,6 +7,9 @@ import { agentOpsApi } from '@/services/api/supplyChainApi';
 import type { AgentOperationsDto, AgentPipelineDto, IntegrationHealthDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
+import { formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { fetchAgentOpsData } from '@/domain/criticalViewActions';
 import { Cpu, RotateCcw, CheckCircle2, Plug } from 'lucide-react';
 
 export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }> = ({ initialTab = 'overview' }) => {
@@ -17,86 +20,23 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
   const [pipeline, setPipeline] = useState<AgentPipelineDto | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationHealthDto | null>(null);
   const [retryMsg, setRetryMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const [opsRes, pipeRes, intRes] = await Promise.allSettled([
-        agentOpsApi.getOperations(currentPlant),
-        agentOpsApi.getPipeline(currentPlant),
-        agentOpsApi.getIntegrations(currentPlant),
-      ]);
+      const res = await fetchAgentOpsData(currentPlant);
       if (!active) return;
-
-      if (pipeRes.status === 'fulfilled') setPipeline(pipeRes.value);
-      if (intRes.status === 'fulfilled') setIntegrations(intRes.value);
-
-      if (opsRes.status === 'fulfilled') {
-        setOps(opsRes.value);
-      } else {
-        setOps({
-          agents: [
-            {
-              id: 'A-ORD',
-              name: 'Order Management Agent',
-              domain: 'CUSTOMER_ORDER',
-              isActive: true,
-              tasksCompleted: 9105,
-              avgLatencyMs: 420,
-              status: 'HEALTHY',
-              currentTask: 'Monitoring EDI inbound queue',
-            },
-            {
-              id: 'A-INV',
-              name: 'Inventory Management Agent',
-              domain: 'INVENTORY',
-              isActive: true,
-              tasksCompleted: 14209,
-              avgLatencyMs: 65,
-              status: 'HEALTHY',
-              currentTask: 'Running Decision 11 BOM availability recalculation',
-            },
-            {
-              id: 'A-RFQ',
-              name: 'Agentic RFQ Management Agent',
-              domain: 'RFQ_MGMT',
-              isActive: true,
-              tasksCompleted: 3382,
-              avgLatencyMs: 780,
-              status: 'HEALTHY',
-              currentTask: 'Scoring supplier quotes',
-            },
-            {
-              id: 'A-SUP',
-              name: 'Supplier Performance Agent',
-              domain: 'SUPPLIER_PERFORMANCE',
-              isActive: true,
-              tasksCompleted: 6770,
-              avgLatencyMs: 310,
-              status: 'HEALTHY',
-              currentTask: 'Tracking ASN delivery milestones',
-            },
-            {
-              id: 'A-LOG',
-              name: 'Logistics & Dispatch Agent',
-              domain: 'LOGISTICS',
-              isActive: true,
-              tasksCompleted: 2425,
-              avgLatencyMs: 510,
-              status: 'HEALTHY',
-              currentTask: 'Matching carrier rates',
-            },
-          ],
-          exceptionsCount: 0,
-          openExceptionsCount: 0,
-          recentExceptions: [],
-        });
-      }
+      setOps(res.ops);
+      setPipeline(res.pipeline);
+      setIntegrations(res.integrations);
+      setLoadError(res.error);
     })();
     return () => {
       active = false;
     };
-  }, [currentPlant, currentUser.id, currentUser.role]);
+  }, [currentPlant, currentUser.id, currentUser.role, reloadSeq]);
 
   const agents = ops?.agents || [];
 
@@ -105,8 +45,8 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
     try {
       const r = await agentOpsApi.retryRun(taskId);
       setRetryMsg(`Technical retry completed for task ${r.taskId} (workflow ${r.workflowId}).`);
-    } catch (err: any) {
-      setRetryMsg(err?.message || 'Unable to trigger technical retry.');
+    } catch (err: unknown) {
+      setRetryMsg(formatMutationError(err, 'Unable to trigger technical retry.'));
     }
   };
 
@@ -132,6 +72,8 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
           </Badge>
         </div>
       </div>
+
+      {loadError && <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />}
 
       {retryMsg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">

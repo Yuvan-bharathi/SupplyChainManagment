@@ -3,10 +3,12 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DecisionActionBar } from '@/components/decision/DecisionActionBar';
-import { approvalsApi, delegationsApi } from '@/services/api/supplyChainApi';
+import { delegationsApi } from '@/services/api/supplyChainApi';
 import type { ApprovalDto, ApprovalDelegationDto } from '@/services/api/types';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
+import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { fetchApprovalsViewData, executeApprovalDecision } from '@/domain/criticalViewActions';
 import {
   CheckSquare,
   Clock,
@@ -31,45 +33,16 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
   const [totalCount, setTotalCount] = useState(0);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   const loadApprovals = async () => {
     setErrorMessage(null);
-    try {
-      if (scope === 'delegations') {
-        const dels = await delegationsApi.list(currentPlant);
-        setDelegations(dels);
-        return;
-      }
-      const res = await approvalsApi.list(scope, { plantId: currentPlant, page, limit: 12 });
-      setApprovals(res.items);
-      setTotalPages(res.pagination.totalPages);
-      setTotalCount(res.pagination.total);
-    } catch {
-      const fallback = await mockRepository.getApprovals();
-      setApprovals(
-        fallback.map((a) => ({
-          id: a.id,
-          taskId: 'TSK-01',
-          subjectType: a.type,
-          subjectReference: a.subjectReference,
-          title: a.title,
-          amountInr: a.amountInr || 0,
-          approvalLevel: 'L1',
-          status: a.status,
-          assignedUserId: a.assignedUserId || 'USR-03',
-          assignedUserName: a.assignedRole,
-          assignedRole: a.assignedRole,
-          reason: a.reason,
-          requestedAt: '2026-11-30',
-          responseAt: null,
-          dueAt: a.dueAt,
-          plantId: currentPlant,
-          version: a.version,
-        }))
-      );
-      setTotalPages(1);
-      setTotalCount(fallback.length);
-    }
+    const res = await fetchApprovalsViewData({ scope, plantId: currentPlant, page, limit: 12 });
+    setApprovals(res.approvals);
+    setDelegations(res.delegations);
+    setTotalPages(res.totalPages);
+    setTotalCount(res.totalCount);
+    setLoadError(res.error);
   };
 
   useEffect(() => {
@@ -87,19 +60,13 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
     reason: string
   ) => {
     setErrorMessage(null);
-    try {
-      await approvalsApi.decide(approvalId, { decision, reason, expectedVersion });
-      setFeedbackMessage(`Successfully recorded decision: ${decision} for ${approvalId}`);
+    const res = await executeApprovalDecision({ approvalId, expectedVersion, decision, reason });
+    if (res.ok) {
+      setFeedbackMessage(res.feedback);
       await loadApprovals();
       setTimeout(() => setFeedbackMessage(null), 4000);
-    } catch (err: any) {
-      try {
-        await mockRepository.decideApproval(approvalId, decision, reason, expectedVersion);
-        setFeedbackMessage(`Recorded offline decision: ${decision} for ${approvalId}`);
-        await loadApprovals();
-      } catch (inner: any) {
-        setErrorMessage(err?.message || inner?.message || 'Error recording decision');
-      }
+    } else {
+      setErrorMessage(res.error);
     }
   };
 
@@ -170,8 +137,9 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
         </div>
       )}
 
-      {/* Approval List / Delegations */}
-      {scope === 'delegations' ? (
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={loadApprovals} />
+      ) : scope === 'delegations' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {(currentUser.permissions.includes('system.all') || currentUser.permissions.includes('approval.delegate')) && (
             <Card className="flex flex-col gap-3">

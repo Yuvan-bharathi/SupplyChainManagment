@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from fastapi import Request
 
@@ -11,12 +11,17 @@ from app.data.data_store import RelationalDataStore
 
 @dataclass(frozen=True)
 class VerifiedIdentity:
-    """Provider-neutral verified authentication claims supplied by a future IdP/gateway verifier."""
+    """Provider-neutral verified authentication claims supplied by a verifier."""
 
     user_id: str
     role: Optional[str] = None
     tenant_ids: Optional[List[str]] = None
     email: Optional[str] = None
+    auth_kind: str = "browser_session"
+    issuer: Optional[str] = None
+    subject: Optional[str] = None
+    service_permissions: Optional[Tuple[str, ...]] = None
+    service_plants: Optional[Tuple[str, ...]] = None
 
 
 IdentityVerifier = Callable[[Request], Optional[VerifiedIdentity]]
@@ -31,6 +36,7 @@ class RequestContext:
     role: str
     permissions: List[str]
     allowed_plants: List[str]
+    auth_kind: str = "dev"
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -325,17 +331,103 @@ def resolve_request_context(
                 "Authentication is required in production.",
             )
         user_id = verified.user_id.strip()
-        stored_user = store.users_by_id.get(user_id)
-        stored_role = stored_user.get("role", "") if stored_user else ""
-        mapped_stored_role = STORED_ROLE_MAP.get(stored_role, stored_role) if stored_role else ""
-        role = verified.role or mapped_stored_role or "Supply Chain Manager"
+        auth_kind = verified.auth_kind or "browser_session"
         verified_tenants = set(verified.tenant_ids) if verified.tenant_ids is not None else None
+
+        if auth_kind == "service_jwt":
+            allowed_tenants = list(verified.tenant_ids or [])
+            requested_tenant = (headers.get("x-tenant-id") or "").strip()
+            tenant_id = requested_tenant or (allowed_tenants[0] if allowed_tenants else "")
+            active_known_tenants = {
+                t["tenant_id"]
+                for t in store.get_table("tenants")
+                if str(t.get("status") or "active").lower() == "active" and t.get("tenant_id")
+            }
+            if (
+                not tenant_id
+                or tenant_id not in allowed_tenants
+                or (active_known_tenants and tenant_id not in active_known_tenants)
+            ):
+                raise HttpError(
+                    403,
+                    "TENANT_SCOPE_FORBIDDEN",
+                    f'Service {user_id} is not authorized for tenant "{tenant_id or "UNASSIGNED"}".',
+                )
+            forbidden_svc = {"approval.decide", "approval.delegate", "system.all"}
+            permissions = [p for p in (verified.service_permissions or ()) if p not in forbidden_svc]
+            allowed_plants = list(verified.service_plants or ())
+            raw_plant = headers.get("x-plant-id")
+            raw_plant = raw_plant.strip() if raw_plant is not None and raw_plant.strip() else None
+            if raw_plant and raw_plant != "ALL" and raw_plant not in allowed_plants:
+                raise HttpError(
+                    403,
+                    "PLANT_SCOPE_FORBIDDEN",
+                    f"Service {user_id} does not have access to plant {raw_plant}",
+                )
+            return RequestContext(
+                tenant_id=tenant_id,
+                allowed_tenants=allowed_tenants,
+                plant_id=None if raw_plant == "ALL" else raw_plant,
+                user_id=user_id,
+                role="Service Worker",
+                permissions=permissions,
+                allowed_plants=allowed_plants,
+                auth_kind="service_jwt",
+            )
+
+        stored_user = store.users_by_id.get(user_id)
+        if not stored_user:
+            raise HttpError(
+                403,
+                "USER_NOT_PROVISIONED",
+                f'User "{user_id}" is not provisioned in users_and_roles.',
+            )
+        stored_role = str(stored_user.get("role") or "").strip()
+        mapped_stored_role = STORED_ROLE_MAP.get(stored_role, stored_role) if stored_role else ""
+        if not mapped_stored_role or mapped_stored_role not in ROLE_PERMISSION_MAP:
+            raise HttpError(
+                403,
+                "USER_ROLE_UNASSIGNED",
+                f'User "{user_id}" has no valid platform role assignment.',
+            )
+        # Authoritative internal role only; external verified.role claims are never trusted.
+        role = mapped_stored_role
     else:
         dev_role = headers.get("x-dev-role")
         dev_user = headers.get("x-dev-user-id")
-        role = dev_role or "Supply Chain Manager"
-        user_id = dev_user or "USR-005"
-        verified_tenants = None
+        if not dev_role and not dev_user:
+            verifier = identity_verifier or getattr(request.app.state, "identity_verifier", None)
+            verified = verifier(request) if verifier is not None else None
+            if verified is not None and (verified.user_id or "").strip():
+                user_id = verified.user_id.strip()
+                auth_kind = verified.auth_kind or "browser_session"
+                verified_tenants = set(verified.tenant_ids) if verified.tenant_ids is not None else None
+                stored_user = store.users_by_id.get(user_id)
+                if not stored_user:
+                    raise HttpError(
+                        403,
+                        "USER_NOT_PROVISIONED",
+                        f'User "{user_id}" is not provisioned in users_and_roles.',
+                    )
+                stored_role = str(stored_user.get("role") or "").strip()
+                mapped_stored_role = STORED_ROLE_MAP.get(stored_role, stored_role) if stored_role else ""
+                if not mapped_stored_role or mapped_stored_role not in ROLE_PERMISSION_MAP:
+                    raise HttpError(
+                        403,
+                        "USER_ROLE_UNASSIGNED",
+                        f'User "{user_id}" has no valid platform role assignment.',
+                    )
+                role = mapped_stored_role
+            else:
+                role = "Supply Chain Manager"
+                user_id = "USR-005"
+                auth_kind = "dev"
+                verified_tenants = None
+        else:
+            role = dev_role or "Supply Chain Manager"
+            user_id = dev_user or "USR-005"
+            auth_kind = "dev"
+            verified_tenants = None
 
     allowed_tenants, dev_fallback = _resolve_user_allowed_tenants(user_id, store, is_prod)
     if verified_tenants is not None:
@@ -400,6 +492,7 @@ def resolve_request_context(
         role=role,
         permissions=permissions,
         allowed_plants=allowed_plants,
+        auth_kind=auth_kind,
     )
 
 

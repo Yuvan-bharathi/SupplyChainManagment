@@ -76,6 +76,7 @@ class HttpApiClient {
 
     const response = await fetch(url.toString(), {
       method,
+      credentials: 'include',
       headers: this.buildHeaders(extraHeaders),
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
     });

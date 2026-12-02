@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ArrowUpDown, ChevronLeft, ChevronRight, Download, Search } from 'lucide-react';
 import { Button } from '@/components/primitives/Button';
+import { GearLoader } from '@/components/feedback/GearLoader';
 
 export interface Column<T> {
   key: string;
@@ -161,15 +162,11 @@ export function DataTable<T extends Record<string, any>>({
           </thead>
           <tbody className="divide-y divide-[var(--border-line)]">
             {loading ? (
-              Array.from({ length: 5 }).map((_, i) => (
-                <tr key={i} className="animate-pulse">
-                  {columns.map((col) => (
-                    <td key={col.key} className="px-4 py-3">
-                      <div className="h-4 bg-[var(--muted-fill)] rounded w-3/4" />
-                    </td>
-                  ))}
-                </tr>
-              ))
+              <tr>
+                <td colSpan={columns.length} className="px-4 py-6">
+                  <GearLoader compact label="Loading records from backend..." />
+                </td>
+              </tr>
             ) : paginatedData.length === 0 ? (
               <tr>
                 <td

@@ -6,10 +6,11 @@ import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/compon
 import { ordersApi, approvalsApi } from '@/services/api/supplyChainApi';
 import type { OrderDetailDto } from '@/services/api/types';
 import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
-import { mockRepository } from '@/services/mock/MockRepository';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useAuthorization } from '@/core/auth/AuthorizationGuard';
 import { useRouter } from '@/core/router/RouterContext';
+import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   ArrowLeft,
   Building2,
@@ -55,7 +56,7 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'workflow' | 'fulfilment' | 'commitment'>(initialTab);
   const [order, setOrder] = useState<OrderDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ClassifiedApiError | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
@@ -69,77 +70,80 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
     try {
       const data = await ordersApi.getById(orderId);
       setOrder(data);
-    } catch {
-      // Offline fallback to mock repository if API server is not started
-      const fallback = await mockRepository.getOrderById(orderId);
-      if (fallback) {
-        setOrder({
-          ...fallback,
-          customerPoNo: `PO-${fallback.orderNumber}`,
-          shipTo: fallback.plantId === 'P01' ? 'Chennai, TN' : 'Noida, UP',
-          priority: 'normal',
-          paymentTerms: 'Net 30',
-          feasibilityStatus: fallback.feasibility.plantCapacityAvailable ? 'feasible' : 'pending',
-          totalUnits: fallback.items.reduce((s, i) => s + i.quantity, 0),
-          lineCount: fallback.items.length,
-          financeStatus: fallback.financeGate.status === 'PASS' ? 'PASS' : fallback.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
-          shortageCount: fallback.inventoryGate.shortageItemsCount,
-          createdAt: '2026-11-26 10:00:00',
-          updatedAt: '2026-11-30 10:00:00',
-          customer: {
-            customerId: fallback.customerId,
-            name: fallback.customerName,
-            email: 'procurement@customer.example',
-            gstin: '33AABCU9603R1ZM',
-            billingAddress: 'Industrial Estate, India',
-            creditLimit: 25000000,
+    } catch (err) {
+      if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true') {
+        const { mockRepository } = await import('@/services/mock/MockRepository');
+        const fallback = await mockRepository.getOrderById(orderId);
+        if (fallback) {
+          setOrder({
+            ...fallback,
+            customerPoNo: `PO-${fallback.orderNumber}`,
+            shipTo: fallback.plantId === 'P01' ? 'Chennai, TN' : 'Noida, UP',
+            priority: 'normal',
             paymentTerms: 'Net 30',
-          },
-          items: fallback.items.map((it) => ({
-            lineNo: it.lineNo,
-            itemId: `ITM-${it.lineNo}`,
-            productId: it.materialId,
-            sku: it.materialId,
-            productName: it.materialName,
-            quantity: it.quantity,
-            unitPrice: it.unitPrice,
-            totalPrice: it.totalPrice,
-            uom: it.uom,
-            lineStatus: fallback.status,
-            bomId: 'BOM-0001',
-            bomVersion: 'v1',
-            bomComponentsCount: 3,
-            bomItems: [],
-          })),
-          financeGate: {
-            checkId: 'FIN-MOCK',
-            status: fallback.financeGate.status === 'PASS' ? 'PASS' : fallback.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
-            creditOk: fallback.financeGate.creditLimitChecked,
-            marginOk: fallback.financeGate.minMarginChecked,
-            advanceRequired: false,
-            marginPct: 19.4,
-            requests: [],
-          },
-          inventoryGate: {
-            status: fallback.inventoryGate.status === 'PASS' ? 'PASS' : fallback.inventoryGate.status === 'HOLD' ? 'HOLD' : 'PENDING',
-            bomExplosionComplete: fallback.inventoryGate.bomExplosionComplete,
-            hasShortage: fallback.inventoryGate.hasShortage,
-            shortageItemsCount: fallback.inventoryGate.shortageItemsCount,
-            shortages: [],
-          },
-          feasibilityPlans: [],
-          promiseChecks: [],
-          fulfilmentSchedules: [],
-          statusHistory: [],
-          orderChanges: [],
-          workflows: [],
-          approvals: [],
-          shipments: [],
-          productionWorkOrders: [],
-        });
-      } else {
-        setError(`Order ${orderId} could not be loaded.`);
+            feasibilityStatus: fallback.feasibility.plantCapacityAvailable ? 'feasible' : 'pending',
+            totalUnits: fallback.items.reduce((s, i) => s + i.quantity, 0),
+            lineCount: fallback.items.length,
+            financeStatus: fallback.financeGate.status === 'PASS' ? 'PASS' : fallback.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
+            shortageCount: fallback.inventoryGate.shortageItemsCount,
+            createdAt: '2026-11-26 10:00:00',
+            updatedAt: '2026-11-30 10:00:00',
+            customer: {
+              customerId: fallback.customerId,
+              name: fallback.customerName,
+              email: 'procurement@customer.example',
+              gstin: '33AABCU9603R1ZM',
+              billingAddress: 'Industrial Estate, India',
+              creditLimit: 25000000,
+              paymentTerms: 'Net 30',
+            },
+            items: fallback.items.map((it) => ({
+              lineNo: it.lineNo,
+              itemId: `ITM-${it.lineNo}`,
+              productId: it.materialId,
+              sku: it.materialId,
+              productName: it.materialName,
+              quantity: it.quantity,
+              unitPrice: it.unitPrice,
+              totalPrice: it.totalPrice,
+              uom: it.uom,
+              lineStatus: fallback.status,
+              bomId: 'BOM-0001',
+              bomVersion: 'v1',
+              bomComponentsCount: 3,
+              bomItems: [],
+            })),
+            financeGate: {
+              checkId: 'FIN-MOCK',
+              status: fallback.financeGate.status === 'PASS' ? 'PASS' : fallback.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
+              creditOk: fallback.financeGate.creditLimitChecked,
+              marginOk: fallback.financeGate.minMarginChecked,
+              advanceRequired: false,
+              marginPct: 19.4,
+              requests: [],
+            },
+            inventoryGate: {
+              status: fallback.inventoryGate.status === 'PASS' ? 'PASS' : fallback.inventoryGate.status === 'HOLD' ? 'HOLD' : 'PENDING',
+              bomExplosionComplete: fallback.inventoryGate.bomExplosionComplete,
+              hasShortage: fallback.inventoryGate.hasShortage,
+              shortageItemsCount: fallback.inventoryGate.shortageItemsCount,
+              shortages: [],
+            },
+            feasibilityPlans: [],
+            promiseChecks: [],
+            fulfilmentSchedules: [],
+            statusHistory: [],
+            orderChanges: [],
+            workflows: [],
+            approvals: [],
+            shipments: [],
+            productionWorkOrders: [],
+          });
+          return;
+        }
       }
+      setOrder(null);
+      setError(classifyApiError(err, `Order ${orderId} could not be loaded.`));
     } finally {
       setLoading(false);
     }
@@ -157,8 +161,8 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
       const updated = await ordersApi.validate(order.id);
       setOrder(updated);
       setActionFeedback('Parallel Finance & Decision 11 Inventory validation completed.');
-    } catch (err: any) {
-      setActionFeedback(err?.message || 'Unable to trigger gate validation.');
+    } catch (err: unknown) {
+      setActionFeedback(formatMutationError(err, 'Unable to trigger gate validation.'));
     } finally {
       setActionBusy(false);
     }
@@ -175,8 +179,8 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
       });
       await loadOrder();
       setActionFeedback('Order commitment approved and promised date locked.');
-    } catch (err: any) {
-      setActionFeedback(err?.message || 'Unable to approve commitment.');
+    } catch (err: unknown) {
+      setActionFeedback(formatMutationError(err, 'Unable to approve commitment.'));
     } finally {
       setActionBusy(false);
     }
@@ -192,19 +196,22 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
   }
 
   if (error || !order) {
+    const resolvedError: ClassifiedApiError = error ?? {
+      kind: 'not_found',
+      status: 404,
+      code: 'ORDER_NOT_FOUND',
+      title: 'Order Not Found',
+      message: `Order ${orderId} could not be found in Plant ${currentPlant}.`,
+    };
     return (
-      <Card className="p-8 text-center flex flex-col items-center gap-4">
-        <AlertTriangle className="w-8 h-8 text-[var(--brand-orange)]" />
+      <div className="flex flex-col gap-4">
+        <ApiErrorState error={resolvedError} onRetry={loadOrder} />
         <div>
-          <h2 className="text-base font-bold text-[var(--text-primary)]">{error || 'Order Not Found'}</h2>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            Verify the order identifier or switch plant scope.
-          </p>
+          <Button variant="outline" size="sm" icon={<ArrowLeft className="w-4 h-4" />} onClick={() => navigate('/app/orders')}>
+            Back to Order List
+          </Button>
         </div>
-        <Button variant="outline" size="sm" icon={<ArrowLeft className="w-4 h-4" />} onClick={() => navigate('/app/orders')}>
-          Back to Order List
-        </Button>
-      </Card>
+      </div>
     );
   }
 

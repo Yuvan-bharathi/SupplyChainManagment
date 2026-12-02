@@ -4,6 +4,8 @@ import { Badge } from '@/components/primitives/Badge';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { productionApi } from '@/services/api/supplyChainApi';
 import { useAuth } from '@/core/auth/AuthContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { Factory, Eye } from 'lucide-react';
 
 interface WorkCenterRow {
@@ -28,21 +30,25 @@ export const ProductionView: React.FC = () => {
   const [workCenters, setWorkCenters] = useState<WorkCenterRow[]>([]);
   const [workOrders, setWorkOrders] = useState<WorkOrderRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     let active = true;
     (async () => {
       setLoading(true);
+      setLoadError(null);
       try {
         const res = await productionApi.getReadiness(currentPlant);
         if (active) {
           setWorkCenters(res.workCenters || []);
           setWorkOrders(res.workOrders || []);
         }
-      } catch {
+      } catch (err) {
         if (active) {
           setWorkCenters([]);
           setWorkOrders([]);
+          setLoadError(classifyApiError(err, 'Unable to load production readiness.'));
         }
       } finally {
         if (active) setLoading(false);
@@ -51,7 +57,7 @@ export const ProductionView: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [currentPlant]);
+  }, [currentPlant, reloadSeq]);
 
   const columns: Column<WorkOrderRow>[] = [
     {
@@ -106,6 +112,8 @@ export const ProductionView: React.FC = () => {
           <Eye className="w-3 h-3" /> Read-Only ERP Integration
         </Badge>
       </div>
+
+      {loadError && <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {workCenters.map((wc) => (

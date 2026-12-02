@@ -7,6 +7,8 @@ import { inventoryApi } from '@/services/api/supplyChainApi';
 import type { ShortageDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { ArrowLeft, ArrowLeftRight, AlertTriangle, CheckCircle2, Package } from 'lucide-react';
 
 export const InventorySubViews: React.FC<{
@@ -22,6 +24,7 @@ export const InventorySubViews: React.FC<{
   const [materialDetail, setMaterialDetail] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   // Transfer wizard form
   const [trMatId, setTrMatId] = useState('MAT-0001');
@@ -31,6 +34,7 @@ export const InventorySubViews: React.FC<{
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       if (mode === 'shortages') {
         setShortages(await inventoryApi.getShortages(currentPlant));
@@ -42,8 +46,8 @@ export const InventorySubViews: React.FC<{
       } else if (mode === 'material' && materialId) {
         setMaterialDetail(await inventoryApi.getMaterialDetail(materialId, currentPlant));
       }
-    } catch {
-      // ignore offline
+    } catch (err) {
+      setLoadError(classifyApiError(err, 'Unable to load inventory data.'));
     } finally {
       setLoading(false);
     }
@@ -128,6 +132,8 @@ export const InventorySubViews: React.FC<{
         </div>
       </div>
 
+      {loadError && <ApiErrorState error={loadError} onRetry={loadData} />}
+
       {msg && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -206,8 +212,8 @@ export const InventorySubViews: React.FC<{
           <Card className={`${canProposeTransfer ? 'lg:col-span-2' : 'lg:col-span-3'} flex flex-col gap-3`}>
             <h2 className="text-sm font-bold border-b border-[var(--border-line)] pb-2.5">Active Transfer Proposals ({transfers.length})</h2>
             <div className="flex flex-col gap-2.5 text-xs">
-              {transfers.map((tr) => (
-                <div key={tr.proposal_id || tr.proposalId} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3">
+              {transfers.map((tr, idx) => (
+                <div key={tr.transfer_id || tr.proposal_id || tr.proposalId || `tr-${idx}`} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-mono font-bold text-[var(--brand-purple)]">
                       {tr.proposal_id || tr.proposalId} • {tr.material_id || tr.materialId}

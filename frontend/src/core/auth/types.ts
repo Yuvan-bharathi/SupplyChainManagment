@@ -20,6 +20,11 @@ export interface AuthContextType {
   setSimulatedUser: (user: UserIdentity) => void;
   hasPermission: (permission: string) => boolean;
   isSimulatedDev: boolean;
+  isAuthenticated?: boolean;
+  authLoading?: boolean;
+  authMode?: 'auth0' | 'dev';
+  login?: (forceAccountSelect?: boolean) => void;
+  logout?: () => void;
 }
 
 export interface AuthorizationState {
