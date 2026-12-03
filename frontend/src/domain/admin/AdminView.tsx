@@ -1,11 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { adminApi } from '@/services/api/supplyChainApi';
 import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
-import { Settings, Shield, Users, Building2, CheckCircle2, UserPlus } from 'lucide-react';
+import { Shield, Users, Building2, CheckCircle2, UserPlus } from 'lucide-react';
+
+const ROLES = [
+  'Supply Chain Manager',
+  'Order Manager',
+  'Inventory Manager',
+  'Buyer / Procurement User',
+  'Logistics Lead',
+  'Logistics Manager',
+  'Production Planner',
+  'Quality User',
+  'Finance Approver / User',
+  'Auditor',
+  'Platform Administrator',
+];
 
 export const AdminView: React.FC = () => {
   const [data, setData] = useState<{
@@ -24,6 +37,7 @@ export const AdminView: React.FC = () => {
   const [invEmail, setInvEmail] = useState('');
   const [invRole, setInvRole] = useState('Order Manager');
   const [msg, setMsg] = useState<string | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
   const loadData = async () => {
@@ -43,6 +57,7 @@ export const AdminView: React.FC = () => {
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg(null);
+    setErrMsg(null);
     try {
       await adminApi.inviteUser({ name: invName, email: invEmail, role: invRole, plantId: 'P01' });
       setMsg(`Invited user ${invName} as ${invRole}.`);
@@ -51,51 +66,65 @@ export const AdminView: React.FC = () => {
       setShowInvite(false);
       await loadData();
     } catch (err: unknown) {
-      setMsg(formatMutationError(err, 'Unable to invite user.'));
+      setErrMsg(formatMutationError(err, 'Unable to invite user.'));
+    }
+  };
+
+  const handleAssignRole = async (userId: string, role: string) => {
+    setMsg(null);
+    setErrMsg(null);
+    try {
+      await adminApi.assignRole({ userId, role });
+      setMsg(`Updated ${userId} role to ${role}.`);
+      await loadData();
+    } catch (err: unknown) {
+      setErrMsg(formatMutationError(err, 'Unable to update user role.'));
     }
   };
 
   const handleTogglePolicy = async (ruleId: string, currentlyActive: boolean) => {
     setMsg(null);
+    setErrMsg(null);
     try {
       await adminApi.updatePolicy(ruleId, { active: !currentlyActive });
       setMsg(`Policy ${ruleId} updated to ${!currentlyActive ? 'ACTIVE' : 'DISABLED'}.`);
       await loadData();
     } catch (err: unknown) {
-      setMsg(formatMutationError(err, 'Unable to update policy.'));
+      setErrMsg(formatMutationError(err, 'Unable to update policy.'));
     }
   };
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)]">Platform Administration Console</h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            Tenant isolation boundaries, DoA policy thresholds and enterprise user directory
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="purple" dot>
-            <Settings className="w-3 h-3" /> Platform Governance
-          </Badge>
-          <Button variant="primary" size="sm" icon={<UserPlus className="w-3.5 h-3.5" />} onClick={() => setShowInvite((v) => !v)}>
-            Invite User
-          </Button>
-        </div>
+        <h1 className="text-xl font-bold text-[var(--text-primary)]">Platform Administration</h1>
+        <Button
+          variant={showInvite ? 'outline' : 'primary'}
+          size="sm"
+          icon={<UserPlus className="w-3.5 h-3.5" />}
+          onClick={() => setShowInvite((v) => !v)}
+        >
+          {showInvite ? 'Cancel Invite' : 'Invite User'}
+        </Button>
       </div>
 
       {loadError && <ApiErrorState error={loadError} onRetry={loadData} />}
 
       {msg && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+        <div className="py-2 px-3 bg-emerald-50 border-l-4 border-emerald-600 text-xs text-emerald-800 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{msg}</span>
         </div>
       )}
 
+      {errMsg && (
+        <div className="py-2 px-3 bg-rose-50 border-l-4 border-rose-600 text-xs text-rose-800">
+          {errMsg}
+        </div>
+      )}
+
       {showInvite && (
-        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
+        <div className="flex flex-col gap-3 border-b border-[var(--border-line)] pb-4">
           <h2 className="text-sm font-bold">Invite Platform User</h2>
           <form onSubmit={handleInvite} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
             <div>
@@ -109,56 +138,53 @@ export const AdminView: React.FC = () => {
             <div>
               <label className="font-semibold text-[var(--text-secondary)]">Assigned Role</label>
               <select value={invRole} onChange={(e) => setInvRole(e.target.value)} className="mt-1 w-full px-2.5 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]">
-                <option value="Order Manager">Order Manager</option>
-                <option value="Inventory Manager">Inventory Manager</option>
-                <option value="Buyer / Procurement User">Buyer / Procurement User</option>
-                <option value="Logistics Lead">Logistics Lead</option>
-                <option value="Auditor">Auditor</option>
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
               </select>
             </div>
-            <div className="flex gap-2">
+            <div>
               <Button type="submit" variant="primary" size="sm">Create Grant</Button>
-              <Button type="button" variant="outline" size="sm" onClick={() => setShowInvite(false)}>Cancel</Button>
             </div>
           </form>
-        </Card>
+        </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card depth={1} className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
             <Building2 className="w-4 h-4 text-[var(--brand-purple)]" />
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">Tenants & Plants ({data.plants.length})</h2>
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">Tenants &amp; Plants ({data.plants.length})</h2>
           </div>
           {data.tenants.map((t) => (
-            <div key={t.tenant_id} className="p-3 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs flex items-center justify-between">
+            <div key={t.tenant_id} className="py-2 border-b border-[var(--border-line)] text-xs flex items-center justify-between">
               <div>
                 <div className="font-bold text-[var(--text-primary)]">{t.name} ({t.tenant_id})</div>
-                <div className="text-[11px] text-[var(--text-muted)]">Isolation: {t.isolation_mode}</div>
+                <div className="text-[11px] text-[var(--text-muted)]">{t.isolation_mode}</div>
               </div>
               <Badge variant="green" size="sm">{t.status}</Badge>
             </div>
           ))}
-          <div className="grid grid-cols-2 gap-2">
+          <div className="divide-y divide-[var(--border-line)]">
             {data.plants.map((p) => (
-              <div key={p.plant_id} className="p-2.5 rounded-lg border border-[var(--border-line)] text-xs">
-                <div className="font-bold text-[var(--brand-purple)]">{p.name} ({p.plant_id})</div>
-                <div className="text-[11px] text-[var(--text-muted)] font-mono">GSTIN: {p.gstin}</div>
+              <div key={p.plant_id} className="py-2 text-xs flex items-center justify-between">
+                <span className="font-bold text-[var(--brand-purple)]">{p.name} ({p.plant_id})</span>
+                <span className="text-[11px] text-[var(--text-muted)] font-mono">GSTIN: {p.gstin}</span>
               </div>
             ))}
           </div>
-        </Card>
+        </div>
 
-        <Card depth={2} className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
             <Shield className="w-4 h-4 text-[var(--brand-blue)]" />
             <h2 className="text-sm font-bold text-[var(--text-primary)]">Active DoA Policy Rules ({data.policies.length})</h2>
           </div>
-          <div className="max-h-64 overflow-y-auto flex flex-col gap-2">
+          <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-line)]">
             {data.policies.map((pol) => {
               const isAct = String(pol.active).toLowerCase() === 'true';
               return (
-                <div key={pol.rule_id} className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs flex items-center justify-between gap-2">
+                <div key={pol.rule_id} className="py-2 text-xs flex items-center justify-between gap-2">
                   <div>
                     <span className="font-bold text-[var(--text-primary)]">{pol.action}</span>
                     <span className="text-[var(--text-muted)] ml-2">Role: {pol.approver_role}</span>
@@ -181,27 +207,35 @@ export const AdminView: React.FC = () => {
               );
             })}
           </div>
-        </Card>
+        </div>
       </div>
 
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
           <Users className="w-4 h-4 text-[var(--brand-purple)]" />
           <h2 className="text-sm font-bold text-[var(--text-primary)]">Platform User Directory ({data.users.length})</h2>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div className="divide-y divide-[var(--border-line)] border-b border-[var(--border-line)]">
           {data.users.map((u) => (
-            <div key={u.user_id} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] text-xs flex flex-col gap-0.5">
-              <div className="flex items-center justify-between">
+            <div key={u.user_id} className="py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">{u.user_id}</span>
                 <span className="font-bold text-[var(--text-primary)]">{u.name}</span>
-                <Badge variant="purple" size="sm">{u.role}</Badge>
+                <span className="text-[11px] text-[var(--text-muted)]">{u.email}</span>
               </div>
-              <span className="text-[11px] text-[var(--text-muted)]">{u.email}</span>
-              <span className="text-[10px] font-mono text-[var(--text-secondary)]">{u.user_id}</span>
+              <select
+                value={u.role}
+                onChange={(e) => handleAssignRole(u.user_id, e.target.value)}
+                className="px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface)] text-xs font-semibold text-[var(--brand-purple)]"
+              >
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>{r}</option>
+                ))}
+              </select>
             </div>
           ))}
         </div>
-      </Card>
+      </div>
     </div>
   );
 };

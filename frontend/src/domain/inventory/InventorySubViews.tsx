@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
@@ -111,12 +110,11 @@ export const InventorySubViews: React.FC<{
           </Button>
           <div>
             <h1 className="text-xl font-bold text-[var(--text-primary)]">
-              {mode === 'shortages' && 'Material Shortage Triage Cockpit'}
+              {mode === 'shortages' && 'Material Shortages'}
               {mode === 'transfers' && 'Inter-Plant Stock Transfers'}
-              {mode === 'ledger' && 'Immutable Inventory Movement Ledger'}
-              {mode === 'material' && `Material 360: ${materialId}`}
+              {mode === 'ledger' && 'Inventory Movement Ledger'}
+              {mode === 'material' && `Material: ${materialId}`}
             </h1>
-            <p className="text-xs text-[var(--text-secondary)]">Plant {currentPlant} Live Data</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -142,39 +140,41 @@ export const InventorySubViews: React.FC<{
       )}
 
       {mode === 'shortages' && (
-        <Card className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
             <AlertTriangle className="w-4 h-4 text-[var(--brand-orange)]" />
-            <h2 className="text-sm font-bold">Open & Historical Shortage Alerts ({shortages.length})</h2>
+            <h2 className="text-sm font-bold">Open &amp; Historical Shortage Alerts ({shortages.length})</h2>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="divide-y divide-[var(--border-line)] border-b border-[var(--border-line)] text-xs">
             {shortages.map((s) => (
-              <div key={s.id} className="p-3.5 rounded-xl border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-2">
-                <div className="flex items-center justify-between">
+              <div key={s.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
                   <span className="font-bold text-[var(--brand-purple)]">{s.materialName} ({s.materialId})</span>
                   <Badge variant={s.status === 'OPEN' ? 'red' : 'green'} size="sm">{s.status}</Badge>
                 </div>
-                <div className="text-[var(--text-secondary)]">
-                  Deficit: <strong className="text-red-700">{s.deficitQuantity.toLocaleString()} {s.uom}</strong> • Need By: <strong>{s.shortageDate}</strong>
-                </div>
-                <div className="flex items-center gap-2 pt-1">
-                  <Button variant="outline" size="sm" onClick={() => navigate('/app/procurement/rfqs')}>
-                    Source via RFQ
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => navigate('/app/inventory/transfers')}>
-                    Propose Transfer
-                  </Button>
+                <div className="flex items-center gap-4">
+                  <span className="text-[var(--text-secondary)]">
+                    Deficit: <strong className="text-red-700">{s.deficitQuantity.toLocaleString()} {s.uom}</strong> • {s.shortageDate}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button variant="outline" size="sm" onClick={() => navigate('/app/procurement/rfqs')}>
+                      RFQ
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => navigate('/app/inventory/transfers')}>
+                      Transfer
+                    </Button>
+                  </div>
                 </div>
               </div>
             ))}
           </div>
-        </Card>
+        </div>
       )}
 
       {mode === 'transfers' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {canProposeTransfer && (
-            <Card className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 border-b lg:border-b-0 lg:border-r border-[var(--border-line)] pb-4 lg:pb-0 lg:pr-6">
               <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
                 <ArrowLeftRight className="w-4 h-4 text-[var(--brand-purple)]" />
                 <h2 className="text-sm font-bold">Propose Inter-Plant Transfer</h2>
@@ -206,14 +206,14 @@ export const InventorySubViews: React.FC<{
                 </div>
                 <Button type="submit" variant="primary" size="sm">Create Transfer Proposal</Button>
               </form>
-            </Card>
+            </div>
           )}
 
-          <Card className={`${canProposeTransfer ? 'lg:col-span-2' : 'lg:col-span-3'} flex flex-col gap-3`}>
+          <div className={`${canProposeTransfer ? 'lg:col-span-2' : 'lg:col-span-3'} flex flex-col gap-3`}>
             <h2 className="text-sm font-bold border-b border-[var(--border-line)] pb-2.5">Active Transfer Proposals ({transfers.length})</h2>
-            <div className="flex flex-col gap-2.5 text-xs">
+            <div className="divide-y divide-[var(--border-line)] border-b border-[var(--border-line)] text-xs">
               {transfers.map((tr, idx) => (
-                <div key={tr.transfer_id || tr.proposal_id || tr.proposalId || `tr-${idx}`} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3">
+                <div key={tr.transfer_id || tr.proposal_id || tr.proposalId || `tr-${idx}`} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-mono font-bold text-[var(--brand-purple)]">
                       {tr.proposal_id || tr.proposalId} • {tr.material_id || tr.materialId}
@@ -233,35 +233,33 @@ export const InventorySubViews: React.FC<{
                 </div>
               ))}
             </div>
-          </Card>
+          </div>
         </div>
       )}
 
       {mode === 'ledger' && (
-        <Card>
-          <DataTable
-            data={ledger}
-            columns={ledgerCols}
-            keyExtractor={(r, ) => r.movement_id || String(Math.random())}
-            loading={loading}
-            searchPlaceholder="Search movements by SKU, reference or type..."
-            exportFilename={`inventory-ledger-${currentPlant}.csv`}
-          />
-        </Card>
+        <DataTable
+          data={ledger}
+          columns={ledgerCols}
+          keyExtractor={(r, ) => r.movement_id || String(Math.random())}
+          loading={loading}
+          searchPlaceholder="Search movements by SKU, reference or type..."
+          exportFilename={`inventory-ledger-${currentPlant}.csv`}
+        />
       )}
 
       {mode === 'material' && (
-        <Card className="flex flex-col gap-4 text-xs">
+        <div className="flex flex-col gap-4 text-xs">
           <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
             <Package className="w-4 h-4 text-[var(--brand-purple)]" />
             <h2 className="text-sm font-bold">{materialDetail?.material?.name || materialId}</h2>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
               <h3 className="font-bold mb-2">Lot / Batch Balances ({materialDetail?.lots?.length ?? 0})</h3>
-              <div className="flex flex-col gap-1.5">
+              <div className="divide-y divide-[var(--border-line)] border-y border-[var(--border-line)]">
                 {(materialDetail?.lots || []).slice(0, 12).map((l: any) => (
-                  <div key={l.lot_id} className="p-2 rounded border border-[var(--border-line)] flex justify-between font-mono">
+                  <div key={l.lot_id} className="py-2 flex justify-between font-mono">
                     <span>{l.lot_id} ({l.status})</span>
                     <strong>{l.quantity}</strong>
                   </div>
@@ -270,9 +268,9 @@ export const InventorySubViews: React.FC<{
             </div>
             <div>
               <h3 className="font-bold mb-2">Recent Movements ({materialDetail?.movements?.length ?? 0})</h3>
-              <div className="flex flex-col gap-1.5">
+              <div className="divide-y divide-[var(--border-line)] border-y border-[var(--border-line)]">
                 {(materialDetail?.movements || []).slice(0, 12).map((m: any) => (
-                  <div key={m.movement_id} className="p-2 rounded border border-[var(--border-line)] flex justify-between font-mono">
+                  <div key={m.movement_id} className="py-2 flex justify-between font-mono">
                     <span>{m.movement_type}</span>
                     <strong>{m.quantity}</strong>
                   </div>
@@ -280,7 +278,7 @@ export const InventorySubViews: React.FC<{
               </div>
             </div>
           </div>
-        </Card>
+        </div>
       )}
     </div>
   );

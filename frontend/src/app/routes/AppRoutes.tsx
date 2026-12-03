@@ -60,17 +60,14 @@ export const AppRoutes: React.FC = () => {
   // 5. Auth / Public Entry Screens
   if (pathname === '/login' || pathname === '/auth/callback') {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] text-center p-6 bg-[var(--surface)] border border-[var(--border-line)] rounded-xl">
-        <h2 className="text-lg font-bold text-[var(--text-primary)] mb-2">Corporate Identity Provider</h2>
-        <p className="text-xs text-[var(--text-secondary)] mb-4">
-          Session established. Active user verified via enterprise Single Sign-On (SSO).
-        </p>
+      <div className="flex flex-col items-center justify-center min-h-[400px] text-center p-6">
+        <h2 className="text-lg font-bold text-[var(--text-primary)] mb-4">Authenticated</h2>
         <button
           type="button"
           onClick={() => navigate('/app/dashboard')}
           className="px-4 py-2 rounded-lg bg-[var(--brand-purple)] text-white text-xs font-semibold cursor-pointer"
         >
-          Enter Platform Workspace
+          Enter Workspace
         </button>
       </div>
     );

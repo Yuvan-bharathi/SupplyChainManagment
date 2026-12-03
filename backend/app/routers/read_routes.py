@@ -105,6 +105,9 @@ def get_dashboard(deps: ScopedDeps = Depends(get_scoped_deps)):
 @router.get("/orders")
 def get_orders(
     status: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
+    stage: Optional[str] = Query(default=None),
+    plan: Optional[str] = Query(default=None),
     search: Optional[str] = Query(default=None),
     deps: ScopedDeps = Depends(get_scoped_deps),
 ):
@@ -114,12 +117,21 @@ def get_orders(
         "data": deps.service.get_orders(
             plant_id=deps.plant_id,
             status=status,
+            category=category,
+            stage=stage,
+            plan=plan,
             search=search,
             page=deps.page,
             limit=deps.limit,
             ctx=deps.ctx,
         ),
     }
+
+
+@router.get("/orders/catalog")
+def get_order_catalog(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "order.view")
+    return {"ok": True, "data": deps.service.get_order_catalog(deps.plant_id, deps.ctx)}
 
 
 @router.get("/orders/{order_id}")
@@ -188,6 +200,19 @@ def get_order_commitment(order_id: str, deps: ScopedDeps = Depends(get_scoped_de
 
 
 # Inventory
+@router.get("/inventory/overview")
+def get_inventory_overview(
+    deduct_safety_stock: str = Query(default="true"),
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "inventory.view")
+    deduct = deduct_safety_stock.lower() != "false"
+    return {
+        "ok": True,
+        "data": deps.service.get_inventory_overview(deps.plant_id, deduct, deps.ctx),
+    }
+
+
 @router.get("/inventory/summary")
 def get_inventory_summary(
     deduct_safety_stock: str = Query(default="true"),

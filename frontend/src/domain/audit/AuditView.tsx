@@ -1,6 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '@/components/primitives/Card';
-import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { auditApi } from '@/services/api/supplyChainApi';
@@ -138,21 +136,13 @@ export const AuditView: React.FC = () => {
     <div className="flex flex-col gap-6">
       {/* Title */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)]">Audit Trail & AI Model Telemetry</h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {totalCount.toLocaleString()} immutable LLM calls & grounding checks in Plant {currentPlant}
-          </p>
-        </div>
-        <Badge variant="green" dot>
-          Strict Grounding Verification Active
-        </Badge>
+        <h1 className="text-xl font-bold text-[var(--text-primary)]">Audit & Telemetry</h1>
       </div>
 
       {loadError ? (
         <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
       ) : (
-        <Card className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4">
           <DataTable
             data={telemetry}
             columns={columns}
@@ -188,7 +178,7 @@ export const AuditView: React.FC = () => {
             </div>
           </div>
         )}
-        </Card>
+        </div>
       )}
     </div>
   );

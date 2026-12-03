@@ -52,6 +52,7 @@ class PostgresPersistenceStore:
         self._conn = self._connect()
         self._table_col_types: Dict[str, Dict[str, str]] = {}
         self._table_columns: Dict[str, List[str]] = {}
+        self._nullable_fk_cols: Dict[str, set[str]] = {}
         self._pk_columns: Dict[str, str] = {}
         self._gov_db: Optional[sqlite3.Connection] = None
         default_gov = Path(__file__).resolve().parents[2] / "data" / "scm_governance.sqlite"
@@ -195,9 +196,19 @@ class PostgresPersistenceStore:
         return str(val)
 
     @staticmethod
-    def _coerce_param(val: Optional[str], data_type: str) -> Any:
+    def _coerce_param(
+        val: Optional[str],
+        data_type: str,
+        nullable_to_null: bool = False,
+    ) -> Any:
         if val is None or val == "":
-            if data_type in _NUMERIC_TYPES or data_type in ("boolean", "json", "jsonb") or "timestamp" in data_type or data_type == "date":
+            if (
+                nullable_to_null
+                or data_type in _NUMERIC_TYPES
+                or data_type in ("boolean", "json", "jsonb")
+                or "timestamp" in data_type
+                or data_type == "date"
+            ):
                 return None
             return ""
         if data_type in ("smallint", "integer", "bigint"):
@@ -245,8 +256,26 @@ class PostgresPersistenceStore:
                 col_lists.setdefault(tbl, []).append(col_name)
                 col_types.setdefault(tbl, {})[col_name] = dtype
 
+            cur.execute(
+                """
+                SELECT kcu.table_name, kcu.column_name
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+                JOIN information_schema.columns c
+                  ON c.table_schema = kcu.table_schema AND c.table_name = kcu.table_name AND c.column_name = kcu.column_name
+                WHERE tc.table_schema = 'public'
+                  AND tc.constraint_type IN ('FOREIGN KEY', 'UNIQUE')
+                  AND c.is_nullable = 'YES';
+                """
+            )
+            nullable_fk_cols: Dict[str, set[str]] = {}
+            for tbl, col_name in cur.fetchall():
+                nullable_fk_cols.setdefault(tbl, set()).add(col_name)
+
         self._table_columns = col_lists
         self._table_col_types = col_types
+        self._nullable_fk_cols = nullable_fk_cols
 
         with conn.cursor(row_factory=dict_row) as dict_cur:
             for tbl, cols in col_lists.items():
@@ -343,6 +372,7 @@ class PostgresPersistenceStore:
                     valid_types = self._table_col_types.get(tbl, {})
                     if not valid_types:
                         continue
+                    fk_cols = self._nullable_fk_cols.get(tbl, set())
 
                     if m.is_insert:
                         cols_to_write = [
@@ -353,20 +383,29 @@ class PostgresPersistenceStore:
                             continue
                         col_sql = ", ".join(f'"{c}"' for c in cols_to_write)
                         ph_sql = ", ".join(["%s"] * len(cols_to_write))
-                        params = [self._coerce_param(m.after_row.get(c), valid_types[c]) for c in cols_to_write]
+                        params = [
+                            self._coerce_param(m.after_row.get(c), valid_types[c], c in fk_cols)
+                            for c in cols_to_write
+                        ]
                         cur.execute(
                             f'INSERT INTO "public"."{tbl}" ({col_sql}) VALUES ({ph_sql});',
                             params,
                         )
                     else:
+                        before = m.before_row or {}
                         cols_to_write = [
                             c for c in m.after_row.keys()
-                            if c in valid_types and not (c == "id" and (m.after_row.get(c) in (None, "")))
+                            if c in valid_types
+                            and not (c == "id" and (m.after_row.get(c) in (None, "")))
+                            and (m.before_row is None or m.after_row.get(c) != before.get(c))
                         ]
                         if not cols_to_write:
                             continue
                         set_sql = ", ".join(f'"{c}" = %s' for c in cols_to_write)
-                        params = [self._coerce_param(m.after_row.get(c), valid_types[c]) for c in cols_to_write]
+                        params = [
+                            self._coerce_param(m.after_row.get(c), valid_types[c], c in fk_cols)
+                            for c in cols_to_write
+                        ]
                         if tbl == "user_plants":
                             cur.execute(
                                 f'UPDATE "public"."{tbl}" SET {set_sql} '

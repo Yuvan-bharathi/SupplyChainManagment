@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarClock, ArrowLeft, Layers, ExternalLink, Info } from 'lucide-react';
+import { CalendarClock, ArrowLeft } from 'lucide-react';
 import { useRouter } from '@/core/router/RouterContext';
 import type { CanonicalRoute } from '@/core/router/types';
 
@@ -43,15 +43,11 @@ export const DeferredRouteView: React.FC<DeferredRouteViewProps> = ({ route }) =
         {badge.label}
       </div>
 
-      <h1 className="text-xl font-bold text-[var(--text-primary)] mb-2">
-        {route?.title || 'Deferred Platform Capability'}
+      <h1 className="text-xl font-bold text-[var(--text-primary)] mb-4">
+        {route?.title || 'Deferred Capability'}
       </h1>
-      <p className="text-xs text-[var(--text-secondary)] max-w-lg mb-6 leading-relaxed">
-        This canonical route is accounted for in <strong className="text-[var(--text-primary)]">Roles & Routes Specification v1.3</strong>. Its scope classification preserves foundational platform requirements while managing external system boundaries.
-      </p>
 
-      {/* Specification Card */}
-      <div className="bg-[var(--surface)] border border-[var(--border-line)] rounded-xl p-5 max-w-lg w-full text-left mb-6 shadow-xs space-y-3">
+      <div className="border-y border-[var(--border-line)] py-4 max-w-lg w-full text-left mb-6 space-y-3">
         <div className="flex items-center justify-between pb-2 border-b border-[var(--border-line)] text-xs">
           <span className="text-[var(--text-muted)] font-medium">Canonical Path:</span>
           <span className="font-mono text-[var(--brand-purple)] font-semibold">{route?.path}</span>

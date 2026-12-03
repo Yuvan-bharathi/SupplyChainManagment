@@ -32,21 +32,24 @@ export const Drawer: React.FC<DrawerProps> = ({
 
   const widthStyles = {
     md: 'max-w-md',
-    lg: 'max-w-lg',
-    xl: 'max-w-2xl',
+    lg: 'max-w-2xl',
+    xl: 'max-w-3xl',
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
         onClick={onClose}
       />
 
-      {/* Slide-over panel */}
+      {/* Centered popup dialog */}
       <div
-        className={`relative z-50 w-full ${widthStyles[width]} bg-[var(--surface)] border-l border-[var(--border-line)] shadow-2xl flex flex-col h-full transform transition-transform duration-300 ease-in-out`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`relative z-50 w-full ${widthStyles[width]} max-h-[90vh] bg-[var(--surface)] border border-[var(--border-line)] rounded-lg shadow-xl flex flex-col overflow-hidden`}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--border-line)] bg-[var(--kg-bg-2)]">
           <div>

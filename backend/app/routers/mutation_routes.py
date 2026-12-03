@@ -83,6 +83,14 @@ def validate_order(order_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
     return {"ok": True, "data": updated}
 
 
+@router.post("/orders/{order_id}/advance-flow")
+async def advance_order_flow(order_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "order.create")
+    body = await _read_json_body(request)
+    updated = deps.service.advance_order_flow(order_id, body, deps.ctx)
+    return {"ok": True, "data": updated}
+
+
 # Inventory Transfers
 @router.post("/inventory/transfers", status_code=201)
 async def create_transfer(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
@@ -97,6 +105,14 @@ def request_transfer_execution(transfer_id: str, deps: ScopedDeps = Depends(get_
     assert_permission(deps.ctx, "inventory.transfer.execution.request")
     updated = deps.service.request_transfer_execution(transfer_id, deps.ctx)
     return {"ok": True, "data": updated}
+
+
+@router.post("/inventory/workflow-action")
+async def perform_inventory_workflow_action(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.transfer.propose")
+    body = await _read_json_body(request)
+    result = deps.service.perform_inventory_workflow_action(body, deps.ctx)
+    return {"ok": True, "data": result}
 
 
 # Procurement
@@ -188,11 +204,46 @@ def release_quarantine(
     return {"ok": True, "data": result}
 
 
+# Production
+@router.post("/production/work-orders/{pwo_id}/advance")
+async def advance_work_order(pwo_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "production_readiness.view")
+    body = await _read_json_body(request)
+    return {"ok": True, "data": deps.service.advance_work_order(pwo_id, body, deps.ctx)}
+
+
 # Logistics
+@router.post("/logistics/shipments", status_code=201)
+async def create_shipment(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    if not any(
+        p in deps.ctx.permissions
+        for p in ("system.all", "shipment.create.request", "shipment.booking.approve", "order.validate")
+    ):
+        raise HttpError(403, "PERMISSION_DENIED", "Permission denied for creating shipments.")
+    body = await _read_json_body(request)
+    created = deps.service.create_shipment(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
 @router.post("/logistics/shipments/{shipment_id}/approve-booking")
 def approve_shipment_booking(shipment_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "shipment.booking.approve")
     return {"ok": True, "data": deps.service.approve_shipment_booking(shipment_id, deps.ctx)}
+
+
+@router.post("/logistics/shipments/{shipment_id}/deliver")
+async def record_shipment_delivery(
+    shipment_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    if not any(
+        p in deps.ctx.permissions
+        for p in ("system.all", "shipment.create.request", "shipment.booking.approve", "order.validate")
+    ):
+        raise HttpError(403, "PERMISSION_DENIED", "Permission denied for recording delivery POD.")
+    body = await _read_json_body(request)
+    return {"ok": True, "data": deps.service.record_shipment_delivery(shipment_id, body, deps.ctx)}
 
 
 # Exceptions & Agent Operations

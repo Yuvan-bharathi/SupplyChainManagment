@@ -221,10 +221,15 @@ export async function executeQmsRelease(
 export async function fetchOrdersViewData(params: {
   plantId: string;
   status: string;
+  category?: string;
+  stage?: string;
+  plan?: string;
+  search?: string;
   page: number;
   limit?: number;
 }): Promise<{
   orders: OrderSummaryDto[];
+  counts?: { notConfirmed: number; confirmed: number };
   totalPages: number;
   totalOrders: number;
   error: ClassifiedApiError | null;
@@ -233,11 +238,16 @@ export async function fetchOrdersViewData(params: {
     const res = await ordersApi.list({
       plantId: params.plantId,
       status: params.status,
+      category: params.category,
+      stage: params.stage,
+      plan: params.plan,
+      search: params.search,
       page: params.page,
       limit: params.limit ?? 20,
     });
     return {
       orders: res.items,
+      counts: res.counts,
       totalPages: res.pagination.totalPages,
       totalOrders: res.pagination.total,
       error: null,

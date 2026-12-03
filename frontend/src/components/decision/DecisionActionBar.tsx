@@ -25,11 +25,11 @@ export const DecisionActionBar: React.FC<DecisionActionBarProps> = ({
   };
 
   return (
-    <div className="rounded-xl border border-[var(--border-line)] bg-[var(--surface)] p-4 shadow-sm flex flex-col gap-3">
+    <div className="py-2 flex flex-col gap-3">
       <div className="flex items-center justify-between">
         <div>
           <span className="text-xs font-semibold text-[var(--text-primary)]">
-            Human Decision Required (DoA Gate)
+            Decision
           </span>
           <span className="ml-2 text-[11px] text-[var(--text-muted)] font-mono">
             v{expectedVersion}

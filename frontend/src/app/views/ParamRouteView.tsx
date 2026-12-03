@@ -2,18 +2,14 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  XCircle,
-  AlertTriangle,
   Lock,
   Eye,
   EyeOff,
-  Building2,
   ShieldAlert,
 } from 'lucide-react';
 import { useRouter } from '@/core/router/RouterContext';
 import {
   useAuthorization,
-  Authorized,
   SecurityAuthorizationError,
 } from '@/core/auth/AuthorizationGuard';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -108,23 +104,20 @@ export const ParamRouteView: React.FC<ParamRouteViewProps> = ({ route, params })
         )}
       </div>
 
-      {/* Extracted Parameters Card */}
-      <div className="bg-[var(--surface)] border border-[var(--border-line)] rounded-xl p-4 shadow-xs">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)] block mb-3">
-          Resolved Parameter Context
-        </span>
+      {/* Extracted Parameters */}
+      <div className="border-y border-[var(--border-line)] py-3">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
           {Object.entries(params).map(([key, val]) => (
-            <div key={key} className="flex flex-col gap-0.5 bg-[var(--kg-bg-2)] p-2.5 rounded-lg border border-[var(--border-line)]">
+            <div key={key} className="flex flex-col gap-0.5">
               <span className="text-[10px] font-mono uppercase text-[var(--text-muted)] font-semibold">{key}</span>
               <span className="font-mono text-sm font-bold text-[var(--brand-purple)]">{val}</span>
             </div>
           ))}
-          <div className="flex flex-col gap-0.5 bg-[var(--kg-bg-2)] p-2.5 rounded-lg border border-[var(--border-line)]">
+          <div className="flex flex-col gap-0.5">
             <span className="text-[10px] font-mono uppercase text-[var(--text-muted)] font-semibold">Tenant / Plant</span>
             <span className="font-mono text-xs font-semibold text-[var(--text-primary)]">{tenantId} / {currentPlant}</span>
           </div>
-          <div className="flex flex-col gap-0.5 bg-[var(--kg-bg-2)] p-2.5 rounded-lg border border-[var(--border-line)]">
+          <div className="flex flex-col gap-0.5">
             <span className="text-[10px] font-mono uppercase text-[var(--text-muted)] font-semibold">Active Role</span>
             <span className="text-xs font-semibold text-[var(--text-primary)]">{currentUser.role}</span>
           </div>
@@ -132,12 +125,9 @@ export const ParamRouteView: React.FC<ParamRouteViewProps> = ({ route, params })
       </div>
 
       {/* Action / Detail Workspace */}
-      <div className="bg-[var(--surface)] border border-[var(--border-line)] rounded-xl p-6 shadow-xs flex flex-col gap-4">
+      <div className="py-2 flex flex-col gap-4">
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-line)]">
-          <div>
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">Operational Detail & Evidence</h2>
-            <p className="text-xs text-[var(--text-secondary)]">{route.notes}</p>
-          </div>
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">Detail & Actions</h2>
           <GateCheckBadge status="PENDING" label="ACTIVE REVIEW" />
         </div>
 

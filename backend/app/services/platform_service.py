@@ -279,6 +279,146 @@ class PlatformService:
             "agentsActiveCount": agents_active,
         }
 
+    def _derive_order_flow(
+        self,
+        o: CsvRow,
+        override_items: Optional[List[CsvRow]] = None,
+    ) -> Dict[str, Any]:
+        order_id = o["order_id"]
+        workflows = self.store.workflows_by_order_id.get(order_id, [])
+        shared_ctx: Dict[str, Any] = {}
+        if workflows:
+            parsed = _safe_json_parse(workflows[0].get("shared_context"))
+            if isinstance(parsed, dict):
+                shared_ctx = parsed
+
+        src_doc = str(o.get("source_document_id") or "")
+        intake_channel = shared_ctx.get("intake_channel")
+        if intake_channel not in ("email", "manual", "excel"):
+            if src_doc.startswith("DOC-XLS"):
+                intake_channel = "excel"
+            elif src_doc.startswith("DOC-MAN"):
+                intake_channel = "manual"
+            elif src_doc.startswith("DOC-EML"):
+                intake_channel = "email"
+            else:
+                inbound = (
+                    self.store.inbound_messages_by_workflow_id.get(workflows[0]["workflow_id"], [])
+                    if workflows
+                    else []
+                )
+                ch = (inbound[0].get("channel", "") if inbound else "").lower()
+                intake_channel = "email" if ch in ("email", "portal", "edi", "") else "manual"
+
+        raw_status = (o.get("status") or "").lower()
+        not_confirmed_statuses = (
+            "enquiry",
+            "quotation_sent",
+            "po_issued",
+            "promised",
+            "received",
+            "draft",
+            "validating",
+        )
+        order_category = "not_confirmed" if raw_status in not_confirmed_statuses else "confirmed"
+
+        pwos = self.store.production_orders_by_order_id.get(order_id, [])
+        shortages = self.store.shortage_impacts_by_order_id.get(order_id, [])
+        shipments = self.store.shipments_by_order_id.get(order_id, [])
+
+        fulfilment_plan = shared_ctx.get("fulfilment_plan")
+        if fulfilment_plan not in ("FINISHED_GOODS", "PRODUCTION"):
+            if len(pwos) > 0 or raw_status == "in_production" or len(shortages) > 0:
+                fulfilment_plan = "PRODUCTION"
+            else:
+                fulfilment_plan = "FINISHED_GOODS"
+
+        if order_category == "not_confirmed":
+            if raw_status == "po_issued":
+                flow_stage = "PO_ISSUED"
+            elif raw_status in ("quotation_sent", "promised"):
+                flow_stage = "QUOTATION_SENT"
+            else:
+                flow_stage = "ENQUIRY"
+        else:
+            stage_override = shared_ctx.get("active_stage_override")
+            if fulfilment_plan == "FINISHED_GOODS":
+                if stage_override in ("IN_WAREHOUSE", "IN_TRANSIT", "DELIVERED_TO_CUSTOMER"):
+                    flow_stage = stage_override
+                elif raw_status in ("delivered", "closed") or any(
+                    (s.get("status") or "").lower() == "delivered" for s in shipments
+                ):
+                    flow_stage = "DELIVERED_TO_CUSTOMER"
+                elif raw_status == "shipped" or any(
+                    (s.get("status") or "").lower() == "in_transit" for s in shipments
+                ):
+                    flow_stage = "IN_TRANSIT"
+                else:
+                    flow_stage = "IN_WAREHOUSE"
+            else:
+                if stage_override in (
+                    "GETTING_RAW_MATERIAL",
+                    "IN_PRODUCTION",
+                    "IN_TRANSPORTATION",
+                    "DELIVERED_TO_CUSTOMER",
+                ):
+                    flow_stage = stage_override
+                elif raw_status in ("delivered", "closed") or any(
+                    (s.get("status") or "").lower() == "delivered" for s in shipments
+                ):
+                    flow_stage = "DELIVERED_TO_CUSTOMER"
+                elif raw_status == "shipped" or any(
+                    (s.get("status") or "").lower() == "in_transit" for s in shipments
+                ):
+                    flow_stage = "IN_TRANSPORTATION"
+                elif raw_status == "in_production" or any(
+                    (p.get("status") or "").lower() in ("in_progress", "completed") for p in pwos
+                ):
+                    flow_stage = "IN_PRODUCTION"
+                else:
+                    flow_stage = "GETTING_RAW_MATERIAL"
+
+        items = (
+            override_items
+            if override_items is not None
+            else self.store.order_items_by_order_id.get(order_id, [])
+        )
+        bom_cost = 0.0
+        for it in items:
+            qty = _num(it.get("quantity"))
+            for bi in self.store.bom_items_by_bom_id.get(it.get("bom_id", ""), []):
+                mat = self.store.materials_by_id.get(bi.get("material_id", ""))
+                std_cost = _num(mat.get("standard_cost")) if mat else 0.0
+                qpu = _num(bi.get("quantity") or bi.get("quantity_per_unit") or "1")
+                bom_cost += qty * qpu * std_cost
+
+        quoted_cost = shared_ctx.get("quoted_cost")
+        if quoted_cost is not None:
+            estimated_cost = _num_out(quoted_cost)
+        else:
+            estimated_cost = (
+                round(bom_cost, 2) if bom_cost > 0 else _num_out(o.get("total_amount"))
+            )
+
+        plans = self.store.feasibility_plans_by_order_id.get(order_id, [])
+        estimated_completion_date = (
+            shared_ctx.get("estimated_completion_date")
+            or o.get("promised_date")
+            or (plans[0].get("delivery_date") if plans else "")
+            or o.get("requested_date")
+            or ""
+        )
+
+        return {
+            "intakeChannel": intake_channel,
+            "orderCategory": order_category,
+            "fulfilmentPlan": fulfilment_plan,
+            "flowStage": flow_stage,
+            "estimatedCost": estimated_cost,
+            "estimatedCompletionDate": estimated_completion_date,
+            "customCustomerName": shared_ctx.get("custom_customer_name") or "",
+        }
+
     def _format_order_summary(
         self,
         o: CsvRow,
@@ -293,13 +433,14 @@ class PlatformService:
         fin = self.store.finance_checks_by_order_id.get(o["order_id"])
         shortages = self.store.shortage_impacts_by_order_id.get(o["order_id"], [])
         total_units = sum(_num(it.get("quantity")) for it in items)
+        flow = self._derive_order_flow(o, override_items)
 
         return {
             "id": o["order_id"],
             "orderNumber": o["order_id"],
             "customerPoNo": o.get("customer_po_no", ""),
             "customerId": o.get("customer_id", ""),
-            "customerName": (cust.get("name") if cust else None) or o.get("customer_id", ""),
+            "customerName": flow["customCustomerName"] or (cust.get("name") if cust else None) or o.get("customer_id", ""),
             "plantId": o.get("plant_id", ""),
             "shipTo": o.get("ship_to", ""),
             "priority": o.get("priority", ""),
@@ -308,6 +449,12 @@ class PlatformService:
             "promisedDate": o.get("promised_date") or None,
             "feasibilityStatus": o.get("feasibility_status", ""),
             "status": o.get("status", ""),
+            "intakeChannel": flow["intakeChannel"],
+            "orderCategory": flow["orderCategory"],
+            "fulfilmentPlan": flow["fulfilmentPlan"],
+            "flowStage": flow["flowStage"],
+            "estimatedCost": flow["estimatedCost"],
+            "estimatedCompletionDate": flow["estimatedCompletionDate"],
             "currency": o.get("currency_code") or "INR",
             "totalAmount": _num_out(o.get("total_amount")),
             "totalUnits": int(total_units) if float(total_units).is_integer() else total_units,
@@ -328,16 +475,41 @@ class PlatformService:
         *,
         plant_id: Optional[str],
         status: Optional[str] = None,
+        category: Optional[str] = None,
+        stage: Optional[str] = None,
+        plan: Optional[str] = None,
         search: Optional[str] = None,
         page: int = 1,
         limit: int = 25,
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
-        rows = self._filter_scope(self.store.get_table("customer_orders"), plant_id, ctx)
+        scoped_rows = self._filter_scope(self.store.get_table("customer_orders"), plant_id, ctx)
 
+        not_confirmed_count = 0
+        confirmed_count = 0
+        enriched: List[Tuple[CsvRow, Dict[str, Any]]] = []
+        for o in scoped_rows:
+            flow = self._derive_order_flow(o)
+            if flow["orderCategory"] == "not_confirmed":
+                not_confirmed_count += 1
+            else:
+                confirmed_count += 1
+            enriched.append((o, flow))
+
+        filtered_pairs = enriched
+        if category and category != "ALL":
+            filtered_pairs = [p for p in filtered_pairs if p[1]["orderCategory"] == category]
+        if stage and stage != "ALL":
+            filtered_pairs = [p for p in filtered_pairs if p[1]["flowStage"] == stage]
+        if plan and plan != "ALL":
+            filtered_pairs = [p for p in filtered_pairs if p[1]["fulfilmentPlan"] == plan]
         if status and status != "ALL":
             status_low = status.lower()
-            rows = [o for o in rows if (o.get("status") or "").lower() == status_low]
+            filtered_pairs = [
+                p for p in filtered_pairs if (p[0].get("status") or "").lower() == status_low
+            ]
+
+        rows = [p[0] for p in filtered_pairs]
 
         if search and search.strip():
             q = search.strip().lower()
@@ -355,7 +527,7 @@ class PlatformService:
             rows = filtered
 
         def _priority_rank(s: str) -> int:
-            if s in ("promised", "confirmed", "in_production", "shipped"):
+            if s in ("enquiry", "quotation_sent", "po_issued", "received", "promised", "confirmed", "in_production", "shipped"):
                 return 0
             if s == "delivered":
                 return 1
@@ -371,6 +543,10 @@ class PlatformService:
         items = [self._format_order_summary(o) for o in sorted_rows[offset : offset + limit]]
         return {
             "items": items,
+            "counts": {
+                "notConfirmed": not_confirmed_count,
+                "confirmed": confirmed_count,
+            },
             "pagination": {
                 "total": total,
                 "page": page,
@@ -975,6 +1151,260 @@ class PlatformService:
             for t in reversed(rows)
         ]
 
+    def get_inventory_overview(
+        self,
+        plant_id: Optional[str],
+        deduct_safety_stock: bool = True,
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, Any]:
+        target_plant = plant_id or (ctx.plant_id if ctx else None) or "P01"
+        fg_warehouse = "W04" if target_plant == "P02" else "W02"
+        rm_warehouse = "W03" if target_plant == "P02" else "W01"
+
+        # 1. Raw Materials (with bin locations & stock status)
+        raw_items = self.get_inventory_summary(plant_id, deduct_safety_stock, ctx)
+        stock_rows = self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+        bins_by_mat: Dict[str, List[str]] = {}
+        for s in stock_rows:
+            mid = s.get("material_id", "")
+            loc = s.get("location_id", "")
+            if mid and loc and loc not in bins_by_mat.setdefault(mid, []):
+                bins_by_mat[mid].append(loc)
+
+        raw_materials: List[Dict[str, Any]] = []
+        raw_on_hand_total = 0
+        raw_net_total = 0
+        raw_qc_hold_total = 0
+        raw_low_count = 0
+        for item in raw_items:
+            b = item["buckets"]
+            qc_blocked = b["qualityHeld"] + b["blocked"] + b["damagedOrRejected"]
+            net = item["currentNetAvailable"]
+            rop = item.get("reorderPoint", 0)
+            if net < 0:
+                stock_status = "DEFICIT"
+                raw_low_count += 1
+            elif rop > 0 and net <= rop:
+                stock_status = "BELOW_REORDER"
+                raw_low_count += 1
+            elif qc_blocked > 0:
+                stock_status = "QC_HOLD"
+            else:
+                stock_status = "HEALTHY"
+            raw_on_hand_total += b["grossPhysicalOnHand"]
+            raw_net_total += net
+            raw_qc_hold_total += qc_blocked
+            raw_materials.append(
+                {
+                    **item,
+                    "warehouseId": rm_warehouse,
+                    "locations": bins_by_mat.get(item["materialId"], []),
+                    "qcHoldAndBlocked": qc_blocked,
+                    "stockStatus": stock_status,
+                }
+            )
+
+        # 2. Finished Goods (all products with warehouse, production, order commitments)
+        bom_to_prod: Dict[str, str] = {}
+        for b in self.store.get_table("bill_of_materials"):
+            bom_to_prod[b.get("bom_id", "")] = b.get("product_id", "")
+
+        pwo_rows = self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)
+        produced_by_prod: Dict[str, float] = {}
+        in_prod_by_prod: Dict[str, float] = {}
+        active_pwos: List[Dict[str, Any]] = []
+        for pwo in pwo_rows:
+            pid = bom_to_prod.get(pwo.get("bom_id", ""), "")
+            qty = _num(pwo.get("quantity"))
+            st = (pwo.get("status") or "").lower()
+            if st == "completed" and pid:
+                produced_by_prod[pid] = produced_by_prod.get(pid, 0.0) + qty
+            elif st in ("planned", "in_progress"):
+                if pid:
+                    in_prod_by_prod[pid] = in_prod_by_prod.get(pid, 0.0) + qty
+                prod = self.store.products_by_id.get(pid) if pid else None
+                active_pwos.append(
+                    {
+                        "pwoId": pwo.get("pwo_id", ""),
+                        "orderId": pwo.get("order_id", ""),
+                        "productId": pid,
+                        "productName": (prod.get("name") if prod else None) or pid or pwo.get("bom_id", ""),
+                        "quantity": _num_out(pwo.get("quantity")),
+                        "status": st.upper(),
+                        "targetDate": pwo.get("target_date", ""),
+                    }
+                )
+
+        order_items = self._filter_scope(self.store.get_table("customer_order_items"), plant_id, ctx)
+        dispatched_by_prod: Dict[str, float] = {}
+        committed_by_prod: Dict[str, float] = {}
+        for it in order_items:
+            pid = it.get("product_id", "")
+            qty = _num(it.get("quantity"))
+            st = (it.get("line_status") or "").lower()
+            if st in ("shipped", "delivered"):
+                dispatched_by_prod[pid] = dispatched_by_prod.get(pid, 0.0) + qty
+            elif st in ("open", "confirmed", "in_production"):
+                committed_by_prod[pid] = committed_by_prod.get(pid, 0.0) + qty
+
+        mov_rows = self._filter_scope(self.store.get_table("inventory_movements"), plant_id, ctx)
+        fg_adj_by_prod: Dict[str, float] = {}
+        for mv in mov_rows:
+            if mv.get("movement_type") in ("fg_receipt", "fg_adjustment", "fg_issue"):
+                pid = mv.get("material_id", "")
+                fg_adj_by_prod[pid] = fg_adj_by_prod.get(pid, 0.0) + _num(mv.get("quantity"))
+
+        price_by_prod: Dict[str, float] = {}
+        for pl in self.store.get_table("price_lists"):
+            pid = pl.get("product_id", "")
+            if pid and (pl.get("price_tier") == "A" or pid not in price_by_prod):
+                price_by_prod[pid] = _num(pl.get("unit_price"))
+
+        finished_goods: List[Dict[str, Any]] = []
+        fg_ready_total = 0
+        fg_in_prod_total = 0
+        fg_committed_total = 0
+        for p in self.store.get_table("products"):
+            pid = p.get("product_id", "")
+            produced = produced_by_prod.get(pid, 0.0)
+            dispatched = dispatched_by_prod.get(pid, 0.0)
+            adj = fg_adj_by_prod.get(pid, 0.0)
+            ready = max(0, round(produced - dispatched + adj))
+            in_prod = round(in_prod_by_prod.get(pid, 0.0))
+            committed = round(committed_by_prod.get(pid, 0.0))
+            if ready >= committed and ready > 0:
+                fg_status = "READY"
+            elif ready > 0:
+                fg_status = "LOW_STOCK"
+            elif committed > 0 or in_prod > 0:
+                fg_status = "BUILD_NEEDED"
+            else:
+                fg_status = "NO_STOCK"
+            fg_ready_total += ready
+            fg_in_prod_total += in_prod
+            fg_committed_total += committed
+            finished_goods.append(
+                {
+                    "productId": pid,
+                    "sku": p.get("sku", pid),
+                    "name": p.get("name", pid),
+                    "warehouseId": fg_warehouse,
+                    "zone": "FG-A / DISPATCH",
+                    "readyUnits": ready,
+                    "inProductionUnits": in_prod,
+                    "committedUnits": committed,
+                    "dispatchedUnits": round(dispatched),
+                    "unitPrice": round(price_by_prod.get(pid, 14999)),
+                    "status": fg_status,
+                }
+            )
+        finished_goods.sort(key=lambda x: (-(x["readyUnits"]), -(x["committedUnits"]), x["productId"]))
+
+        # 3. Typical Inventory Workflow Datasets
+        receiving = self.get_inbound_receipts(plant_id=plant_id, page=1, limit=15, ctx=ctx)["items"]
+        qc_held_materials = [rm for rm in raw_materials if rm["qcHoldAndBlocked"] > 0]
+
+        cc_rows = self._filter_scope(self.store.get_table("cycle_counts"), plant_id, ctx)
+        cycle_counts = []
+        for cc in list(reversed(cc_rows))[:15]:
+            mid = cc.get("material_id", "")
+            mat = self.store.materials_by_id.get(mid)
+            prod = self.store.products_by_id.get(mid)
+            cycle_counts.append(
+                {
+                    "countId": cc.get("count_id", ""),
+                    "materialId": mid,
+                    "materialName": (mat.get("name") if mat else None) or (prod.get("name") if prod else None) or mid,
+                    "locationId": cc.get("location_id", ""),
+                    "systemQty": _num_out(cc.get("system_qty")),
+                    "countedQty": _num_out(cc.get("counted_qty")),
+                    "varianceQty": _num_out(cc.get("variance_qty")),
+                    "countDate": cc.get("count_date", ""),
+                    "countedBy": cc.get("counted_by", ""),
+                }
+            )
+
+        shortages = self.get_shortages(plant_id, ctx)
+        open_shortages_count = sum(1 for s in shortages if s["status"] in ("OPEN", "SOURCING_INITIATED"))
+
+        rep_rows = self._filter_scope(self.store.get_table("replenishment_proposals"), plant_id, ctx)
+        replenishments = [
+            {
+                "proposalId": r.get("proposal_id", ""),
+                "materialId": r.get("material_id", ""),
+                "materialName": ((self.store.materials_by_id.get(r.get("material_id", "")) or {}).get("name")) or r.get("material_id", ""),
+                "qtyNeeded": _num_out(r.get("qty_needed")),
+                "rationale": r.get("rationale", ""),
+                "status": (r.get("status") or "").upper(),
+                "createdAt": r.get("created_at", ""),
+            }
+            for r in list(reversed(rep_rows))[:15]
+        ]
+
+        res_rows = self._filter_scope(self.store.get_table("stock_reservations"), plant_id, ctx)
+        reservations = [
+            {
+                "reservationId": r.get("reservation_id", ""),
+                "orderId": r.get("order_id", ""),
+                "bomId": r.get("bom_id", ""),
+                "quantity": _num_out(r.get("quantity")),
+                "reservationType": (r.get("reservation_type") or "soft").upper(),
+                "expiresAt": r.get("expires_at", ""),
+            }
+            for r in list(reversed(res_rows))[:15]
+        ]
+
+        transfers = self.get_transfers(plant_id, ctx)
+        pending_transfers_count = sum(
+            1 for t in transfers if (t.get("status") or "").lower() in ("proposed", "approved", "execution_requested")
+        )
+        movements = self.get_inventory_ledger(plant_id=plant_id, page=1, limit=25, ctx=ctx)["items"]
+
+        storage_locations = [
+            {
+                "locationId": loc.get("location_id", ""),
+                "warehouseId": loc.get("warehouse_id", ""),
+                "zone": loc.get("zone", ""),
+                "bin": loc.get("bin", ""),
+            }
+            for loc in self.store.get_table("storage_locations")
+            if loc.get("warehouse_id") in (fg_warehouse, rm_warehouse)
+        ]
+
+        return {
+            "plantId": target_plant,
+            "finishedGoodsWarehouse": fg_warehouse,
+            "rawMaterialWarehouse": rm_warehouse,
+            "storageLocations": storage_locations,
+            "totals": {
+                "finishedGoodsSkus": len(finished_goods),
+                "finishedGoodsReadyUnits": fg_ready_total,
+                "finishedGoodsInProduction": fg_in_prod_total,
+                "finishedGoodsCommitted": fg_committed_total,
+                "rawMaterialCount": len(raw_materials),
+                "rawMaterialOnHandUnits": raw_on_hand_total,
+                "rawMaterialNetAvailableUnits": raw_net_total,
+                "rawMaterialQcHoldUnits": raw_qc_hold_total,
+                "rawMaterialLowCount": raw_low_count,
+                "openShortagesCount": open_shortages_count,
+                "pendingTransfersCount": pending_transfers_count,
+                "pendingQcCount": sum(1 for g in receiving if g.get("qmsDisposition") in ("QUARANTINE", "FAIL")),
+            },
+            "finishedGoods": finished_goods,
+            "rawMaterials": raw_materials,
+            "workflow": {
+                "receivingGrns": receiving,
+                "activeWorkOrders": active_pwos[:15],
+                "qcHeldMaterials": qc_held_materials,
+                "cycleCounts": cycle_counts,
+                "shortages": shortages[:25],
+                "replenishments": replenishments,
+                "reservations": reservations,
+                "transfers": transfers[:25],
+                "movements": movements,
+            },
+        }
+
     def get_rfqs(
         self,
         *,
@@ -1282,7 +1712,7 @@ class PlatformService:
                     "vehicleNo": s.get("vehicle_no", ""),
                     "packagesCount": len(pkgs),
                     "totalUnits": int(total_units) if float(total_units).is_integer() else total_units,
-                    "truckBookingApproved": True,
+                    "truckBookingApproved": s.get("status") not in ("planned", "pending_booking"),
                     "eWayBillNumber": ewb.get("ewb_no") if ewb else "Pending",
                     "status": s.get("status", ""),
                     "podStatus": (
@@ -1578,11 +2008,43 @@ class PlatformService:
         }
 
     def get_suppliers(self, ctx: Optional[RequestContext] = None) -> List[Dict[str, Any]]:
+        sup_mats: Dict[str, List[Dict[str, Any]]] = {}
+        for sm in self.store.get_table("supplier_materials"):
+            sid = sm.get("supplier_id", "")
+            mid = sm.get("material_id", "")
+            mat = self.store.materials_by_id.get(mid)
+            if sid and mid:
+                sup_mats.setdefault(sid, []).append(
+                    {
+                        "materialId": mid,
+                        "code": (mat.get("code") if mat else None) or mid,
+                        "name": (mat.get("name") if mat else None) or mid,
+                        "unitPrice": _num_out(sm.get("unit_price") or (mat.get("standard_cost") if mat else 0)),
+                        "leadTimeDays": _num_out(sm.get("lead_time_days"), 7),
+                    }
+                )
+        delays_by_sup: Dict[str, int] = {}
+        for d in self.store.get_table("supplier_delay_events"):
+            sid = d.get("supplier_id", "")
+            if sid:
+                delays_by_sup[sid] = delays_by_sup.get(sid, 0) + 1
+        pos_by_sup: Dict[str, int] = {}
+        for po in self.store.get_table("purchase_orders"):
+            sid = po.get("supplier_id", "")
+            if sid and (po.get("status") or "").lower() not in ("closed", "cancelled"):
+                pos_by_sup[sid] = pos_by_sup.get(sid, 0) + 1
+        risk_by_sup: Dict[str, str] = {}
+        for ra in self.store.get_table("supplier_risk_assessments"):
+            sid = ra.get("supplier_id", "")
+            if sid:
+                risk_by_sup[sid] = ra.get("overall_risk_level") or ra.get("risk_level") or ""
+
         out = []
         for s in self.store.get_table("suppliers"):
             if ctx and ctx.tenant_id and s.get("tenant_id") != ctx.tenant_id:
                 continue
-            scores = self.store.scorecards_by_supplier_id.get(s["supplier_id"], [])
+            sid = s["supplier_id"]
+            scores = self.store.scorecards_by_supplier_id.get(sid, [])
             latest = scores[-1] if scores else None
             out.append(
                 {
@@ -1590,6 +2052,10 @@ class PlatformService:
                     "onTimePct": _num_out(latest.get("on_time_pct")) if latest else 95,
                     "fillRate": _num_out(latest.get("fill_rate")) if latest else 98,
                     "rejectRate": _num_out(latest.get("reject_rate")) if latest else 0.5,
+                    "suppliedMaterials": sup_mats.get(sid, []),
+                    "openDelaysCount": delays_by_sup.get(sid, 0),
+                    "activePosCount": pos_by_sup.get(sid, 0),
+                    "riskAssessment": risk_by_sup.get(sid) or f"Tier {s.get('risk_tier', 'B')}",
                 }
             )
         return out
@@ -1600,12 +2066,120 @@ class PlatformService:
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
         work_centers = self._filter_scope(self.store.get_table("work_centers"), plant_id, ctx)
-        pwo = list(
-            reversed(
-                self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)[-50:]
-            )
+        bom_to_prod: Dict[str, str] = {
+            b.get("bom_id", ""): b.get("product_id", "")
+            for b in self.store.get_table("bill_of_materials")
+        }
+        all_pwos = self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)
+        sorted_pwos = sorted(all_pwos, key=lambda r: r.get("created_at", ""), reverse=True)
+        sorted_pwos.sort(
+            key=lambda r: 0
+            if (r.get("status") or "").lower() == "in_progress"
+            else (1 if (r.get("status") or "").lower() == "planned" else 2)
         )
-        return {"workCenters": work_centers, "workOrders": pwo}
+
+        enriched_pwos = []
+        for r in sorted_pwos[:80]:
+            pid = bom_to_prod.get(r.get("bom_id", ""), "")
+            prod = self.store.products_by_id.get(pid) if pid else None
+            ord_row = self.store.orders_by_id.get(r.get("order_id", ""))
+            cust = self.store.customers_by_id.get(ord_row.get("customer_id", "")) if ord_row else None
+            enriched_pwos.append(
+                {
+                    **r,
+                    "productId": pid,
+                    "sku": (prod.get("sku") if prod else None) or pid,
+                    "productName": (prod.get("name") if prod else None) or pid or r.get("bom_id", ""),
+                    "customerName": (cust.get("name") if cust else None) or (ord_row.get("customer_id") if ord_row else ""),
+                }
+            )
+
+        summary = {
+            "total": len(all_pwos),
+            "planned": sum(1 for r in all_pwos if (r.get("status") or "").lower() == "planned"),
+            "inProgress": sum(1 for r in all_pwos if (r.get("status") or "").lower() == "in_progress"),
+            "completed": sum(1 for r in all_pwos if (r.get("status") or "").lower() == "completed"),
+            "totalDailyCapacity": sum(_num_out(w.get("daily_capacity")) for w in work_centers),
+        }
+        return {"workCenters": work_centers, "workOrders": enriched_pwos, "summary": summary}
+
+    def advance_work_order(
+        self,
+        pwo_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+    ) -> Dict[str, Any]:
+        pwo = next(
+            (w for w in self.store.get_table("production_work_orders") if w.get("pwo_id") == pwo_id),
+            None,
+        )
+        if not pwo:
+            raise HttpError(404, "PWO_NOT_FOUND", f"Work order {pwo_id} not found.")
+        assert_entity_scope(ctx, pwo, f"Work Order {pwo_id}")
+
+        action = str(payload.get("action") or "").upper()
+        if action not in ("START", "COMPLETE"):
+            raise HttpError(400, "INVALID_PWO_ACTION", "action must be START or COMPLETE.")
+
+        now = self._now_str()
+        next_status = "in_progress" if action == "START" else "completed"
+        start_date = pwo.get("start_date") or now[:10]
+        finish_date = now[:10] if action == "COMPLETE" else pwo.get("finish_date", "")
+
+        bom = self.store.boms_by_id.get(pwo.get("bom_id", ""))
+        product_id = (bom.get("product_id") if bom else None) or ""
+        plant_id = pwo.get("plant_id") or ctx.plant_id or "P01"
+        fg_loc = "LOC-W04-FG-A" if plant_id == "P02" else "LOC-W02-FG-A"
+        qty = _num_out(pwo.get("quantity"), 0)
+
+        def _tx_fn(tx: StoreTransaction) -> None:
+            next_pwo: CsvRow = {
+                **pwo,
+                "status": next_status,
+                "start_date": start_date,
+                "finish_date": finish_date,
+                "updated_at": now,
+            }
+            tx.upsert("production_work_orders", next_pwo, pwo)
+
+            if action == "COMPLETE" and product_id and qty > 0:
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                tx.upsert(
+                    "inventory_movements",
+                    {
+                        "movement_id": mov_id,
+                        "material_id": product_id,
+                        "location_id": fg_loc,
+                        "lot_id": "",
+                        "movement_type": "fg_receipt",
+                        "quantity": str(int(round(qty))),
+                        "reference": pwo_id,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+
+            ord_row = self.store.orders_by_id.get(pwo.get("order_id", ""))
+            if ord_row and action == "START" and (ord_row.get("status") or "").lower() in ("confirmed", "promised"):
+                tx.upsert(
+                    "customer_orders",
+                    {**ord_row, "status": "in_production", "updated_at": now},
+                    ord_row,
+                )
+
+        self.store.run_transaction(self._actor(ctx), f"PWO_{action}", _tx_fn)
+        return {
+            "pwoId": pwo_id,
+            "status": next_status,
+            "message": (
+                f"Started work order {pwo_id}"
+                if action == "START"
+                else f"Completed {pwo_id} and moved {qty:,} units into {fg_loc}"
+            ),
+        }
 
     def get_admin_directory(self, ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
         return {
@@ -1904,19 +2478,47 @@ class PlatformService:
         plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
         assert_plant_access(ctx, plant_id, f"Target plant {plant_id}")
 
-        customer_id = payload.get("customerId") or "CUS-0001"
+        raw_customer_id = str(payload.get("customerId") or "").strip()
+        raw_customer_name = str(payload.get("customerName") or "").strip()
+        customer_id = raw_customer_id or "CUS-0001"
+        if not raw_customer_id and raw_customer_name:
+            matched_cust = next(
+                (
+                    c
+                    for c in self.store.customers_by_id.values()
+                    if raw_customer_name.lower() in (c.get("name") or "").lower()
+                ),
+                None,
+            )
+            if matched_cust:
+                customer_id = matched_cust["customer_id"]
         customer = self.store.customers_by_id.get(customer_id)
         if customer:
             assert_tenant_access(ctx, customer.get("tenant_id"), f"Customer {customer_id}")
 
         product_id = payload.get("productId") or "PRD-001"
         quantity = self._parse_order_quantity(payload.get("quantity"))
-        unit_price = 14999
+        raw_unit_price = payload.get("unitPrice")
+        unit_price = float(raw_unit_price) if raw_unit_price is not None and str(raw_unit_price).strip() else 14999
         raw_total = quantity * unit_price
         total_amount = int(raw_total) if float(raw_total).is_integer() else round(raw_total, 2)
-        customer_po_no = payload.get("customerPoNo") or ""
+        customer_po_no = str(payload.get("customerPoNo") or "").strip()
         requested_date = payload.get("requestedDate") or "2026-12-28"
         ship_to = payload.get("shipTo") or ""
+        intake_channel = str(payload.get("intakeChannel") or "manual").lower()
+        if intake_channel not in ("email", "manual", "excel"):
+            intake_channel = "manual"
+        order_type = str(payload.get("orderType") or ("confirmed" if customer_po_no and payload.get("confirmImmediate") else "enquiry")).lower()
+        initial_status = (
+            order_type
+            if order_type in ("enquiry", "quotation_sent", "po_issued", "confirmed", "received")
+            else "enquiry"
+        )
+        fulfilment_plan = payload.get("fulfilmentPlan")
+        if fulfilment_plan not in ("FINISHED_GOODS", "PRODUCTION"):
+            fulfilment_plan = None
+        email_sender = str(payload.get("emailSender") or "").strip()
+        email_subject = str(payload.get("emailSubject") or "").strip()
         idempotency_key = payload.get("idempotencyKey")
 
         operation = "POST:/orders"
@@ -1929,6 +2531,8 @@ class PlatformService:
                 "requestedDate": requested_date,
                 "plantId": plant_id,
                 "shipTo": ship_to,
+                "intakeChannel": intake_channel,
+                "orderType": initial_status,
             },
             sort_keys=False,
         )
@@ -1937,6 +2541,7 @@ class PlatformService:
             return replayed
 
         now = self._now_str()
+        doc_prefix = "DOC-EML" if intake_channel == "email" else ("DOC-XLS" if intake_channel == "excel" else "DOC-MAN")
 
         def _tx_fn(tx: StoreTransaction) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
             in_tx_replay = self._lookup_idempotent_replay(ctx, operation, plant_id, idempotency_key, request_hash)
@@ -1947,14 +2552,14 @@ class PlatformService:
             new_row: CsvRow = {
                 "order_id": order_id,
                 "customer_id": customer_id,
-                "customer_po_no": customer_po_no or f"MAN/PO/2026/{1000 + next_num}",
-                "source_document_id": f"DOC-MAN-{next_num}",
+                "customer_po_no": customer_po_no or f"ENQ-{next_num:04d}",
+                "source_document_id": f"{doc_prefix}-{next_num}",
                 "requested_date": requested_date,
-                "promised_date": "",
-                "feasibility_status": "pending",
+                "promised_date": requested_date if initial_status in ("quotation_sent", "po_issued", "confirmed") else "",
+                "feasibility_status": "feasible" if initial_status == "confirmed" else "pending",
                 "total_amount": str(total_amount),
                 "currency_code": "INR",
-                "status": "received",
+                "status": initial_status,
                 "ship_to": ship_to or (customer.get("billing_address") if customer else None) or "Chennai, TN",
                 "priority": "normal",
                 "payment_terms": "Net 30",
@@ -1979,13 +2584,25 @@ class PlatformService:
                 "updated_at": now,
             }
             wf_id = f"WF-MAN-{next_num}"
+            wf_ctx: Dict[str, Any] = {
+                "plant_id": plant_id,
+                "customer_id": customer_id,
+                "total_units": quantity,
+                "intake_channel": intake_channel,
+            }
+            if fulfilment_plan:
+                wf_ctx["fulfilment_plan"] = fulfilment_plan
+            if raw_customer_name and not raw_customer_id:
+                wf_ctx["custom_customer_name"] = raw_customer_name
+            if email_sender:
+                wf_ctx["email_sender"] = email_sender
+            if email_subject:
+                wf_ctx["email_subject"] = email_subject
             wf_row: CsvRow = {
                 "workflow_id": wf_id,
                 "order_id": order_id,
                 "status": "in_progress",
-                "shared_context": json.dumps(
-                    {"plant_id": plant_id, "customer_id": customer_id, "total_units": quantity}
-                ),
+                "shared_context": json.dumps(wf_ctx),
                 "started_at": now,
                 "tenant_id": ctx.tenant_id,
                 "plant_id": plant_id,
@@ -2033,6 +2650,278 @@ class PlatformService:
             )
         return self._format_order_summary(live_created)
 
+    def get_order_catalog(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, Any]:
+        products = [
+            {
+                "productId": p.get("product_id", ""),
+                "sku": p.get("sku", ""),
+                "name": p.get("name", ""),
+            }
+            for p in self.store.get_table("products")
+        ]
+        customers = [
+            {
+                "customerId": c.get("customer_id", ""),
+                "name": c.get("name", ""),
+                "email": c.get("email", ""),
+                "billingAddress": c.get("billing_address", ""),
+            }
+            for c in self.store.get_table("customers")
+        ]
+        inbound_rows = [
+            m
+            for m in self._filter_scope(self.store.get_table("inbound_messages"), plant_id, ctx)
+            if (m.get("channel") or "").lower() == "email"
+        ]
+        inbound_emails: List[Dict[str, Any]] = []
+        for m in sorted(inbound_rows, key=lambda r: r.get("received_at", ""), reverse=True)[:30]:
+            wf_id = m.get("workflow_id", "")
+            wf = self.store.workflows_by_id.get(wf_id) if wf_id else None
+            wf_ctx = _safe_json_parse(wf.get("shared_context")) if wf else {}
+            if not isinstance(wf_ctx, dict):
+                wf_ctx = {}
+            linked_order_id = (wf.get("order_id") if wf else None) or ""
+            linked_order = self.store.orders_by_id.get(linked_order_id) if linked_order_id else None
+            linked_items = self.store.order_items_by_order_id.get(linked_order_id, []) if linked_order_id else []
+
+            cust_id = (
+                (linked_order.get("customer_id") if linked_order else None)
+                or wf_ctx.get("customer_id")
+                or "CUS-0001"
+            )
+            cust = self.store.customers_by_id.get(cust_id)
+            cust_name = (cust.get("name") if cust else None) or cust_id
+
+            first_item = linked_items[0] if linked_items else None
+            prod_id = (first_item.get("product_id") if first_item else None) or "PRD-001"
+            prod = self.store.products_by_id.get(prod_id)
+            if not first_item and isinstance(wf_ctx.get("skus"), list) and wf_ctx["skus"]:
+                sku_candidate = str(wf_ctx["skus"][0])
+                matched_prod = next(
+                    (p for p in self.store.products_by_id.values() if p.get("sku") == sku_candidate),
+                    None,
+                )
+                if matched_prod:
+                    prod = matched_prod
+                    prod_id = matched_prod["product_id"]
+            sku = (prod.get("sku") if prod else None) or prod_id
+            prod_name = (prod.get("name") if prod else None) or prod_id
+
+            total_qty = sum(_num_out(it.get("quantity")) for it in linked_items) if linked_items else _num_out(wf_ctx.get("total_units"), 1000)
+            req_date = (
+                (linked_order.get("requested_date") if linked_order else None)
+                or str(wf_ctx.get("requested_date") or "2026-12-28")
+            )
+            po_no = (linked_order.get("customer_po_no") if linked_order else None) or ""
+            sender = m.get("sender", "")
+            derived_flow = self._derive_order_flow(linked_order) if linked_order else None
+            mail_kind = (
+                "Enquiry"
+                if (derived_flow and derived_flow["orderCategory"] == "not_confirmed" and not po_no)
+                else ("PO Order" if po_no else "Enquiry")
+            )
+            subject = (
+                m.get("subject")
+                or (
+                    f"{mail_kind}: {sku} x {int(total_qty) if float(total_qty).is_integer() else total_qty}"
+                    + (f" ({po_no})" if po_no else f" — {cust_name}")
+                )
+            )
+            body_text = (
+                f"From: {cust_name} <{sender}>\n"
+                f"Subject: {subject}\n\n"
+                f"Dear Team,\n"
+                f"Please process our {mail_kind.lower()} for {int(total_qty) if float(total_qty).is_integer() else total_qty} units of "
+                f"{prod_name} ({sku}) with requested delivery by {req_date}."
+                + (f"\nReference PO: {po_no}" if po_no else "\nKindly share quotation with completion date and pricing.")
+            )
+            inbound_emails.append(
+                {
+                    "messageId": m.get("message_id", ""),
+                    "sender": sender,
+                    "subject": subject,
+                    "channel": m.get("channel", "email"),
+                    "receivedAt": m.get("received_at", ""),
+                    "workflowId": wf_id,
+                    "customerId": cust_id,
+                    "customerName": cust_name,
+                    "productId": prod_id,
+                    "productName": prod_name,
+                    "sku": sku,
+                    "quantity": int(total_qty) if float(total_qty).is_integer() else total_qty,
+                    "requestedDate": req_date,
+                    "customerPoNo": po_no,
+                    "orderId": linked_order_id,
+                    "orderStatus": (linked_order.get("status") if linked_order else None) or "unrecorded",
+                    "flowStage": derived_flow["flowStage"] if derived_flow else "ENQUIRY",
+                    "mailKind": mail_kind,
+                    "preview": f"{cust_name} · {int(total_qty) if float(total_qty).is_integer() else total_qty} units · {sku}",
+                    "body": body_text,
+                }
+            )
+        return {
+            "products": products,
+            "customers": customers,
+            "inboundEmails": inbound_emails,
+        }
+
+    def advance_order_flow(
+        self,
+        order_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+    ) -> Dict[str, Any]:
+        order = self.store.orders_by_id.get(order_id)
+        if not order:
+            raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
+        assert_entity_scope(ctx, order, f"Order {order_id}")
+        action = str(payload.get("action") or "").upper()
+        if not action:
+            raise HttpError(400, "INVALID_FLOW_ACTION", "action is required.")
+
+        now = self._now_str()
+        workflows = self.store.workflows_by_order_id.get(order_id, [])
+        primary_wf = workflows[0] if workflows else None
+        existing_ctx = _safe_json_parse(primary_wf.get("shared_context")) if primary_wf else {}
+        if not isinstance(existing_ctx, dict):
+            existing_ctx = {}
+
+        next_status = order.get("status", "")
+        next_po = order.get("customer_po_no", "")
+        next_promised = order.get("promised_date", "")
+        next_feasibility = order.get("feasibility_status", "pending")
+        next_ctx = {**existing_ctx}
+
+        if action == "SEND_QUOTATION":
+            next_status = "quotation_sent"
+            if payload.get("estimatedCompletionDate"):
+                next_promised = str(payload["estimatedCompletionDate"])
+                next_ctx["estimated_completion_date"] = next_promised
+            elif not next_promised:
+                next_promised = order.get("requested_date") or "2026-12-28"
+                next_ctx["estimated_completion_date"] = next_promised
+            if payload.get("quotedCost") is not None:
+                next_ctx["quoted_cost"] = payload["quotedCost"]
+            if payload.get("fulfilmentPlan") in ("FINISHED_GOODS", "PRODUCTION"):
+                next_ctx["fulfilment_plan"] = payload["fulfilmentPlan"]
+        elif action == "RECORD_PO":
+            next_status = "po_issued"
+            if payload.get("customerPoNo"):
+                next_po = str(payload["customerPoNo"]).strip()
+        elif action == "CONFIRM_ORDER":
+            next_status = "confirmed"
+            next_feasibility = "feasible"
+            if payload.get("customerPoNo"):
+                next_po = str(payload["customerPoNo"]).strip()
+            if payload.get("fulfilmentPlan") in ("FINISHED_GOODS", "PRODUCTION"):
+                next_ctx["fulfilment_plan"] = payload["fulfilmentPlan"]
+                next_ctx["active_stage_override"] = (
+                    "IN_WAREHOUSE"
+                    if payload["fulfilmentPlan"] == "FINISHED_GOODS"
+                    else "GETTING_RAW_MATERIAL"
+                )
+        elif action == "SET_PLAN":
+            plan = payload.get("fulfilmentPlan")
+            if plan not in ("FINISHED_GOODS", "PRODUCTION"):
+                raise HttpError(400, "INVALID_PLAN", "fulfilmentPlan must be FINISHED_GOODS or PRODUCTION.")
+            next_ctx["fulfilment_plan"] = plan
+            next_ctx.pop("active_stage_override", None)
+        elif action == "UPDATE_STAGE":
+            stage = str(payload.get("stage") or "").upper()
+            if stage == "IN_WAREHOUSE":
+                next_status = "confirmed"
+                next_ctx["fulfilment_plan"] = "FINISHED_GOODS"
+                next_ctx["active_stage_override"] = "IN_WAREHOUSE"
+            elif stage == "IN_TRANSIT":
+                next_status = "shipped"
+                next_ctx["fulfilment_plan"] = "FINISHED_GOODS"
+                next_ctx["active_stage_override"] = "IN_TRANSIT"
+            elif stage == "GETTING_RAW_MATERIAL":
+                next_status = "confirmed"
+                next_ctx["fulfilment_plan"] = "PRODUCTION"
+                next_ctx["active_stage_override"] = "GETTING_RAW_MATERIAL"
+            elif stage == "IN_PRODUCTION":
+                next_status = "in_production"
+                next_ctx["fulfilment_plan"] = "PRODUCTION"
+                next_ctx["active_stage_override"] = "IN_PRODUCTION"
+            elif stage == "IN_TRANSPORTATION":
+                next_status = "shipped"
+                next_ctx["fulfilment_plan"] = "PRODUCTION"
+                next_ctx["active_stage_override"] = "IN_TRANSPORTATION"
+            elif stage == "DELIVERED_TO_CUSTOMER":
+                next_status = "delivered"
+                next_ctx["active_stage_override"] = "DELIVERED_TO_CUSTOMER"
+            else:
+                raise HttpError(400, "INVALID_STAGE", f"Unsupported stage: {stage}")
+        else:
+            raise HttpError(400, "INVALID_FLOW_ACTION", f"Unsupported action: {action}")
+
+        def _tx_fn(tx: StoreTransaction) -> None:
+            next_order: CsvRow = {
+                **order,
+                "status": next_status,
+                "customer_po_no": next_po,
+                "promised_date": next_promised,
+                "feasibility_status": next_feasibility,
+                "updated_at": now,
+            }
+            tx.upsert("customer_orders", next_order, order)
+            tx.bump_version(f"order:{order_id}")
+
+            if primary_wf:
+                next_wf: CsvRow = {
+                    **primary_wf,
+                    "shared_context": json.dumps(next_ctx),
+                    "updated_at": now,
+                }
+                tx.upsert("workflows", next_wf, primary_wf)
+                tx.on_after_commit(
+                    lambda: (
+                        self.store.workflows_by_id.__setitem__(
+                            primary_wf["workflow_id"],
+                            self.store.get_live_row("workflows", primary_wf["workflow_id"]) or next_wf,
+                        ),
+                        self.store.workflows_by_order_id.__setitem__(
+                            order_id,
+                            [self.store.get_live_row("workflows", primary_wf["workflow_id"]) or next_wf],
+                        ),
+                    )
+                )
+            else:
+                wf_id = f"WF-FLOW-{order_id}"
+                new_wf: CsvRow = {
+                    "workflow_id": wf_id,
+                    "order_id": order_id,
+                    "status": "in_progress",
+                    "shared_context": json.dumps(next_ctx),
+                    "started_at": now,
+                    "tenant_id": order.get("tenant_id") or ctx.tenant_id,
+                    "plant_id": order.get("plant_id") or "",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("workflows", new_wf, None)
+                tx.on_after_commit(
+                    lambda: (
+                        self.store.workflows_by_id.__setitem__(wf_id, new_wf),
+                        self.store.workflows_by_order_id.__setitem__(order_id, [new_wf]),
+                    )
+                )
+
+            tx.on_after_commit(
+                lambda: self.store.orders_by_id.__setitem__(
+                    order_id,
+                    self.store.get_live_row("customer_orders", order_id) or next_order,
+                )
+            )
+
+        self.store.run_transaction(self._actor(ctx), "ADVANCE_ORDER_FLOW", _tx_fn)
+        return self.get_order_detail(order_id, None, ctx)
+
     def validate_order(self, order_id: str, ctx: RequestContext) -> Dict[str, Any]:
         order = self.store.orders_by_id.get(order_id)
         if not order:
@@ -2066,7 +2955,7 @@ class PlatformService:
             next_order: CsvRow = {
                 **order,
                 "feasibility_status": "feasible",
-                "status": "confirmed" if order.get("status") in ("received", "draft") else order.get("status", ""),
+                "status": "confirmed" if order.get("status") in ("received", "draft", "enquiry", "quotation_sent", "po_issued") else order.get("status", ""),
                 "updated_at": now,
             }
             tx.upsert("customer_orders", next_order, order)
@@ -2143,6 +3032,563 @@ class PlatformService:
             return {**next_row, "version": version}
 
         return self.store.run_transaction(self._actor(ctx), "REQUEST_TRANSFER_EXECUTION", _tx_fn)
+
+    def perform_inventory_workflow_action(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+    ) -> Dict[str, Any]:
+        action = str(payload.get("action") or "").upper()
+        plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        now = self._now_str()
+        fg_loc = "LOC-W04-FG-A" if plant_id == "P02" else "LOC-W02-FG-A"
+
+        if action == "RECEIVE_FG":
+            product_id = str(payload.get("productId") or "").strip()
+            qty = _num(payload.get("quantity"))
+            reference = str(payload.get("reference") or "FG-PUTAWAY").strip()
+            if not product_id or product_id not in self.store.products_by_id or qty <= 0:
+                raise HttpError(400, "INVALID_FG_RECEIPT", "Valid productId and positive quantity are required.")
+
+            def _tx_fg(tx: StoreTransaction) -> str:
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                mov_row: CsvRow = {
+                    "movement_id": mov_id,
+                    "material_id": product_id,
+                    "location_id": fg_loc,
+                    "lot_id": "",
+                    "movement_type": "fg_receipt",
+                    "quantity": str(round(qty)),
+                    "reference": reference,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_movements", mov_row, None)
+                return mov_id
+
+            mov_id = self.store.run_transaction(self._actor(ctx), "RECEIVE_FG_STOCK", _tx_fg)
+            return {
+                "action": action,
+                "movementId": mov_id,
+                "message": f"Put away {round(qty):,} units of {product_id} into {fg_loc}",
+                "overview": self.get_inventory_overview(plant_id, True, ctx),
+            }
+
+        if action == "CYCLE_COUNT":
+            item_type = str(payload.get("itemType") or "raw_material")
+            item_id = str(payload.get("itemId") or "").strip()
+            raw_counted = payload.get("countedQty")
+            if raw_counted is None or str(raw_counted).strip() == "" or float(raw_counted) < 0:
+                raise HttpError(400, "INVALID_CYCLE_COUNT", "countedQty must be zero or positive.")
+            counted_qty = float(raw_counted)
+
+            if item_type == "finished_good":
+                if item_id not in self.store.products_by_id:
+                    raise HttpError(404, "PRODUCT_NOT_FOUND", f"Product {item_id} not found.")
+                ov = self.get_inventory_overview(plant_id, True, ctx)
+                fg_item = next((g for g in ov["finishedGoods"] if g["productId"] == item_id), None)
+                system_qty = float(fg_item["readyUnits"] if fg_item else 0)
+                variance = round(counted_qty - system_qty, 3)
+
+                def _tx_cc_fg(tx: StoreTransaction) -> str:
+                    mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                    cnt_id = f"CNT-{self._next_seq_number('cycle_counts', 'count_id', 'CNT-'):05d}"
+                    tx.upsert(
+                        "inventory_movements",
+                        {
+                            "movement_id": mov_id,
+                            "material_id": item_id,
+                            "location_id": fg_loc,
+                            "lot_id": "",
+                            "movement_type": "fg_adjustment",
+                            "quantity": str(round(variance)),
+                            "reference": cnt_id,
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": plant_id,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
+                        None,
+                    )
+                    tx.upsert(
+                        "cycle_counts",
+                        {
+                            "count_id": cnt_id,
+                            "material_id": item_id,
+                            "location_id": fg_loc,
+                            "lot_id": "",
+                            "system_qty": str(system_qty),
+                            "counted_qty": str(counted_qty),
+                            "variance_qty": str(variance),
+                            "adjustment_movement_id": mov_id,
+                            "counted_by": ctx.user_id,
+                            "count_date": now,
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": plant_id,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
+                        None,
+                    )
+                    return cnt_id
+
+                cnt_id = self.store.run_transaction(self._actor(ctx), "CYCLE_COUNT_FG", _tx_cc_fg)
+                return {
+                    "action": action,
+                    "countId": cnt_id,
+                    "message": f"Cycle count {cnt_id} saved for {item_id} (variance {variance:+.0f})",
+                    "overview": self.get_inventory_overview(plant_id, True, ctx),
+                }
+
+            mat_stocks = [
+                s
+                for s in self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+                if s.get("material_id") == item_id
+            ]
+            if not mat_stocks:
+                raise HttpError(404, "MATERIAL_STOCK_NOT_FOUND", f"Stock for {item_id} in {plant_id} not found.")
+            system_qty = sum(_num(s.get("on_hand")) for s in mat_stocks)
+            variance = round(counted_qty - system_qty, 3)
+            primary = mat_stocks[0]
+            new_primary_on_hand = max(0.0, _num(primary.get("on_hand")) + variance)
+
+            def _tx_cc_rm(tx: StoreTransaction) -> str:
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                cnt_id = f"CNT-{self._next_seq_number('cycle_counts', 'count_id', 'CNT-'):05d}"
+                tx.upsert(
+                    "inventory_stock",
+                    {
+                        **primary,
+                        "on_hand": str(round(new_primary_on_hand, 3)),
+                        "updated_at": now,
+                    },
+                    primary,
+                )
+                tx.upsert(
+                    "inventory_movements",
+                    {
+                        "movement_id": mov_id,
+                        "material_id": item_id,
+                        "location_id": primary.get("location_id", ""),
+                        "lot_id": primary.get("lot_id", ""),
+                        "movement_type": "adjustment",
+                        "quantity": str(variance),
+                        "reference": cnt_id,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+                tx.upsert(
+                    "cycle_counts",
+                    {
+                        "count_id": cnt_id,
+                        "material_id": item_id,
+                        "location_id": primary.get("location_id", ""),
+                        "lot_id": "",
+                        "system_qty": str(round(system_qty, 3)),
+                        "counted_qty": str(round(counted_qty, 3)),
+                        "variance_qty": str(variance),
+                        "adjustment_movement_id": mov_id,
+                        "counted_by": ctx.user_id,
+                        "count_date": now,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+                return cnt_id
+
+            cnt_id = self.store.run_transaction(self._actor(ctx), "CYCLE_COUNT_RM", _tx_cc_rm)
+            return {
+                "action": action,
+                "countId": cnt_id,
+                "message": f"Cycle count {cnt_id} updated {item_id} stock (variance {variance:+.1f})",
+                "overview": self.get_inventory_overview(plant_id, True, ctx),
+            }
+
+        if action == "RELEASE_QC_HOLD":
+            material_id = str(payload.get("materialId") or "").strip()
+            held_rows = [
+                s
+                for s in self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+                if s.get("material_id") == material_id
+                and (_num(s.get("qc_hold")) > 0 or _num(s.get("blocked")) > 0)
+            ]
+            if not held_rows:
+                raise HttpError(400, "NO_QC_HOLD", f"No held or blocked stock found for {material_id}.")
+
+            released_units = sum(_num(s.get("qc_hold")) + _num(s.get("blocked")) for s in held_rows)
+
+            def _tx_release(tx: StoreTransaction) -> None:
+                for row in held_rows:
+                    tx.upsert(
+                        "inventory_stock",
+                        {
+                            **row,
+                            "qc_hold": "0",
+                            "blocked": "0",
+                            "updated_at": now,
+                        },
+                        row,
+                    )
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                tx.upsert(
+                    "inventory_movements",
+                    {
+                        "movement_id": mov_id,
+                        "material_id": material_id,
+                        "location_id": held_rows[0].get("location_id", ""),
+                        "lot_id": held_rows[0].get("lot_id", ""),
+                        "movement_type": "adjustment",
+                        "quantity": "0",
+                        "reference": "QC-HOLD-RELEASE",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+
+            self.store.run_transaction(self._actor(ctx), "RELEASE_QC_HOLD", _tx_release)
+            return {
+                "action": action,
+                "message": f"Released {round(released_units):,} held/blocked units of {material_id}",
+                "overview": self.get_inventory_overview(plant_id, True, ctx),
+            }
+
+        if action == "TRIGGER_REPLENISHMENT":
+            material_id = str(payload.get("materialId") or "").strip()
+            qty = _num(payload.get("quantity"), 1000.0)
+            alert_id = str(payload.get("alertId") or "").strip()
+            if not material_id or qty <= 0:
+                raise HttpError(400, "INVALID_REPLENISHMENT", "materialId and positive quantity are required.")
+
+            deadline = str(payload.get("deadline") or "2026-12-28")
+            mat_name = ((self.store.materials_by_id.get(material_id) or {}).get("name")) or material_id
+
+            def _tx_repl(tx: StoreTransaction) -> str:
+                prp_id = f"PRP-{self._next_seq_number('replenishment_proposals', 'proposal_id', 'PRP-'):06d}"
+                tx.upsert(
+                    "replenishment_proposals",
+                    {
+                        "proposal_id": prp_id,
+                        "material_id": material_id,
+                        "qty_needed": str(int(round(qty))),
+                        "rationale": f"Inventory replenishment triggered for {mat_name} before {deadline}",
+                        "status": "approved",
+                        "run_id": "UI-INVENTORY",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+                if alert_id:
+                    alert = next(
+                        (a for a in self.store.get_table("shortage_alerts") if a.get("alert_id") == alert_id),
+                        None,
+                    )
+                    if alert:
+                        tx.upsert(
+                            "shortage_alerts",
+                            {**alert, "status": "sourcing_initiated", "updated_at": now},
+                            alert,
+                        )
+                return prp_id
+
+            prp_id = self.store.run_transaction(self._actor(ctx), "TRIGGER_REPLENISHMENT", _tx_repl)
+            return {
+                "action": action,
+                "proposalId": prp_id,
+                "message": f"Created replenishment {prp_id} for {int(round(qty)):,} {material_id}",
+                "overview": self.get_inventory_overview(plant_id, True, ctx),
+            }
+
+        if action == "ADD_INVENTORY_ITEM":
+            item_type = str(payload.get("itemType") or "raw_material")
+            qty = _num(payload.get("quantity"), 0.0)
+            if qty < 0:
+                raise HttpError(400, "INVALID_QUANTITY", "quantity must be zero or positive.")
+
+            if item_type == "finished_good":
+                sku = str(payload.get("sku") or "").strip()
+                name = str(payload.get("name") or "").strip()
+                unit_price = max(1, int(round(_num(payload.get("unitPrice"), 14999.0))))
+                reference = str(payload.get("reference") or "OPENING-FG").strip()
+                if not sku or not name:
+                    raise HttpError(400, "INVALID_FINISHED_GOOD", "SKU and product name are required.")
+
+                def _tx_add_fg(tx: StoreTransaction) -> Tuple[str, str]:
+                    next_prd_num = self._next_seq_number("products", "product_id", "PRD-")
+                    prod_id = f"PRD-{next_prd_num:03d}"
+                    pl_id = f"PL-{self._next_seq_number('price_lists', 'price_list_id', 'PL-'):04d}"
+                    bom_id = f"BOM-{self._next_seq_number('bill_of_materials', 'bom_id', 'BOM-'):04d}"
+
+                    prod_row: CsvRow = {
+                        "product_id": prod_id,
+                        "sku": sku,
+                        "name": name,
+                        "description": name,
+                        "hsn_code": "85171300",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": "",
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    pl_row: CsvRow = {
+                        "price_list_id": pl_id,
+                        "product_id": prod_id,
+                        "price_tier": "A",
+                        "unit_price": str(unit_price),
+                        "currency_code": "INR",
+                        "valid_from": now[:10],
+                        "valid_to": "2028-12-31",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": "",
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    bom_row: CsvRow = {
+                        "bom_id": bom_id,
+                        "product_id": prod_id,
+                        "version": "v1.0",
+                        "is_active": "True",
+                        "valid_from": now[:10],
+                        "valid_to": "",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": "",
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("products", prod_row, None)
+                    tx.upsert("price_lists", pl_row, None)
+                    tx.upsert("bill_of_materials", bom_row, None)
+
+                    if qty > 0:
+                        mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                        tx.upsert(
+                            "inventory_movements",
+                            {
+                                "movement_id": mov_id,
+                                "material_id": prod_id,
+                                "location_id": fg_loc,
+                                "lot_id": "",
+                                "movement_type": "fg_receipt",
+                                "quantity": str(int(round(qty))),
+                                "reference": reference,
+                                "tenant_id": ctx.tenant_id,
+                                "plant_id": plant_id,
+                                "created_at": now,
+                                "updated_at": now,
+                            },
+                            None,
+                        )
+
+                    def _after_fg() -> None:
+                        live_prod = self.store.get_live_row("products", prod_id) or prod_row
+                        live_bom = self.store.get_live_row("bill_of_materials", bom_id) or bom_row
+                        self.store.products_by_id[prod_id] = live_prod
+                        self.store.boms_by_id[bom_id] = live_bom
+                        self.store.boms_by_product_id.setdefault(prod_id, []).append(live_bom)
+
+                    tx.on_after_commit(_after_fg)
+                    return prod_id, bom_id
+
+                prod_id, _ = self.store.run_transaction(self._actor(ctx), "ADD_FINISHED_GOOD", _tx_add_fg)
+                return {
+                    "action": action,
+                    "productId": prod_id,
+                    "message": f"Added finished good {sku} ({prod_id}) with {int(round(qty)):,} ready units to DB",
+                    "overview": self.get_inventory_overview(plant_id, True, ctx),
+                }
+
+            # Raw Material (new material + stock + policy + movement OR add stock to existing material)
+            existing_mat_id = str(payload.get("materialId") or "").strip()
+            location_id = str(payload.get("locationId") or ("LOC-W03-ESD" if plant_id == "P02" else "LOC-W01-ESD")).strip()
+            qc_hold_qty = max(0.0, _num(payload.get("qcHoldQty"), 0.0))
+
+            if existing_mat_id and existing_mat_id in self.store.materials_by_id:
+                existing_stock = next(
+                    (
+                        s
+                        for s in self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+                        if s.get("material_id") == existing_mat_id and s.get("location_id") == location_id
+                    ),
+                    None,
+                )
+
+                def _tx_add_existing_rm(tx: StoreTransaction) -> str:
+                    if existing_stock:
+                        next_on_hand = _num(existing_stock.get("on_hand")) + qty
+                        next_qc = _num(existing_stock.get("qc_hold")) + qc_hold_qty
+                        tx.upsert(
+                            "inventory_stock",
+                            {
+                                **existing_stock,
+                                "on_hand": str(round(next_on_hand, 3)),
+                                "qc_hold": str(round(next_qc, 3)),
+                                "updated_at": now,
+                            },
+                            existing_stock,
+                        )
+                        stk_id = existing_stock["stock_id"]
+                    else:
+                        stk_id = f"STK-{self._next_seq_number('inventory_stock', 'stock_id', 'STK-'):06d}"
+                        tx.upsert(
+                            "inventory_stock",
+                            {
+                                "stock_id": stk_id,
+                                "location_id": location_id,
+                                "material_id": existing_mat_id,
+                                "lot_id": "",
+                                "on_hand": str(round(qty, 3)),
+                                "allocated": "0",
+                                "reserved": "0",
+                                "damaged_rejected": "0",
+                                "blocked": "0",
+                                "qc_hold": str(round(qc_hold_qty, 3)),
+                                "in_transit": "0",
+                                "tenant_id": ctx.tenant_id,
+                                "plant_id": plant_id,
+                                "created_at": now,
+                                "updated_at": now,
+                            },
+                            None,
+                        )
+                    mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                    tx.upsert(
+                        "inventory_movements",
+                        {
+                            "movement_id": mov_id,
+                            "material_id": existing_mat_id,
+                            "location_id": location_id,
+                            "lot_id": "",
+                            "movement_type": "receipt",
+                            "quantity": str(round(qty, 3)),
+                            "reference": str(payload.get("reference") or "MANUAL-STOCK-IN").strip(),
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": plant_id,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
+                        None,
+                    )
+                    return stk_id
+
+                self.store.run_transaction(self._actor(ctx), "ADD_RM_STOCK", _tx_add_existing_rm)
+                return {
+                    "action": action,
+                    "materialId": existing_mat_id,
+                    "message": f"Added {qty:,.0f} units of {existing_mat_id} at {location_id} to DB",
+                    "overview": self.get_inventory_overview(plant_id, True, ctx),
+                }
+
+            code = str(payload.get("code") or "").strip()
+            name = str(payload.get("name") or "").strip()
+            mat_class = str(payload.get("materialClass") or "electronics").strip()
+            unit = str(payload.get("unit") or "PC").strip()
+            std_cost = max(1, int(round(_num(payload.get("standardCost"), 500.0))))
+            safety_stock = max(0, int(round(_num(payload.get("safetyStock"), 100.0))))
+            reorder_point = max(0, int(round(_num(payload.get("reorderPoint"), 250.0))))
+            if not code or not name:
+                raise HttpError(400, "INVALID_MATERIAL", "Material code and name are required.")
+
+            def _tx_add_new_rm(tx: StoreTransaction) -> str:
+                mat_id = f"MAT-{self._next_seq_number('materials', 'material_id', 'MAT-'):04d}"
+                pol_id = f"MPOL-{self._next_seq_number('material_policies', 'policy_id', 'MPOL-'):04d}"
+                stk_id = f"STK-{self._next_seq_number('inventory_stock', 'stock_id', 'STK-'):06d}"
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+
+                mat_row: CsvRow = {
+                    "material_id": mat_id,
+                    "code": code,
+                    "name": name,
+                    "unit_of_measure": unit,
+                    "material_class": mat_class,
+                    "tracking_level": "none",
+                    "shelf_life_days": "",
+                    "standard_cost": str(std_cost),
+                    "currency_code": "INR",
+                    "hsn_code": "85423100",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": "",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                pol_row: CsvRow = {
+                    "policy_id": pol_id,
+                    "material_id": mat_id,
+                    "safety_stock": str(safety_stock),
+                    "max_stock": str(max(reorder_point * 2, safety_stock * 4, int(round(qty)) * 2, 1000)),
+                    "reorder_point": str(reorder_point),
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                stk_row: CsvRow = {
+                    "stock_id": stk_id,
+                    "location_id": location_id,
+                    "material_id": mat_id,
+                    "lot_id": "",
+                    "on_hand": str(round(qty, 3)),
+                    "allocated": "0",
+                    "reserved": "0",
+                    "damaged_rejected": "0",
+                    "blocked": "0",
+                    "qc_hold": str(round(qc_hold_qty, 3)),
+                    "in_transit": "0",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                mov_row: CsvRow = {
+                    "movement_id": mov_id,
+                    "material_id": mat_id,
+                    "location_id": location_id,
+                    "lot_id": "",
+                    "movement_type": "opening",
+                    "quantity": str(round(qty, 3)),
+                    "reference": str(payload.get("reference") or "OPENING-STOCK").strip(),
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("materials", mat_row, None)
+                tx.upsert("material_policies", pol_row, None)
+                tx.upsert("inventory_stock", stk_row, None)
+                tx.upsert("inventory_movements", mov_row, None)
+
+                def _after_rm() -> None:
+                    live_mat = self.store.get_live_row("materials", mat_id) or mat_row
+                    live_pol = self.store.get_live_row("material_policies", pol_id) or pol_row
+                    self.store.materials_by_id[mat_id] = live_mat
+                    self.store.material_policies_by_key[f"{ctx.tenant_id}:{plant_id}:{mat_id}"] = live_pol
+
+                tx.on_after_commit(_after_rm)
+                return mat_id
+
+            mat_id = self.store.run_transaction(self._actor(ctx), "ADD_RAW_MATERIAL", _tx_add_new_rm)
+            return {
+                "action": action,
+                "materialId": mat_id,
+                "message": f"Added raw material {code} ({mat_id}) with {qty:,.0f} {unit} at {location_id} to DB",
+                "overview": self.get_inventory_overview(plant_id, True, ctx),
+            }
+
+        raise HttpError(400, "UNSUPPORTED_ACTION", f"Unsupported inventory workflow action: {action}")
 
     def decide_approval(
         self,
@@ -2832,6 +4278,115 @@ class PlatformService:
             }
 
         return self.store.run_transaction(self._actor(ctx), "APPROVE_SHIPMENT_BOOKING", _tx_fn)
+
+    def create_shipment(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
+        order_id = str(payload.get("orderId") or "").strip()
+        if not order_id or order_id not in self.store.orders_by_id:
+            raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
+        ord_row = self.store.orders_by_id[order_id]
+        assert_entity_scope(ctx, ord_row, f"Order {order_id}")
+
+        plant_id = ord_row.get("plant_id") or ctx.plant_id or "P01"
+        carrier_id = str(payload.get("carrierId") or "CAR-001").strip()
+        vehicle_no = str(payload.get("vehicleNo") or "TN-01-SCM-4401").strip()
+        eta = str(payload.get("eta") or ord_row.get("promised_date") or "2026-12-30").strip()
+        now = self._now_str()
+
+        def _tx_fn(tx: StoreTransaction) -> str:
+            shp_num = self._next_seq_number("shipments", "shipment_id", "SHP-")
+            shp_id = f"SHP-{shp_num:06d}"
+            shp_row: CsvRow = {
+                "shipment_id": shp_id,
+                "order_id": order_id,
+                "carrier_id": carrier_id,
+                "tracking_number": str(900000 + shp_num),
+                "dispatch_date": now[:10],
+                "eta": eta,
+                "lr_number": f"LR-{shp_num:06d}",
+                "vehicle_no": vehicle_no,
+                "status": "pending_booking",
+                "tenant_id": ctx.tenant_id,
+                "plant_id": plant_id,
+                "created_at": now,
+                "updated_at": now,
+            }
+            tx.upsert("shipments", shp_row, None)
+
+            def _after() -> None:
+                live = self.store.get_live_row("shipments", shp_id) or shp_row
+                self.store.shipments_by_id[shp_id] = live
+                self.store.shipments_by_order_id.setdefault(order_id, []).append(live)
+
+            tx.on_after_commit(_after)
+            return shp_id
+
+        shp_id = self.store.run_transaction(self._actor(ctx), "CREATE_SHIPMENT", _tx_fn)
+        return self.get_shipment_detail(shp_id, None, ctx)
+
+    def record_shipment_delivery(
+        self,
+        shipment_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+    ) -> Dict[str, Any]:
+        shp = self.store.shipments_by_id.get(shipment_id)
+        if not shp:
+            raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+        assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
+
+        signed_by = str(payload.get("signedBy") or "").strip()
+        if not signed_by:
+            raise HttpError(400, "INVALID_POD", "signedBy is required for Digital POD.")
+        designation = str(payload.get("receiverDesignation") or "Receiving Manager").strip()
+        ord_row = self.store.orders_by_id.get(shp.get("order_id", ""))
+        cust = self.store.customers_by_id.get(ord_row.get("customer_id", "")) if ord_row else None
+        org = str(
+            payload.get("receiverOrganisation")
+            or (cust.get("name") if cust else None)
+            or "Customer Warehouse"
+        ).strip()
+        discrepancy = str(payload.get("discrepancyStatus") or "none").lower()
+        if discrepancy not in ("none", "shortage", "damaged", "discrepancy"):
+            discrepancy = "none"
+        now = self._now_str()
+
+        def _tx_fn(tx: StoreTransaction) -> None:
+            pod_id = f"POD-{self._next_seq_number('proof_of_delivery', 'pod_id', 'POD-'):06d}"
+            pod_row: CsvRow = {
+                "pod_id": pod_id,
+                "shipment_id": shipment_id,
+                "document_id": f"DOC-POD-{shipment_id}",
+                "delivered_at": now,
+                "signed_by": signed_by,
+                "receiver_designation": designation,
+                "receiver_organisation": org,
+                "discrepancy_status": discrepancy,
+                "tenant_id": shp.get("tenant_id") or ctx.tenant_id,
+                "plant_id": shp.get("plant_id") or "",
+                "created_at": now,
+                "updated_at": now,
+            }
+            next_shp: CsvRow = {**shp, "status": "delivered", "updated_at": now}
+            tx.upsert("proof_of_delivery", pod_row, None)
+            tx.upsert("shipments", next_shp, shp)
+            if ord_row:
+                tx.upsert("customer_orders", {**ord_row, "status": "delivered", "updated_at": now}, ord_row)
+
+            def _after() -> None:
+                live_pod = self.store.get_live_row("proof_of_delivery", pod_id) or pod_row
+                live_shp = self.store.get_live_row("shipments", shipment_id) or next_shp
+                self.store.pod_by_id[pod_id] = live_pod
+                self.store.pod_by_shipment_id[shipment_id] = live_pod
+                self.store.shipments_by_id[shipment_id] = live_shp
+                if ord_row:
+                    self.store.orders_by_id[ord_row["order_id"]] = (
+                        self.store.get_live_row("customer_orders", ord_row["order_id"]) or ord_row
+                    )
+
+            tx.on_after_commit(_after)
+
+        self.store.run_transaction(self._actor(ctx), "RECORD_SHIPMENT_POD", _tx_fn)
+        return self.get_shipment_detail(shipment_id, None, ctx)
 
     def invite_user(self, payload: Dict[str, Any], ctx: RequestContext) -> CsvRow:
         name = payload.get("name")

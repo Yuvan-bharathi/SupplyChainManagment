@@ -140,7 +140,7 @@ export function DataTable<T extends Record<string, any>>({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-lg border border-[var(--border-line)] bg-[var(--surface)]">
+      <div className="overflow-x-auto border-y border-[var(--border-line)]">
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="border-b border-[var(--border-line)] bg-[var(--kg-bg-2)] text-[var(--text-secondary)] font-semibold uppercase tracking-wider text-[11px]">

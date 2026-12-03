@@ -7,8 +7,8 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export const Card: React.FC<CardProps> = ({
-  glass = false,
-  depth,
+  glass: _glass = false,
+  depth: _depth,
   className,
   children,
   ...props
@@ -16,10 +16,7 @@ export const Card: React.FC<CardProps> = ({
   return (
     <div
       className={clsx(
-        'rounded-xl border border-[var(--border-line)] p-5 transition-shadow',
-        glass ? 'bg-[var(--node-glass)] backdrop-blur-md' : 'bg-[var(--surface)]',
-        'shadow-sm hover:shadow',
-        depth !== undefined && `border-l-4 border-l-[var(--depth-${depth})]`,
+        'py-1',
         className
       )}
       {...props}

@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { Drawer } from '@/components/drawer/Drawer';
@@ -49,7 +48,6 @@ export const AgentPipelineDiagram: React.FC<AgentPipelineDiagramProps> = ({
   orderTrace,
   onNavigate,
   title = 'Agentic Orchestration Pipeline',
-  subtitle = 'Closed-loop intake, specialist collaboration, policy verification, human-gated execution and immutable audit',
 }) => {
   const [inspected, setInspected] = useState<InspectedNode | null>(null);
 
@@ -246,35 +244,25 @@ export const AgentPipelineDiagram: React.FC<AgentPipelineDiagramProps> = ({
   };
 
   return (
-    <Card className="flex flex-col gap-4 overflow-hidden">
+    <div className="flex flex-col gap-3 overflow-hidden">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] pb-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[var(--brand-purple)]" />
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">{title}</h2>
-            <Badge variant="purple" size="sm" dot>
-              {isOrderMode ? `Trace: ${orderTrace!.orderNumber}` : `Plant ${pipeline?.plantId || 'P01'}`}
-            </Badge>
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">{subtitle}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] pb-2">
+        <div className="flex items-center gap-2">
+          <Activity className="w-4 h-4 text-[var(--brand-purple)]" />
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">{title}</h2>
+          <Badge variant="purple" size="sm" dot>
+            {isOrderMode ? `Trace: ${orderTrace!.orderNumber}` : `Plant ${pipeline?.plantId || 'P01'}`}
+          </Badge>
         </div>
-
-        <span className="text-[11px] text-[var(--text-muted)] font-medium">
-          Click any node to inspect live CSV metrics
-        </span>
       </div>
 
       {/* Scrollable Fixed-Ratio Canvas Container (1:1 SVG <-> CSS Pixel Coordinates) */}
       <div className="overflow-x-auto pb-1">
         <div
-          className="relative mx-auto shrink-0 rounded-xl border border-[var(--border-line)] overflow-hidden select-none"
+          className="relative mx-auto shrink-0 overflow-hidden select-none"
           style={{
             width: '996px',
             height: '478px',
-            backgroundColor: 'var(--brand-bg)',
-            backgroundImage: 'radial-gradient(var(--ghost-ink) 1px, transparent 1px)',
-            backgroundSize: '18px 18px',
           }}
         >
           {/* SVG Connectors & Section Labels (exact 996x478 pixel space) */}
@@ -781,6 +769,6 @@ export const AgentPipelineDiagram: React.FC<AgentPipelineDiagramProps> = ({
           </div>
         )}
       </Drawer>
-    </Card>
+    </div>
   );
 };

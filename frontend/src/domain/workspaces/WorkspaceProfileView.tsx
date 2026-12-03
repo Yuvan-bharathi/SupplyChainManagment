@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { systemApi } from '@/services/api/supplyChainApi';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -8,7 +7,7 @@ import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { Building2, Shield, UserCheck } from 'lucide-react';
 
 export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | 'preferences' }> = ({ mode }) => {
-  const { currentUser, currentPlant, setPlant, tenantId } = useAuth();
+  const { currentUser, currentPlant, setPlant } = useAuth();
   const [plants, setPlants] = useState<Array<Record<string, string>>>([]);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
@@ -28,11 +27,8 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-xl font-bold text-[var(--text-primary)]">
-          {mode === 'workspaces' ? 'Workspace & Plant Selector' : mode === 'preferences' ? 'Workspace Preferences' : 'User Profile & Identity'}
+          {mode === 'workspaces' ? 'Workspaces' : mode === 'preferences' ? 'Preferences' : 'User Profile'}
         </h1>
-        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-          Tenant {tenantId} • Active Session: {currentUser.name} ({currentUser.role})
-        </p>
       </div>
 
       {mode === 'workspaces' && (
@@ -44,7 +40,7 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
             const allowed = currentUser.allowedPlants.includes(p.plant_id);
             const active = currentPlant === p.plant_id;
             return (
-              <Card key={p.plant_id} className={`flex flex-col gap-3 ${active ? 'border-2 border-[var(--brand-purple)]' : ''}`}>
+              <div key={p.plant_id} className={`flex flex-col gap-3 py-4 border-b border-[var(--border-line)] ${active ? 'border-l-4 border-l-[var(--brand-purple)] pl-4' : ''}`}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 font-bold text-sm text-[var(--text-primary)]">
                     <Building2 className="w-4 h-4 text-[var(--brand-blue)]" />
@@ -62,7 +58,7 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
                 >
                   {active ? 'Current Workspace' : allowed ? `Switch to ${p.plant_id}` : 'Plant Scope Locked'}
                 </button>
-              </Card>
+              </div>
             );
           })}
         </div>
@@ -70,8 +66,8 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
       )}
 
       {mode !== 'workspaces' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
-          <Card className="flex flex-col gap-3">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 text-xs">
+          <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
               <UserCheck className="w-4 h-4 text-[var(--brand-purple)]" />
               <h2 className="text-sm font-bold">Authenticated Identity Claims</h2>
@@ -82,11 +78,10 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
               <div>Role: <strong>{currentUser.role}</strong></div>
               <div>Department: <strong>{currentUser.department}</strong></div>
               <div>Authorized Plants: <strong>{currentUser.allowedPlants.join(', ')}</strong></div>
-              <div>Theme: <strong>Light Theme (Theme Spec v1.1)</strong></div>
             </div>
-          </Card>
+          </div>
 
-          <Card className="flex flex-col gap-3">
+          <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
               <Shield className="w-4 h-4 text-[var(--brand-blue)]" />
               <h2 className="text-sm font-bold">Granted Permissions ({currentUser.permissions.length})</h2>
@@ -96,7 +91,7 @@ export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | '
                 <Badge key={perm} variant="neutral" size="sm">{perm}</Badge>
               ))}
             </div>
-          </Card>
+          </div>
         </div>
       )}
     </div>

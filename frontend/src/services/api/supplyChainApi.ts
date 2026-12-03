@@ -10,6 +10,7 @@ import type {
   DatasetHealthDto,
   InboundReceiptDto,
   IntegrationHealthDto,
+  InventoryOverviewDto,
   InventorySummaryDto,
   OrderDetailDto,
   OrderSummaryDto,
@@ -32,27 +33,86 @@ export const dashboardApi = {
 };
 
 export const ordersApi = {
-  list: (params?: { plantId?: string; status?: string; search?: string; page?: number; limit?: number }) =>
+  list: (params?: {
+    plantId?: string;
+    status?: string;
+    category?: string;
+    stage?: string;
+    plan?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }) =>
     apiClient.get<PaginatedResponse<OrderSummaryDto>>('/orders', {
       plant_id: params?.plantId,
       status: params?.status,
+      category: params?.category,
+      stage: params?.stage,
+      plan: params?.plan,
       search: params?.search,
       page: params?.page,
       limit: params?.limit,
     }),
+
+  getCatalog: (plantId?: string) =>
+    apiClient.get<{
+      products: Array<{ productId: string; sku: string; name: string }>;
+      customers: Array<{ customerId: string; name: string; email: string; billingAddress: string }>;
+      inboundEmails: Array<{
+        messageId: string;
+        sender: string;
+        subject: string;
+        channel: string;
+        receivedAt: string;
+        workflowId: string;
+        customerId?: string;
+        customerName?: string;
+        productId?: string;
+        productName?: string;
+        sku?: string;
+        quantity?: number;
+        requestedDate?: string;
+        customerPoNo?: string;
+        orderId?: string;
+        orderStatus?: string;
+        flowStage?: string;
+        mailKind?: string;
+        preview?: string;
+        body?: string;
+      }>;
+    }>('/orders/catalog', { plant_id: plantId }),
 
   getById: (orderId: string, plantId?: string) =>
     apiClient.get<OrderDetailDto>(`/orders/${encodeURIComponent(orderId)}`, { plant_id: plantId }),
 
   create: (payload: {
     customerId?: string;
+    customerName?: string;
     customerPoNo?: string;
     productId?: string;
     quantity?: number;
+    unitPrice?: number;
     requestedDate?: string;
     plantId?: string;
     shipTo?: string;
+    intakeChannel?: 'email' | 'manual' | 'excel';
+    orderType?: 'enquiry' | 'quotation_sent' | 'po_issued' | 'confirmed';
+    fulfilmentPlan?: 'FINISHED_GOODS' | 'PRODUCTION';
+    emailSender?: string;
+    emailSubject?: string;
   }) => apiClient.post<OrderSummaryDto>('/orders', payload),
+
+  advanceFlow: (
+    orderId: string,
+    payload: {
+      action: 'SEND_QUOTATION' | 'RECORD_PO' | 'CONFIRM_ORDER' | 'SET_PLAN' | 'UPDATE_STAGE';
+      customerPoNo?: string;
+      estimatedCompletionDate?: string;
+      quotedCost?: number;
+      fulfilmentPlan?: 'FINISHED_GOODS' | 'PRODUCTION';
+      stage?: string;
+    }
+  ) => apiClient.post<OrderDetailDto>(`/orders/${encodeURIComponent(orderId)}/advance-flow`, payload),
 
   validate: (orderId: string) => apiClient.post<OrderDetailDto>(`/orders/${encodeURIComponent(orderId)}/validate`),
 
@@ -63,6 +123,42 @@ export const ordersApi = {
 };
 
 export const inventoryApi = {
+  getOverview: (plantId?: string, deductSafetyStock = true) =>
+    apiClient.get<InventoryOverviewDto>('/inventory/overview', {
+      plant_id: plantId,
+      deduct_safety_stock: deductSafetyStock,
+    }),
+
+  workflowAction: (payload: {
+    action: 'RECEIVE_FG' | 'CYCLE_COUNT' | 'RELEASE_QC_HOLD' | 'TRIGGER_REPLENISHMENT' | 'ADD_INVENTORY_ITEM';
+    plantId?: string;
+    productId?: string;
+    materialId?: string;
+    itemType?: 'raw_material' | 'finished_good';
+    itemId?: string;
+    quantity?: number;
+    countedQty?: number;
+    reference?: string;
+    alertId?: string;
+    deadline?: string;
+    code?: string;
+    name?: string;
+    sku?: string;
+    materialClass?: string;
+    unit?: string;
+    standardCost?: number;
+    unitPrice?: number;
+    locationId?: string;
+    safetyStock?: number;
+    reorderPoint?: number;
+    qcHoldQty?: number;
+  }) =>
+    apiClient.post<{
+      action: string;
+      message: string;
+      overview: InventoryOverviewDto;
+    }>('/inventory/workflow-action', payload),
+
   getSummary: (plantId?: string, deductSafetyStock = true) =>
     apiClient.get<InventorySummaryDto[]>('/inventory/summary', {
       plant_id: plantId,
@@ -165,8 +261,21 @@ export const logisticsApi = {
   getShipment: (shipmentId: string) =>
     apiClient.get<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}`),
 
+  createShipment: (payload: { orderId: string; carrierId?: string; vehicleNo?: string; eta?: string }) =>
+    apiClient.post<any>('/logistics/shipments', payload),
+
   approveBooking: (shipmentId: string) =>
     apiClient.post<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}/approve-booking`),
+
+  recordDelivery: (
+    shipmentId: string,
+    payload: {
+      signedBy: string;
+      receiverDesignation?: string;
+      receiverOrganisation?: string;
+      discrepancyStatus?: 'none' | 'shortage' | 'damaged';
+    }
+  ) => apiClient.post<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}/deliver`, payload),
 
   getPod: (podId: string) =>
     apiClient.get<any>(`/logistics/pod/${encodeURIComponent(podId)}`),
@@ -202,6 +311,8 @@ export const suppliersApi = {
 
 export const productionApi = {
   getReadiness: (plantId?: string) => apiClient.get<any>('/production/readiness', { plant_id: plantId }),
+  advanceWorkOrder: (pwoId: string, action: 'START' | 'COMPLETE') =>
+    apiClient.post<any>(`/production/work-orders/${encodeURIComponent(pwoId)}/advance`, { action }),
 };
 
 export const agentOpsApi = {

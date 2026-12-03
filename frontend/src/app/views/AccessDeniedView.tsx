@@ -13,7 +13,7 @@ export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
   route,
   missingPermissions = [],
 }) => {
-  const { currentUser, currentPlant, tenantId } = useAuth();
+  const { currentPlant, tenantId } = useAuth();
   const { navigate } = useRouter();
 
   return (
@@ -22,15 +22,11 @@ export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
         <ShieldAlert className="w-8 h-8" />
       </div>
 
-      <h1 className="text-xl font-bold text-[var(--text-primary)] mb-2">
-        403 — Access Restricted by Platform Policy
+      <h1 className="text-xl font-bold text-[var(--text-primary)] mb-4">
+        403 — Access Restricted
       </h1>
-      <p className="text-xs text-[var(--text-secondary)] max-w-md mb-6 leading-relaxed">
-        Your active role (<strong className="text-[var(--text-primary)]">{currentUser.role}</strong>) does not have the mandatory authorization grants required to access this canonical resource.
-      </p>
 
-      {/* Security Context Box */}
-      <div className="bg-[var(--surface)] border border-[var(--border-line)] rounded-xl p-4 max-w-lg w-full text-left mb-6 shadow-xs space-y-3">
+      <div className="border-y border-[var(--border-line)] py-4 max-w-lg w-full text-left mb-6 space-y-3">
         <div className="flex items-center justify-between pb-2 border-b border-[var(--border-line)] text-xs">
           <span className="text-[var(--text-muted)] font-medium">Target Canonical Path:</span>
           <span className="font-mono text-[var(--brand-purple)] font-semibold">{route?.path || 'Unknown Route'}</span>

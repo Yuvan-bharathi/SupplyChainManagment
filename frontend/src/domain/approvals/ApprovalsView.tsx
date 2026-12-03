@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DecisionActionBar } from '@/components/decision/DecisionActionBar';
 import { delegationsApi } from '@/services/api/supplyChainApi';
 import type { ApprovalDto, ApprovalDelegationDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { useRouter } from '@/core/router/RouterContext';
 import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { fetchApprovalsViewData, executeApprovalDecision } from '@/domain/criticalViewActions';
@@ -21,6 +21,7 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
   initialScope = 'department',
 }) => {
   const { currentUser, currentPlant } = useAuth();
+  const { navigate } = useRouter();
   const [approvals, setApprovals] = useState<ApprovalDto[]>([]);
   const [delegations, setDelegations] = useState<ApprovalDelegationDto[]>([]);
   const [scope, setScope] = useState<'assigned' | 'department' | 'delegations'>(initialScope);
@@ -80,12 +81,7 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
     <div className="flex flex-col gap-6">
       {/* Title */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)]">Assigned Approvals & DoA Governance</h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {totalCount.toLocaleString()} audited approval records in Plant {currentPlant}
-          </p>
-        </div>
+        <h1 className="text-xl font-bold text-[var(--text-primary)]">Approvals</h1>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -140,9 +136,9 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
       {loadError ? (
         <ApiErrorState error={loadError} onRetry={loadApprovals} />
       ) : scope === 'delegations' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {(currentUser.permissions.includes('system.all') || currentUser.permissions.includes('approval.delegate')) && (
-            <Card className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 border-b lg:border-b-0 lg:border-r border-[var(--border-line)] pb-4 lg:pb-0 lg:pr-6">
               <h2 className="text-sm font-bold">Create Temporary Delegation</h2>
               <div className="flex flex-col gap-2 text-xs">
                 <label className="font-semibold text-[var(--text-secondary)]">Delegate User ID</label>
@@ -170,15 +166,17 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
                   Save Delegation
                 </Button>
               </div>
-            </Card>
+            </div>
           )}
-          <Card className="lg:col-span-2 flex flex-col gap-3">
-            <h2 className="text-sm font-bold">Active & Historical Delegations ({delegations.length})</h2>
+          <div className="lg:col-span-2 flex flex-col gap-3">
+            <h2 className="text-sm font-bold border-b border-[var(--border-line)] pb-2">
+              Active &amp; Historical Delegations ({delegations.length})
+            </h2>
             {delegations.length === 0 ? (
               <p className="text-xs text-[var(--text-muted)]">No delegations active in Plant {currentPlant}.</p>
             ) : (
               delegations.map((d) => (
-                <div key={d.delegationId} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex items-center justify-between text-xs">
+                <div key={d.delegationId} className="py-2.5 border-b border-[var(--border-line)] flex items-center justify-between text-xs">
                   <div>
                     <div className="font-bold text-[var(--brand-purple)]">{d.delegatorName} → {d.delegateName}</div>
                     <div className="text-[var(--text-secondary)]">{d.validFrom} to {d.validTo} • {d.reason}</div>
@@ -194,22 +192,20 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
                 </div>
               ))
             )}
-          </Card>
+          </div>
         </div>
       ) : (
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col divide-y divide-[var(--border-line)] border-y border-[var(--border-line)]">
         {approvals.length === 0 ? (
-          <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
+          <div className="py-8 text-center text-xs text-[var(--text-muted)]">
             No approval tasks in this queue.
-          </Card>
+          </div>
         ) : (
           approvals.map((item) => (
-            <Card key={item.id} depth={item.status === 'ACTIONABLE' ? 2 : 1} className="flex flex-col gap-4">
+            <div key={item.id} className="py-4 flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-[var(--brand-purple-soft)] text-[var(--brand-purple)] mt-0.5">
-                    <CheckSquare className="w-5 h-5" />
-                  </div>
+                  <CheckSquare className="w-4 h-4 text-[var(--brand-purple)] mt-0.5 shrink-0" />
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-bold text-sm text-[var(--text-primary)]">
@@ -225,8 +221,19 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
                         <Badge variant="blue" size="sm" dot>Actionable</Badge>
                       )}
                     </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 font-mono">
-                      Ref: {item.subjectReference} &bull; Level: {item.approvalLevel}
+                    <p className="text-xs text-[var(--text-secondary)] mt-1 font-mono flex items-center gap-2">
+                      {item.subjectReference.startsWith('SO-') ? (
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/app/orders/${item.subjectReference}`)}
+                          className="text-[var(--brand-purple)] font-bold hover:underline cursor-pointer"
+                        >
+                          {item.subjectReference}
+                        </button>
+                      ) : (
+                        <span>{item.subjectReference}</span>
+                      )}
+                      <span>&bull; {item.approvalLevel}</span>
                     </p>
                   </div>
                 </div>
@@ -235,21 +242,21 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
                   <span className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
                     <Clock className="w-3.5 h-3.5" /> Due: {item.dueAt.slice(0, 10)}
                   </span>
-                  <span className="text-[10px] uppercase font-bold text-[var(--brand-purple)] bg-[var(--brand-purple-soft)] px-2 py-0.5 rounded">
-                    Assigned: {item.assignedUserName} ({item.assignedRole})
+                  <span className="text-[10px] uppercase font-bold text-[var(--brand-purple)]">
+                    {item.assignedUserName} ({item.assignedRole})
                   </span>
                 </div>
               </div>
 
               {item.amountInr > 0 && (
                 <div className="text-xs text-[var(--text-secondary)] font-medium">
-                  Transaction Amount: <strong className="font-mono text-[var(--text-primary)]">₹{(item.amountInr / 100000).toFixed(2)} Lakh</strong>
+                  Amount: <strong className="font-mono text-[var(--text-primary)]">₹{(item.amountInr / 100000).toFixed(2)} Lakh</strong>
                 </div>
               )}
 
               {item.reason && (
-                <div className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)] text-xs text-[var(--text-secondary)]">
-                  <strong>Decision Notes:</strong> {item.reason}
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {item.reason}
                 </div>
               )}
 
@@ -264,7 +271,7 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
                   />
                 </div>
               )}
-            </Card>
+            </div>
           ))
         )}
       </div>

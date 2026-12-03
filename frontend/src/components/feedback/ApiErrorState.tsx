@@ -1,6 +1,5 @@
 import React from 'react';
 import { AlertTriangle, Lock, LogIn, RefreshCw, SearchX, WifiOff } from 'lucide-react';
-import { Card } from '@/components/primitives/Card';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
 import type { ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
@@ -30,7 +29,7 @@ export const ApiErrorState: React.FC<ApiErrorStateProps> = ({ error, onRetry, co
   })();
 
   return (
-    <Card className={compact ? 'p-4 border-l-4 border-l-[var(--brand-orange)]' : 'p-8 text-center flex flex-col items-center gap-4'}>
+    <div className={compact ? 'py-3 border-l-4 border-l-[var(--brand-orange)] pl-4' : 'py-8 text-center flex flex-col items-center gap-4'}>
       <div className={compact ? 'flex items-start justify-between gap-4' : 'flex flex-col items-center gap-3 max-w-lg'}>
         <div className="flex items-center gap-3">
           {icon}
@@ -55,6 +54,6 @@ export const ApiErrorState: React.FC<ApiErrorStateProps> = ({ error, onRetry, co
           )}
         </div>
       </div>
-    </Card>
+    </div>
   );
 };

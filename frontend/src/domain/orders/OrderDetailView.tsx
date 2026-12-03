@@ -1,31 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
-import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/components/status/StatusBadge';
-import { ordersApi, approvalsApi } from '@/services/api/supplyChainApi';
+import { ordersApi } from '@/services/api/supplyChainApi';
 import type { OrderDetailDto } from '@/services/api/types';
-import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
 import { useAuth } from '@/core/auth/AuthContext';
-import { useAuthorization } from '@/core/auth/AuthorizationGuard';
 import { useRouter } from '@/core/router/RouterContext';
 import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   ArrowLeft,
-  Building2,
-  Calendar,
   CheckCircle2,
-  Clock,
-  Cpu,
-  FileCheck,
-  GitBranch,
-  Layers,
   Package,
-  ShieldCheck,
   Truck,
-  AlertTriangle,
-  Lock,
+  Factory,
+  Boxes,
 } from 'lucide-react';
 
 interface OrderDetailViewProps {
@@ -33,36 +21,43 @@ interface OrderDetailViewProps {
   initialTab?: 'overview' | 'workflow' | 'fulfilment' | 'commitment';
 }
 
-function mapStatusToBadge(status: string): OrderStatusType {
-  const upper = status.toUpperCase();
-  if (upper === 'RECEIVED' || upper === 'DRAFT') return 'DRAFT';
-  if (upper === 'VALIDATING') return 'VALIDATING';
-  if (upper === 'CONFIRMED' || upper === 'PROMISED') return 'COMMITTED';
-  if (upper === 'IN_PRODUCTION') return 'IN_PRODUCTION';
-  if (upper === 'SHIPPED' || upper === 'DISPATCHED') return 'DISPATCHED';
-  if (upper === 'DELIVERED' || upper === 'CLOSED') return 'DELIVERED';
-  if (upper === 'CANCELLED' || upper === 'DECLINED') return 'CANCELLED';
-  return 'VALIDATING';
-}
+const NOT_CONFIRMED_STEPS = [
+  { id: 'ENQUIRY', label: '1. Enquiry Received' },
+  { id: 'QUOTATION_SENT', label: '2. Quotation Sent (BOM & Cost)' },
+  { id: 'PO_ISSUED', label: '3. PO Issued by Customer' },
+];
+
+const FG_STEPS = [
+  { id: 'IN_WAREHOUSE', label: '1. In Warehouse' },
+  { id: 'IN_TRANSIT', label: '2. In Transit' },
+  { id: 'DELIVERED_TO_CUSTOMER', label: '3. Delivered to Customer' },
+];
+
+const PROD_STEPS = [
+  { id: 'GETTING_RAW_MATERIAL', label: '1. Raw Material from Supplier' },
+  { id: 'IN_PRODUCTION', label: '2. In Production' },
+  { id: 'IN_TRANSPORTATION', label: '3. In Transportation' },
+  { id: 'DELIVERED_TO_CUSTOMER', label: '4. Delivered to Customer' },
+];
 
 export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
   orderId,
-  initialTab = 'overview',
 }) => {
   const { currentPlant, currentUser } = useAuth();
   const { navigate } = useRouter();
-  const { canExecuteAction } = useAuthorization();
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'workflow' | 'fulfilment' | 'commitment'>(initialTab);
   const [order, setOrder] = useState<OrderDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ClassifiedApiError | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setActiveTab(initialTab);
-  }, [initialTab]);
+  // Flow transition inputs
+  const [quoteCompletionDate, setQuoteCompletionDate] = useState('');
+  const [quoteCost, setQuoteCost] = useState('');
+  const [customerPoInput, setCustomerPoInput] = useState('');
+  const [selectedPlan, setSelectedPlan] = useState<'FINISHED_GOODS' | 'PRODUCTION'>('FINISHED_GOODS');
 
   const loadOrder = async () => {
     setLoading(true);
@@ -70,78 +65,11 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
     try {
       const data = await ordersApi.getById(orderId);
       setOrder(data);
+      setQuoteCompletionDate(data.estimatedCompletionDate || data.requestedDate || '2026-12-28');
+      setQuoteCost(String(data.estimatedCost ?? data.totalAmount ?? ''));
+      setCustomerPoInput(data.customerPoNo || '');
+      setSelectedPlan(data.fulfilmentPlan === 'PRODUCTION' ? 'PRODUCTION' : 'FINISHED_GOODS');
     } catch (err) {
-      if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true') {
-        const { mockRepository } = await import('@/services/mock/MockRepository');
-        const fallback = await mockRepository.getOrderById(orderId);
-        if (fallback) {
-          setOrder({
-            ...fallback,
-            customerPoNo: `PO-${fallback.orderNumber}`,
-            shipTo: fallback.plantId === 'P01' ? 'Chennai, TN' : 'Noida, UP',
-            priority: 'normal',
-            paymentTerms: 'Net 30',
-            feasibilityStatus: fallback.feasibility.plantCapacityAvailable ? 'feasible' : 'pending',
-            totalUnits: fallback.items.reduce((s, i) => s + i.quantity, 0),
-            lineCount: fallback.items.length,
-            financeStatus: fallback.financeGate.status === 'PASS' ? 'PASS' : fallback.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
-            shortageCount: fallback.inventoryGate.shortageItemsCount,
-            createdAt: '2026-11-26 10:00:00',
-            updatedAt: '2026-11-30 10:00:00',
-            customer: {
-              customerId: fallback.customerId,
-              name: fallback.customerName,
-              email: 'procurement@customer.example',
-              gstin: '33AABCU9603R1ZM',
-              billingAddress: 'Industrial Estate, India',
-              creditLimit: 25000000,
-              paymentTerms: 'Net 30',
-            },
-            items: fallback.items.map((it) => ({
-              lineNo: it.lineNo,
-              itemId: `ITM-${it.lineNo}`,
-              productId: it.materialId,
-              sku: it.materialId,
-              productName: it.materialName,
-              quantity: it.quantity,
-              unitPrice: it.unitPrice,
-              totalPrice: it.totalPrice,
-              uom: it.uom,
-              lineStatus: fallback.status,
-              bomId: 'BOM-0001',
-              bomVersion: 'v1',
-              bomComponentsCount: 3,
-              bomItems: [],
-            })),
-            financeGate: {
-              checkId: 'FIN-MOCK',
-              status: fallback.financeGate.status === 'PASS' ? 'PASS' : fallback.financeGate.status === 'FAIL' ? 'FAIL' : 'PENDING',
-              creditOk: fallback.financeGate.creditLimitChecked,
-              marginOk: fallback.financeGate.minMarginChecked,
-              advanceRequired: false,
-              marginPct: 19.4,
-              requests: [],
-            },
-            inventoryGate: {
-              status: fallback.inventoryGate.status === 'PASS' ? 'PASS' : fallback.inventoryGate.status === 'HOLD' ? 'HOLD' : 'PENDING',
-              bomExplosionComplete: fallback.inventoryGate.bomExplosionComplete,
-              hasShortage: fallback.inventoryGate.hasShortage,
-              shortageItemsCount: fallback.inventoryGate.shortageItemsCount,
-              shortages: [],
-            },
-            feasibilityPlans: [],
-            promiseChecks: [],
-            fulfilmentSchedules: [],
-            statusHistory: [],
-            orderChanges: [],
-            workflows: [],
-            approvals: [],
-            shipments: [],
-            productionWorkOrders: [],
-          });
-          return;
-        }
-      }
       setOrder(null);
       setError(classifyApiError(err, `Order ${orderId} could not be loaded.`));
     } finally {
@@ -153,34 +81,26 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
     loadOrder();
   }, [orderId, currentPlant]);
 
-  const handleValidateOrder = async () => {
+  const canModify =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('order.create') ||
+    currentUser.permissions.includes('order.validate');
+
+  const runFlowAction = async (
+    payload: Parameters<typeof ordersApi.advanceFlow>[1],
+    msg: string
+  ) => {
     if (!order) return;
     setActionBusy(true);
     setActionFeedback(null);
+    setActionError(null);
     try {
-      const updated = await ordersApi.validate(order.id);
+      const updated = await ordersApi.advanceFlow(order.id, payload);
       setOrder(updated);
-      setActionFeedback('Parallel Finance & Decision 11 Inventory validation completed.');
+      setSelectedPlan(updated.fulfilmentPlan === 'PRODUCTION' ? 'PRODUCTION' : 'FINISHED_GOODS');
+      setActionFeedback(msg);
     } catch (err: unknown) {
-      setActionFeedback(formatMutationError(err, 'Unable to trigger gate validation.'));
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleApprovePendingCommitment = async (approvalId: string, version: number) => {
-    setActionBusy(true);
-    setActionFeedback(null);
-    try {
-      await approvalsApi.decide(approvalId, {
-        decision: 'APPROVE',
-        reason: `Customer commitment approved by ${currentUser.name}`,
-        expectedVersion: version,
-      });
-      await loadOrder();
-      setActionFeedback('Order commitment approved and promised date locked.');
-    } catch (err: unknown) {
-      setActionFeedback(formatMutationError(err, 'Unable to approve commitment.'));
+      setActionError(formatMutationError(err, 'Unable to update order stage.'));
     } finally {
       setActionBusy(false);
     }
@@ -189,8 +109,8 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
   if (loading) {
     return (
       <div className="flex flex-col gap-4">
-        <div className="h-12 bg-[var(--surface)] border border-[var(--border-line)] rounded-xl animate-pulse" />
-        <div className="h-64 bg-[var(--surface)] border border-[var(--border-line)] rounded-xl animate-pulse" />
+        <div className="h-10 border-b border-[var(--border-line)] animate-pulse" />
+        <div className="h-48 animate-pulse" />
       </div>
     );
   }
@@ -208,34 +128,32 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
         <ApiErrorState error={resolvedError} onRetry={loadOrder} />
         <div>
           <Button variant="outline" size="sm" icon={<ArrowLeft className="w-4 h-4" />} onClick={() => navigate('/app/orders')}>
-            Back to Order List
+            Back to Orders
           </Button>
         </div>
       </div>
     );
   }
 
-  const tabs: Array<{ id: 'overview' | 'workflow' | 'fulfilment' | 'commitment'; label: string; route: string }> = [
-    { id: 'overview', label: 'Overview & Gates', route: `/app/orders/${order.id}` },
-    { id: 'workflow', label: `Workflow & Agents (${order.workflows.length})`, route: `/app/orders/${order.id}/workflow` },
-    { id: 'fulfilment', label: `Fulfilment & Shipments (${order.fulfilmentSchedules.length})`, route: `/app/orders/${order.id}/fulfilment` },
-    { id: 'commitment', label: `Commitment & Approvals (${order.approvals.length})`, route: `/app/orders/${order.id}/commitment` },
-  ];
+  const isNotConfirmed = order.orderCategory === 'not_confirmed';
+  const plan = order.fulfilmentPlan || 'FINISHED_GOODS';
+  const isFinishedGoodsPlan = !isNotConfirmed && plan === 'FINISHED_GOODS';
+  const isProductionPlan = !isNotConfirmed && plan === 'PRODUCTION';
 
-  const canValidate =
-    currentUser.permissions.includes('system.all') ||
-    currentUser.permissions.includes('order.validate') ||
-    canExecuteAction('validate_order');
-
-  const canApproveCommitment =
-    currentUser.permissions.includes('system.all') ||
-    currentUser.permissions.includes('order.commitment.approve') ||
-    canExecuteAction('approve_commitment');
+  const activeSteps = isNotConfirmed
+    ? NOT_CONFIRMED_STEPS
+    : isFinishedGoodsPlan
+    ? FG_STEPS
+    : PROD_STEPS;
+  const currentStepIdx = Math.max(
+    0,
+    activeSteps.findIndex((s) => s.id === order.flowStage)
+  );
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Top Breadcrumb & Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border-line)]">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-[var(--border-line)]">
         <div className="flex items-center gap-3">
           <Button
             variant="outline"
@@ -243,234 +161,350 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
             icon={<ArrowLeft className="w-4 h-4" />}
             onClick={() => navigate('/app/orders')}
           >
-            Back to Orders
+            Orders
           </Button>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-bold text-[var(--text-primary)]">
-                Order Cockpit: {order.orderNumber}
-              </h1>
-              <OrderStatusBadge status={mapStatusToBadge(order.status)} />
-              <Badge variant="purple" size="sm">
-                {order.status.toUpperCase()}
+              <h1 className="text-xl font-bold text-[var(--text-primary)]">{order.orderNumber}</h1>
+              <Badge variant={isNotConfirmed ? 'orange' : 'green'} size="sm">
+                {isNotConfirmed ? 'Not Confirmed' : 'Confirmed'}
               </Badge>
-              <Badge variant="blue" size="sm">
-                Plant {order.plantId}
+              {!isNotConfirmed && (
+                <Badge variant={isFinishedGoodsPlan ? 'blue' : 'purple'} size="sm">
+                  {isFinishedGoodsPlan ? 'Finished Goods' : 'After Production'}
+                </Badge>
+              )}
+              <Badge variant="neutral" size="sm">
+                {order.intakeChannel === 'email'
+                  ? 'Email'
+                  : order.intakeChannel === 'excel'
+                  ? 'Excel'
+                  : 'Manual'}
               </Badge>
             </div>
-            <p className="text-xs text-[var(--text-secondary)] mt-1">
-              Customer PO: <strong className="font-mono text-[var(--text-primary)]">{order.customerPoNo}</strong> &bull; {order.customerName} &bull; Version v{order.version}
-            </p>
+            <div className="text-xs text-[var(--text-secondary)] mt-1">
+              {order.customerName} &bull; PO: <span className="font-mono">{order.customerPoNo || '—'}</span> &bull; Plant {order.plantId}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={actionBusy}
-            disabled={!canValidate}
-            icon={<ShieldCheck className="w-3.5 h-3.5" />}
-            onClick={handleValidateOrder}
-          >
-            Re-Run Gate Validation
-          </Button>
+        <div className="flex items-center gap-4 text-xs font-mono">
+          <div>
+            <span className="text-[var(--text-muted)] mr-1">Qty:</span>
+            <strong>{order.totalUnits.toLocaleString()}</strong>
+          </div>
+          <div>
+            <span className="text-[var(--text-muted)] mr-1">Value:</span>
+            <strong>₹{(order.totalAmount / 100000).toFixed(2)} Lakh</strong>
+          </div>
+          <div>
+            <span className="text-[var(--text-muted)] mr-1">Requested:</span>
+            <strong>{order.requestedDate}</strong>
+          </div>
         </div>
       </div>
 
       {actionFeedback && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+        <div className="py-2 px-3 bg-emerald-50 border-l-4 border-emerald-600 text-emerald-800 text-xs flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{actionFeedback}</span>
         </div>
       )}
 
-      {/* Drilldown Navigation Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-line)] pb-3">
-        {tabs.map((tab) => {
-          const active = activeTab === tab.id;
-          return (
-            <button
-              type="button"
-              key={tab.id}
-              onClick={() => {
-                setActiveTab(tab.id);
-                navigate(tab.route);
-              }}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[var(--brand-purple)] text-white shadow-xs'
-                  : 'bg-[var(--surface)] text-[var(--text-secondary)] border border-[var(--border-line)] hover:bg-[var(--brand-purple-soft)] hover:text-[var(--brand-purple)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+      {actionError && (
+        <div className="py-2 px-3 bg-rose-50 border-l-4 border-rose-600 text-rose-800 text-xs">
+          {actionError}
+        </div>
+      )}
+
+      {/* Stage Stepper */}
+      <div className="border-b border-[var(--border-line)] pb-4">
+        <div className={`grid gap-2 ${activeSteps.length === 4 ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-1 md:grid-cols-3'}`}>
+          {activeSteps.map((step, idx) => {
+            const done = idx < currentStepIdx;
+            const current = idx === currentStepIdx;
+            return (
+              <div
+                key={step.id}
+                className={`py-2 px-3 border-l-2 text-xs ${
+                  current
+                    ? 'border-[var(--brand-purple)] bg-[var(--brand-purple-soft)]/50 font-bold text-[var(--brand-purple)]'
+                    : done
+                    ? 'border-emerald-600 text-emerald-800 font-semibold'
+                    : 'border-[var(--border-line)] text-[var(--text-muted)]'
+                }`}
+              >
+                {step.label}
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      {/* TAB 1: OVERVIEW & PARALLEL GATES */}
-      {activeTab === 'overview' && (
+      {/* SECTION A: NOT CONFIRMED ORDER FLOW */}
+      {isNotConfirmed && (
         <div className="flex flex-col gap-6">
-          {/* Commercial & Delivery Summary Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card depth={1} className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold uppercase text-[var(--text-muted)]">Order Value</span>
-              <span className="text-lg font-bold font-mono text-[var(--text-primary)]">
-                ₹{(order.totalAmount / 100000).toFixed(2)} Lakh
-              </span>
-              <span className="text-xs text-[var(--text-secondary)]">
-                {order.totalUnits.toLocaleString()} Units &bull; {order.paymentTerms}
-              </span>
-            </Card>
-
-            <Card depth={2} className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold uppercase text-[var(--text-muted)]">Customer Requested</span>
-              <span className="text-lg font-bold font-mono text-[var(--text-primary)] flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-[var(--brand-blue)]" />
-                {order.requestedDate}
-              </span>
-              <span className="text-xs text-[var(--text-secondary)]">Ship To: {order.shipTo}</span>
-            </Card>
-
-            <Card depth={4} className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold uppercase text-[var(--text-muted)]">Company Promise Date</span>
-              <span className="text-lg font-bold font-mono text-[var(--brand-purple)]">
-                {order.promisedDate || 'Pending Approval'}
-              </span>
-              <span className="text-xs text-[var(--text-secondary)]">
-                Feasibility: {order.feasibilityStatus.toUpperCase()}
-              </span>
-            </Card>
-
-            <Card depth={6} className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold uppercase text-[var(--text-muted)]">Customer Profile</span>
-              <span className="text-sm font-bold text-[var(--text-primary)] truncate">
-                {order.customer?.name || order.customerName}
-              </span>
-              <span className="text-[11px] font-mono text-[var(--text-muted)]">
-                GSTIN: {order.customer?.gstin || 'N/A'}
-              </span>
-            </Card>
-          </div>
-
-          {/* Decoupled Parallel Gates */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Finance Gate */}
-            <Card depth={order.financeGate.status === 'PASS' ? 2 : 0} className="flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[var(--brand-blue)]" />
-                  <span className="font-bold text-xs text-[var(--text-primary)]">
-                    Finance Gate (External Boundary)
-                  </span>
-                </div>
-                <GateCheckBadge status={order.financeGate.status} />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 text-xs">
-                <div className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)]">
-                  <span className="text-[10px] text-[var(--text-muted)] block">Credit Check</span>
-                  <span className="font-bold text-[var(--text-primary)]">
-                    {order.financeGate.creditOk ? '✓ Approved' : '✗ Hold'}
-                  </span>
-                </div>
-                <div className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)]">
-                  <span className="text-[10px] text-[var(--text-muted)] block">Margin Floor</span>
-                  <span className="font-bold text-[var(--text-primary)]">
-                    {order.financeGate.marginOk ? `✓ ${order.financeGate.marginPct}%` : '✗ Below'}
-                  </span>
-                </div>
-                <div className="p-2.5 rounded-lg bg-[var(--kg-bg-2)] border border-[var(--border-line)]">
-                  <span className="text-[10px] text-[var(--text-muted)] block">Credit Limit</span>
-                  <span className="font-bold font-mono text-[var(--text-primary)]">
-                    {order.customer?.creditLimit
-                      ? `₹${(order.customer.creditLimit / 1000000).toFixed(1)}M`
-                      : 'Standard'}
-                  </span>
-                </div>
-              </div>
-            </Card>
-
-            {/* Inventory & BOM Gate */}
-            <Card depth={order.inventoryGate.hasShortage ? 3 : 2} className="flex flex-col gap-3">
-              <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-[var(--brand-orange)]" />
-                  <span className="font-bold text-xs text-[var(--text-primary)]">
-                    Inventory & BOM Availability Gate (Decision 11)
-                  </span>
-                </div>
-                <GateCheckBadge status={order.inventoryGate.status} />
-              </div>
-
-              {order.inventoryGate.hasShortage ? (
-                <div className="flex flex-col gap-2">
-                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 p-2.5 rounded-lg">
-                    Detected <strong>{order.inventoryGate.shortageItemsCount} open component shortages</strong> affecting this order.
-                  </p>
-                  {order.inventoryGate.shortages.map((sh) => (
-                    <div key={sh.impactId} className="flex items-center justify-between text-xs px-2 py-1 bg-[var(--kg-bg-2)] rounded">
-                      <span className="font-medium text-[var(--text-primary)]">{sh.materialName}</span>
-                      <span className="font-mono text-rose-700 font-semibold">Short: {sh.qtyShort.toLocaleString()}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg">
-                  All BOM components and promise stock checks cleared for production.
-                </p>
+          {/* Quotation / PO / Confirmation Controls */}
+          {canModify && (
+            <div className="border-b border-[var(--border-line)] pb-5 flex flex-wrap items-end gap-4 text-xs">
+              {order.flowStage === 'ENQUIRY' && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-[var(--text-secondary)]">Completion Date</span>
+                    <input
+                      type="date"
+                      value={quoteCompletionDate}
+                      onChange={(e) => setQuoteCompletionDate(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-[var(--text-secondary)]">Quoted Cost (INR)</span>
+                    <input
+                      type="number"
+                      value={quoteCost}
+                      onChange={(e) => setQuoteCost(e.target.value)}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] w-36"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-[var(--text-secondary)]">Plan</span>
+                    <select
+                      value={selectedPlan}
+                      onChange={(e) => setSelectedPlan(e.target.value as 'FINISHED_GOODS' | 'PRODUCTION')}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                    >
+                      <option value="FINISHED_GOODS">Finished Goods</option>
+                      <option value="PRODUCTION">After Production</option>
+                    </select>
+                  </label>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={actionBusy}
+                    onClick={() =>
+                      runFlowAction(
+                        {
+                          action: 'SEND_QUOTATION',
+                          estimatedCompletionDate: quoteCompletionDate,
+                          quotedCost: Number(quoteCost) || order.totalAmount,
+                          fulfilmentPlan: selectedPlan,
+                        },
+                        'Quotation sent'
+                      )
+                    }
+                  >
+                    Send Quotation
+                  </Button>
+                </>
               )}
-            </Card>
-          </div>
 
-          {/* Order Line Items & BOM Breakdown */}
-          <Card className="flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-3">
-              <div className="flex items-center gap-2">
-                <Package className="w-4 h-4 text-[var(--brand-purple)]" />
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                  Order Line Items & Active BOM Revisions ({order.items.length})
-                </h2>
-              </div>
+              {order.flowStage === 'QUOTATION_SENT' && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-[var(--text-secondary)]">Customer PO #</span>
+                    <input
+                      type="text"
+                      value={customerPoInput}
+                      onChange={(e) => setCustomerPoInput(e.target.value)}
+                      placeholder="Enter Customer PO #"
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                    />
+                  </label>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={actionBusy}
+                    onClick={() =>
+                      runFlowAction(
+                        { action: 'RECORD_PO', customerPoNo: customerPoInput },
+                        'Customer PO recorded'
+                      )
+                    }
+                  >
+                    Mark PO Issued
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={actionBusy}
+                    onClick={() =>
+                      runFlowAction(
+                        {
+                          action: 'CONFIRM_ORDER',
+                          customerPoNo: customerPoInput,
+                          fulfilmentPlan: selectedPlan,
+                        },
+                        'Order confirmed'
+                      )
+                    }
+                  >
+                    Confirm Order
+                  </Button>
+                </>
+              )}
+
+              {order.flowStage === 'PO_ISSUED' && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-[var(--text-secondary)]">Decided Plan</span>
+                    <select
+                      value={selectedPlan}
+                      onChange={(e) => setSelectedPlan(e.target.value as 'FINISHED_GOODS' | 'PRODUCTION')}
+                      className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                    >
+                      <option value="FINISHED_GOODS">Finished Goods</option>
+                      <option value="PRODUCTION">After Production</option>
+                    </select>
+                  </label>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={actionBusy}
+                    onClick={() =>
+                      runFlowAction(
+                        {
+                          action: 'CONFIRM_ORDER',
+                          customerPoNo: customerPoInput,
+                          fulfilmentPlan: selectedPlan,
+                        },
+                        'Order confirmed and moved to Active Orders'
+                      )
+                    }
+                  >
+                    Confirm Order
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Bill of Materials & Cost Check */}
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
+              <Package className="w-4 h-4 text-[var(--brand-purple)]" />
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Items &amp; Bill of Materials ({order.items.length})
+              </h2>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto border-b border-[var(--border-line)]">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-[var(--kg-bg-2)] border-b border-[var(--border-line)] text-[var(--text-secondary)] uppercase text-[11px] font-semibold">
-                    <th className="px-4 py-2.5">Line</th>
-                    <th className="px-4 py-2.5">Product / SKU</th>
-                    <th className="px-4 py-2.5">BOM Revision</th>
-                    <th className="px-4 py-2.5">Quantity</th>
-                    <th className="px-4 py-2.5">Unit Price</th>
-                    <th className="px-4 py-2.5">Line Total</th>
-                    <th className="px-4 py-2.5">Status</th>
+                  <tr className="border-b border-[var(--border-line)] text-[var(--text-secondary)] uppercase text-[11px] font-semibold">
+                    <th className="py-2 pr-4">Product / SKU</th>
+                    <th className="py-2 pr-4">BOM</th>
+                    <th className="py-2 pr-4">Quantity</th>
+                    <th className="py-2 pr-4">Unit Price</th>
+                    <th className="py-2">Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-line)]">
                   {order.items.map((item) => (
-                    <tr key={item.itemId} className="hover:bg-[var(--muted-fill)]/50">
-                      <td className="px-4 py-3 font-mono text-[var(--text-muted)]">#{item.lineNo}</td>
-                      <td className="px-4 py-3">
+                    <tr key={item.itemId}>
+                      <td className="py-2.5 pr-4">
                         <div className="font-semibold text-[var(--text-primary)]">{item.productName}</div>
                         <div className="text-[11px] font-mono text-[var(--brand-purple)]">{item.sku}</div>
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="py-2.5 pr-4">
                         <Badge variant="purple" size="sm">
                           {item.bomId} ({item.bomComponentsCount} parts)
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 font-mono font-semibold">
+                      <td className="py-2.5 pr-4 font-mono">
                         {item.quantity.toLocaleString()} {item.uom}
                       </td>
-                      <td className="px-4 py-3 font-mono">₹{item.unitPrice.toLocaleString()}</td>
-                      <td className="px-4 py-3 font-mono font-bold text-[var(--text-primary)]">
-                        ₹{item.totalPrice.toLocaleString()}
+                      <td className="py-2.5 pr-4 font-mono">₹{item.unitPrice.toLocaleString()}</td>
+                      <td className="py-2.5 font-mono font-bold">₹{item.totalPrice.toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION B: CONFIRMED — FINISHED GOODS PLAN (ONLY TRANSPORTATION STATUS) */}
+      {isFinishedGoodsPlan && (
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] pb-3">
+            <div className="flex items-center gap-2">
+              <Truck className="w-4 h-4 text-[var(--brand-blue)]" />
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">Transportation Status</h2>
+            </div>
+
+            {canModify && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {FG_STEPS.map((st) => (
+                  <Button
+                    key={st.id}
+                    variant={order.flowStage === st.id ? 'primary' : 'outline'}
+                    size="sm"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      runFlowAction(
+                        { action: 'UPDATE_STAGE', stage: st.id },
+                        `Status updated to ${st.label}`
+                      )
+                    }
+                  >
+                    {st.label.replace(/^\d+\.\s*/, '')}
+                  </Button>
+                ))}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={actionBusy}
+                  onClick={() =>
+                    runFlowAction(
+                      { action: 'SET_PLAN', fulfilmentPlan: 'PRODUCTION' },
+                      'Switched plan to After Production'
+                    )
+                  }
+                >
+                  Switch to Production Plan
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {order.shipments.length === 0 ? (
+            <div className="py-4 text-xs text-[var(--text-secondary)]">
+              {order.flowStage === 'IN_WAREHOUSE'
+                ? 'Stock ready in warehouse for dispatch.'
+                : order.flowStage === 'IN_TRANSIT'
+                ? 'Dispatched and currently in transit to customer.'
+                : 'Delivered to customer.'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto border-b border-[var(--border-line)]">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border-line)] text-[var(--text-secondary)] uppercase text-[11px] font-semibold">
+                    <th className="py-2 pr-4">Shipment #</th>
+                    <th className="py-2 pr-4">Carrier</th>
+                    <th className="py-2 pr-4">Vehicle / Tracking</th>
+                    <th className="py-2 pr-4">Dispatch / ETA</th>
+                    <th className="py-2 pr-4">E-Way Bill</th>
+                    <th className="py-2">POD</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-line)]">
+                  {order.shipments.map((s) => (
+                    <tr key={s.shipmentId}>
+                      <td className="py-2.5 pr-4 font-mono font-bold text-[var(--brand-purple)]">{s.shipmentId}</td>
+                      <td className="py-2.5 pr-4">{s.carrierName}</td>
+                      <td className="py-2.5 pr-4 font-mono">
+                        {s.vehicleNo || '—'} • {s.trackingNumber || '—'}
                       </td>
-                      <td className="px-4 py-3">
-                        <Badge variant="neutral" size="sm">
-                          {item.lineStatus}
+                      <td className="py-2.5 pr-4 font-mono">
+                        {s.dispatchDate || '—'} → {s.eta || '—'}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono">{s.eWayBillNo || '—'}</td>
+                      <td className="py-2.5">
+                        <Badge variant={s.podStatus === 'VERIFIED' ? 'green' : 'blue'} size="sm">
+                          {s.podStatus}
                         </Badge>
                       </td>
                     </tr>
@@ -478,230 +512,144 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
                 </tbody>
               </table>
             </div>
-          </Card>
-
-          {/* Status History & Feasibility Plan Steps */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Card className="flex flex-col gap-3">
-              <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
-                <Clock className="w-4 h-4 text-[var(--brand-blue)]" />
-                <h3 className="text-sm font-bold text-[var(--text-primary)]">Order Lifecycle History</h3>
-              </div>
-              {order.statusHistory.length === 0 ? (
-                <span className="text-xs text-[var(--text-muted)]">No status transitions logged yet.</span>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {order.statusHistory.map((h) => (
-                    <div key={h.historyId} className="flex items-center justify-between text-xs p-2 rounded bg-[var(--kg-bg-2)] border border-[var(--border-line)]">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[var(--text-muted)] font-mono">{h.fromStatus || 'NEW'}</span>
-                        <span>→</span>
-                        <span className="font-bold text-[var(--brand-purple)] uppercase">{h.toStatus}</span>
-                      </div>
-                      <span className="font-mono text-[11px] text-[var(--text-muted)]">{h.changedAt}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-
-            <Card className="flex flex-col gap-3">
-              <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
-                <Building2 className="w-4 h-4 text-[var(--brand-purple)]" />
-                <h3 className="text-sm font-bold text-[var(--text-primary)]">Feasibility Plan & Production Readiness</h3>
-              </div>
-              {order.feasibilityPlans.length === 0 ? (
-                <span className="text-xs text-[var(--text-muted)]">No feasibility plan generated yet.</span>
-              ) : (
-                order.feasibilityPlans.map((plan) => (
-                  <div key={plan.planId} className="flex flex-col gap-2 text-xs">
-                    <div className="flex items-center justify-between bg-[var(--brand-purple-soft)] p-2.5 rounded-lg">
-                      <span className="font-bold text-[var(--brand-purple)]">{plan.planId} ({plan.verdict.toUpperCase()})</span>
-                      <span className="text-[var(--text-primary)]">Buffer: <strong>{plan.bufferDays} days</strong> &bull; Risk: {plan.biggestRisk}</span>
-                    </div>
-                    <div className="flex flex-col gap-1.5">
-                      {plan.steps.map((st) => (
-                        <div key={st.stepId} className="flex items-center justify-between px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]">
-                          <span className="font-medium text-[var(--text-primary)]">{st.stepName}</span>
-                          <span className="font-mono text-[11px] text-[var(--text-muted)]">Day {st.startDay}–{st.endDay}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              )}
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: WORKFLOW & AGENT TASKS */}
-      {activeTab === 'workflow' && (
-        <div className="flex flex-col gap-4">
-          <AgentPipelineDiagram
-            orderTrace={order}
-            onNavigate={navigate}
-            title="Order Orchestration Execution Trace"
-            subtitle={`End-to-end execution path for ${order.orderNumber} (${order.customerPoNo})`}
-          />
-          {order.workflows.length === 0 ? (
-            <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
-              No orchestrator workflows attached to this order.
-            </Card>
-          ) : (
-            order.workflows.map((wf) => (
-              <Card key={wf.workflowId} className="flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-3">
-                  <div className="flex items-center gap-2">
-                    <GitBranch className="w-4 h-4 text-[var(--brand-purple)]" />
-                    <span className="font-bold text-sm text-[var(--text-primary)]">
-                      Workflow {wf.workflowId}
-                    </span>
-                    <Badge variant="green" size="sm" dot>{wf.status}</Badge>
-                  </div>
-                  <span className="font-mono text-xs text-[var(--text-muted)]">Started: {wf.startedAt}</span>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <span className="text-[11px] font-bold uppercase text-[var(--text-muted)]">
-                    Specialist Agent Tasks ({wf.tasks.length})
-                  </span>
-                  {wf.tasks.map((task) => (
-                    <div key={task.taskId} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Cpu className="w-3.5 h-3.5 text-[var(--brand-purple)]" />
-                          <span className="font-bold text-xs text-[var(--text-primary)]">
-                            {task.agentName} ({task.agentId})
-                          </span>
-                          <Badge variant="blue" size="sm">{task.status}</Badge>
-                        </div>
-                        <div className="flex items-center gap-2 text-[11px] font-mono">
-                          <span className="text-emerald-700 font-semibold">
-                            Conf: {(task.confidence * 100).toFixed(0)}%
-                          </span>
-                          <span className="text-[var(--text-muted)]">{task.createdAt}</span>
-                        </div>
-                      </div>
-                      <p className="text-xs text-[var(--text-secondary)]">{task.reasoningSummary}</p>
-                    </div>
-                  ))}
-                </div>
-              </Card>
-            ))
           )}
         </div>
       )}
 
-      {/* TAB 3: FULFILMENT & SHIPMENTS */}
-      {activeTab === 'fulfilment' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
-              <Calendar className="w-4 h-4 text-[var(--brand-purple)]" />
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                Order Fulfilment Schedules ({order.fulfilmentSchedules.length})
-              </h3>
+      {/* SECTION C: CONFIRMED — AFTER PRODUCTION PLAN (RAW MATERIAL + PRODUCTION + TRANSPORTATION) */}
+      {isProductionPlan && (
+        <div className="flex flex-col gap-6">
+          {canModify && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] pb-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                {PROD_STEPS.map((st) => (
+                  <Button
+                    key={st.id}
+                    variant={order.flowStage === st.id ? 'primary' : 'outline'}
+                    size="sm"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      runFlowAction(
+                        { action: 'UPDATE_STAGE', stage: st.id },
+                        `Status updated to ${st.label}`
+                      )
+                    }
+                  >
+                    {st.label.replace(/^\d+\.\s*/, '')}
+                  </Button>
+                ))}
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={actionBusy}
+                onClick={() =>
+                  runFlowAction(
+                    { action: 'SET_PLAN', fulfilmentPlan: 'FINISHED_GOODS' },
+                    'Switched plan to Finished Goods'
+                  )
+                }
+              >
+                Switch to Finished Goods Plan
+              </Button>
             </div>
-            {order.fulfilmentSchedules.length === 0 ? (
-              <span className="text-xs text-[var(--text-muted)]">No partial fulfilment schedules generated yet.</span>
+          )}
+
+          {/* 1. Raw Material & Supplier Status */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
+              <Boxes className="w-4 h-4 text-[var(--brand-orange)]" />
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Raw Material &amp; Supplier Status
+              </h2>
+            </div>
+            {order.inventoryGate.shortages.length === 0 ? (
+              <div className="py-2 text-xs text-[var(--text-secondary)]">
+                Raw materials available / cleared for production.
+              </div>
             ) : (
-              order.fulfilmentSchedules.map((f) => (
-                <div key={f.scheduleId} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] text-xs flex items-center justify-between">
-                  <div>
-                    <div className="font-bold text-[var(--brand-purple)]">{f.scheduleId}</div>
-                    <div className="text-[var(--text-secondary)]">
-                      Qty: <strong>{f.plannedQuantity.toLocaleString()}</strong> &bull; Approved Date: <strong>{f.approvedDate}</strong>
-                    </div>
-                  </div>
-                  <Badge variant="green" size="sm">{f.status}</Badge>
-                </div>
-              ))
-            )}
-          </Card>
-
-          <Card className="flex flex-col gap-3">
-            <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
-              <Truck className="w-4 h-4 text-[var(--brand-blue)]" />
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                Outbound Shipments & POD ({order.shipments.length})
-              </h3>
-            </div>
-            {order.shipments.length === 0 ? (
-              <span className="text-xs text-[var(--text-muted)]">No outbound shipments dispatched yet.</span>
-            ) : (
-              order.shipments.map((s) => (
-                <div key={s.shipmentId} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] text-xs flex flex-col gap-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[var(--brand-purple)]">{s.shipmentId} — {s.carrierName}</span>
-                    <Badge variant="green" size="sm">{s.podStatus}</Badge>
-                  </div>
-                  <div className="text-[var(--text-secondary)] font-mono">
-                    Vehicle: {s.vehicleNo} &bull; EWB: {s.eWayBillNo || 'N/A'}
-                  </div>
-                  {s.signedBy && <div className="text-[11px] text-[var(--text-muted)]">POD Signed By: {s.signedBy}</div>}
-                </div>
-              ))
-            )}
-          </Card>
-        </div>
-      )}
-
-      {/* TAB 4: COMMITMENT & APPROVALS */}
-      {activeTab === 'commitment' && (
-        <Card className="flex flex-col gap-4">
-          <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-3">
-            <div className="flex items-center gap-2">
-              <FileCheck className="w-4 h-4 text-[var(--brand-purple)]" />
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                Delivery Commitment Gate & Audited Approvals
-              </h3>
-            </div>
-            {!canApproveCommitment && (
-              <span className="text-xs text-[var(--text-muted)] flex items-center gap-1">
-                <Lock className="w-3.5 h-3.5" /> Read-Only (Requires Order Commitment Approver)
-              </span>
-            )}
-          </div>
-
-          {order.approvals.length === 0 ? (
-            <span className="text-xs text-[var(--text-muted)]">No approval records linked to this order.</span>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {order.approvals.map((app) => (
-                <div key={app.approvalId} className="p-4 rounded-xl border border-[var(--border-line)] bg-[var(--kg-bg-2)] flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex flex-col gap-1 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-[var(--text-primary)]">{app.approvalId}</span>
-                      <Badge variant={app.status === 'approved' ? 'green' : app.status === 'pending' ? 'orange' : 'neutral'} size="sm">
-                        {app.status.toUpperCase()} ({app.approvalLevel})
+              <div className="divide-y divide-[var(--border-line)] border-b border-[var(--border-line)]">
+                {order.inventoryGate.shortages.map((sh) => (
+                  <div key={sh.impactId} className="py-2 flex items-center justify-between text-xs">
+                    <span className="font-semibold text-[var(--text-primary)]">{sh.materialName}</span>
+                    <div className="flex items-center gap-4 font-mono">
+                      <span className="text-rose-700 font-bold">Short: {sh.qtyShort.toLocaleString()}</span>
+                      <span className="text-[var(--text-muted)]">Need by: {sh.needBy}</span>
+                      <Badge variant={sh.status === 'open' ? 'orange' : 'green'} size="sm">
+                        {sh.status}
                       </Badge>
                     </div>
-                    <span className="text-[var(--text-secondary)]">
-                      Type: <strong>{app.subjectType}</strong> &bull; Reason: {app.decisionReason || 'Awaiting human review'}
-                    </span>
-                    <span className="text-[11px] font-mono text-[var(--text-muted)]">
-                      Requested: {app.requestedAt} {app.responseAt ? `• Responded: ${app.responseAt}` : ''}
-                    </span>
                   </div>
+                ))}
+              </div>
+            )}
+          </div>
 
-                  {app.status === 'pending' && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      loading={actionBusy}
-                      disabled={!canApproveCommitment}
-                      icon={<CheckCircle2 className="w-3.5 h-3.5" />}
-                      onClick={() => handleApprovePendingCommitment(app.approvalId, app.version)}
-                    >
-                      Approve Commitment
-                    </Button>
-                  )}
-                </div>
-              ))}
+          {/* 2. Production Status */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
+              <Factory className="w-4 h-4 text-[var(--brand-purple)]" />
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Production Work Orders ({order.productionWorkOrders.length})
+              </h2>
             </div>
-          )}
-        </Card>
+            {order.productionWorkOrders.length === 0 ? (
+              <div className="py-2 text-xs text-[var(--text-secondary)]">
+                No production work order started yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-line)] border-b border-[var(--border-line)]">
+                {order.productionWorkOrders.map((pwo) => (
+                  <div key={pwo.pwoId} className="py-2 flex flex-wrap items-center justify-between gap-4 text-xs">
+                    <div className="flex items-center gap-3">
+                      <span className="font-mono font-bold text-[var(--brand-purple)]">{pwo.pwoId}</span>
+                      <span className="font-mono text-[var(--text-muted)]">{pwo.bomId}</span>
+                    </div>
+                    <div className="flex items-center gap-4 font-mono">
+                      <span>{pwo.quantity.toLocaleString()} units</span>
+                      <span className="text-[var(--text-muted)]">Target: {pwo.targetDate}</span>
+                      <Badge variant={pwo.status === 'completed' ? 'green' : 'purple'} size="sm">
+                        {pwo.status}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Transportation Status */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2">
+              <Truck className="w-4 h-4 text-[var(--brand-blue)]" />
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Transportation Status ({order.shipments.length})
+              </h2>
+            </div>
+            {order.shipments.length === 0 ? (
+              <div className="py-2 text-xs text-[var(--text-secondary)]">
+                Pending dispatch after production completion.
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-line)] border-b border-[var(--border-line)]">
+                {order.shipments.map((s) => (
+                  <div key={s.shipmentId} className="py-2 flex flex-wrap items-center justify-between gap-4 text-xs">
+                    <span className="font-mono font-bold text-[var(--brand-purple)]">
+                      {s.shipmentId} — {s.carrierName}
+                    </span>
+                    <div className="flex items-center gap-4 font-mono">
+                      <span>{s.vehicleNo || '—'}</span>
+                      <span>ETA: {s.eta || '—'}</span>
+                      <Badge variant={s.podStatus === 'VERIFIED' ? 'green' : 'blue'} size="sm">
+                        {s.status} ({s.podStatus})
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

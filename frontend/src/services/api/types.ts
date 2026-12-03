@@ -7,6 +7,10 @@ export interface PaginationMeta {
 
 export interface PaginatedResponse<T> {
   items: T[];
+  counts?: {
+    notConfirmed: number;
+    confirmed: number;
+  };
   pagination: PaginationMeta;
 }
 
@@ -71,6 +75,12 @@ export interface OrderSummaryDto {
   promisedDate: string | null;
   feasibilityStatus: string;
   status: string;
+  intakeChannel?: 'email' | 'manual' | 'excel';
+  orderCategory?: 'not_confirmed' | 'confirmed';
+  fulfilmentPlan?: 'FINISHED_GOODS' | 'PRODUCTION';
+  flowStage?: string;
+  estimatedCost?: number;
+  estimatedCompletionDate?: string;
   currency: string;
   totalAmount: number;
   totalUnits: number;
@@ -328,6 +338,127 @@ export interface InventorySummaryDto {
     safetyStock: number;
   };
   currentNetAvailable: number;
+}
+
+export interface FinishedGoodStockDto {
+  productId: string;
+  sku: string;
+  name: string;
+  warehouseId: string;
+  zone: string;
+  readyUnits: number;
+  inProductionUnits: number;
+  committedUnits: number;
+  dispatchedUnits: number;
+  unitPrice: number;
+  status: 'READY' | 'LOW_STOCK' | 'BUILD_NEEDED' | 'NO_STOCK';
+}
+
+export interface RawMaterialStockDto extends InventorySummaryDto {
+  warehouseId: string;
+  locations: string[];
+  qcHoldAndBlocked: number;
+  stockStatus: 'DEFICIT' | 'BELOW_REORDER' | 'QC_HOLD' | 'HEALTHY';
+}
+
+export interface InventoryOverviewDto {
+  plantId: string;
+  finishedGoodsWarehouse: string;
+  rawMaterialWarehouse: string;
+  storageLocations?: Array<{
+    locationId: string;
+    warehouseId: string;
+    zone: string;
+    bin: string;
+  }>;
+  totals: {
+    finishedGoodsSkus: number;
+    finishedGoodsReadyUnits: number;
+    finishedGoodsInProduction: number;
+    finishedGoodsCommitted: number;
+    rawMaterialCount: number;
+    rawMaterialOnHandUnits: number;
+    rawMaterialNetAvailableUnits: number;
+    rawMaterialQcHoldUnits: number;
+    rawMaterialLowCount: number;
+    openShortagesCount: number;
+    pendingTransfersCount: number;
+    pendingQcCount: number;
+  };
+  finishedGoods: FinishedGoodStockDto[];
+  rawMaterials: RawMaterialStockDto[];
+  workflow: {
+    receivingGrns: Array<{
+      id: string;
+      grnNumber: string;
+      poNumber: string;
+      supplierName: string;
+      receivedAt: string;
+      receivedQty: number;
+      status: string;
+      qmsDisposition: string;
+      quarantineReleased: boolean;
+    }>;
+    activeWorkOrders: Array<{
+      pwoId: string;
+      orderId: string;
+      productId: string;
+      productName: string;
+      quantity: number;
+      status: string;
+      targetDate: string;
+    }>;
+    qcHeldMaterials: RawMaterialStockDto[];
+    cycleCounts: Array<{
+      countId: string;
+      materialId: string;
+      materialName: string;
+      locationId: string;
+      systemQty: number;
+      countedQty: number;
+      varianceQty: number;
+      countDate: string;
+      countedBy: string;
+    }>;
+    shortages: ShortageDto[];
+    replenishments: Array<{
+      proposalId: string;
+      materialId: string;
+      materialName: string;
+      qtyNeeded: number;
+      rationale: string;
+      status: string;
+      createdAt: string;
+    }>;
+    reservations: Array<{
+      reservationId: string;
+      orderId: string;
+      bomId: string;
+      quantity: number;
+      reservationType: string;
+      expiresAt: string;
+    }>;
+    transfers: Array<{
+      transfer_id: string;
+      material_id: string;
+      materialName: string;
+      from_plant: string;
+      to_plant: string;
+      quantity: number;
+      status: string;
+      created_at: string;
+    }>;
+    movements: Array<{
+      movement_id: string;
+      material_id: string;
+      materialName: string;
+      location_id: string;
+      movement_type: string;
+      quantity: string;
+      reference: string;
+      created_at: string;
+    }>;
+  };
 }
 
 export interface ShortageDto {
