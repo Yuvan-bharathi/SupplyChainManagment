@@ -13,7 +13,7 @@
 | 2B.3 | Live OIDC provider integration | **Completed** |
 | 2C | Frontend authentication integration | **Completed** |
 | 2D | End-to-end authentication validation | **Completed** |
-| 2E | Production deployment | **Not started** |
+| 2E | Production deployment | **Paused** (deferred to deployment) |
 
 ---
 

@@ -78,7 +78,8 @@ def test_all_mutation_endpoints_and_business_rules(tmp_path: Path) -> None:
 
         val_res = client.post(f"/api/v1/orders/{order_id}/validate", headers=p01_ord)
         assert val_res.status_code == 200
-        assert val_res.json()["data"]["status"] == "confirmed"
+        assert val_res.json()["data"]["feasibilityStatus"] == "shortage"
+        assert val_res.json()["data"]["status"] == "received"
         assert val_res.json()["data"]["financeGate"]["status"] == "PASS"
         assert val_res.json()["data"]["version"] == 2
 
@@ -125,7 +126,7 @@ def test_all_mutation_endpoints_and_business_rules(tmp_path: Path) -> None:
         assert dup_awd.status_code == 409
         assert dup_awd.json()["error"]["code"] == "RFQ_ALREADY_AWARDED"
 
-        po_app = client.post(f"/api/v1/procurement/purchase-orders/{po_id}/approve", headers=p01_buy)
+        po_app = client.post(f"/api/v1/procurement/purchase-orders/{po_id}/approve", headers=p01_adm)
         assert po_app.status_code == 200
         assert po_app.json()["data"]["status"] == "approved"
 
@@ -558,7 +559,8 @@ def test_mutation_restart_persistence_and_ts_contract_parity(tmp_path: Path) -> 
             headers=p01_admin,
             json={"rfqId": rfq_id, "quoteId": quote_id, "reason": "Persist award"},
         ).json()["data"]["poId"]
-        assert client_a.post(f"/api/v1/procurement/purchase-orders/{po_id}/approve", headers=p01_admin).status_code == 200
+        p01_po_approver = {**p01_admin, "X-Dev-User-Id": "USR-003"}
+        assert client_a.post(f"/api/v1/procurement/purchase-orders/{po_id}/approve", headers=p01_po_approver).status_code == 200
 
         grn_id = client_a.post(
             "/api/v1/inbound/receipts",
@@ -611,7 +613,9 @@ def test_mutation_restart_persistence_and_ts_contract_parity(tmp_path: Path) -> 
         reloaded_ord = client_b.get(f"/api/v1/orders/{order_id}", headers=p01_admin)
         assert reloaded_ord.status_code == 200
         assert reloaded_ord.json()["data"]["customerPoNo"] == "PY-PERSIST-777"
-        assert reloaded_ord.json()["data"]["status"] == "confirmed"
+        assert reloaded_ord.json()["data"]["feasibilityStatus"] == "shortage"
+        assert reloaded_ord.json()["data"]["status"] == "received"
+        assert len(reloaded_ord.json()["data"]["feasibilityPlans"]) >= 1
         assert reloaded_ord.json()["data"]["version"] == 2
 
         rfq_b = next(

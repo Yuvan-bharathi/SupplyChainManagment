@@ -390,6 +390,12 @@ def get_analytics_overview(deps: ScopedDeps = Depends(get_scoped_deps)):
     return {"ok": True, "data": deps.service.get_analytics_overview(deps.plant_id, deps.ctx)}
 
 
+@router.get("/analytics/reconciliation")
+def get_analytics_reconciliation(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "analytics.view")
+    return {"ok": True, "data": deps.service.get_reconciliation_report(deps.plant_id, deps.ctx)}
+
+
 @router.get("/suppliers")
 def get_suppliers(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "supplier.view")

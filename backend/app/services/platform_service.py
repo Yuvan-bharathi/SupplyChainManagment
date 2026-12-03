@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+import hashlib
 import json
 import math
+import threading
 import time
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.data.csv_parser import CsvRow
 from app.data.data_store import RelationalDataStore, StoreTransaction, TransactionActor
@@ -63,6 +66,20 @@ class PlatformService:
 
     def __init__(self, store: RelationalDataStore) -> None:
         self.store = store
+        self._locks_guard = threading.Lock()
+        self._entity_locks: Dict[str, threading.Lock] = {}
+        self._rfq_material_hints: Dict[str, Tuple[str, float]] = {}
+        self._approval_requesters: Dict[str, str] = {}
+
+    @contextmanager
+    def _entity_lock(self, key: str) -> Iterator[None]:
+        with self._locks_guard:
+            lock = self._entity_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._entity_locks[key] = lock
+        with lock:
+            yield
 
     def _filter_scope(
         self,
@@ -174,7 +191,7 @@ class PlatformService:
             1 for o in fulfilled_orders if (o.get("promised_date") or "") <= (o.get("requested_date") or "")
         )
         otd_pct = (
-            round((on_time_count / len(fulfilled_orders)) * 100.0, 1) if fulfilled_orders else 98.4
+            round((on_time_count / len(fulfilled_orders)) * 100.0, 1) if fulfilled_orders else 0.0
         )
 
         work_centers = self._filter_scope(self.store.get_table("work_centers"), plant_id, ctx)
@@ -203,7 +220,7 @@ class PlatformService:
             util_pct = (
                 min(100, round((total_planned / total_avail) * 100))
                 if total_avail > 0
-                else (82 if pid == "P01" else 64)
+                else 0
             )
             plant_capacity.append(
                 {
@@ -409,12 +426,14 @@ class PlatformService:
             for bi in self.store.bom_items_by_bom_id.get(it.get("bom_id", ""), []):
                 mat = self.store.materials_by_id.get(bi.get("material_id", ""))
                 qty_raw = bi.get("quantity") or bi.get("quantity_per_unit") or bi.get("qty_per_unit") or "1"
+                scrap_val = _num_out(bi.get("scrap_factor"), 0.0)
                 bom_items.append(
                     {
                         "materialId": bi.get("material_id", ""),
                         "materialCode": (mat.get("code") if mat else None) or bi.get("material_id", ""),
                         "materialName": (mat.get("name") if mat else None) or bi.get("material_id", ""),
                         "qtyPerUnit": _num_out(qty_raw, 1.0),
+                        "scrapFactor": scrap_val,
                         "uom": (mat.get("unit_of_measure") if mat else None) or "PC",
                     }
                 )
@@ -1138,13 +1157,27 @@ class PlatformService:
         sorted_rows = sorted(rows, key=lambda a: a.get("requested_at", ""), reverse=True)
         sorted_rows.sort(key=lambda a: 0 if a.get("status") == "pending" else 1)
 
+        now_str = self._now_str()
+        sla_by_type = {
+            s.get("task_type"): s
+            for s in self.store.get_table("sla_policies")
+            if not ctx or not ctx.tenant_id or s.get("tenant_id") == ctx.tenant_id
+        }
+
         total = len(sorted_rows)
         offset = (page - 1) * limit
         items = []
         for a in sorted_rows[offset : offset + limit]:
-            steps = self.store.approval_steps_by_approval_id.get(a["approval_id"], [])
+            steps = sorted(
+                self.store.approval_steps_by_approval_id.get(a["approval_id"], []),
+                key=lambda s: int(s.get("sequence") or 1),
+            )
+            active_step = next((s for s in steps if s.get("status") == "pending"), steps[-1] if steps else None)
             usr = self.store.users_by_id.get(a.get("approver_user_id", ""))
             subj_type = a.get("subject_type", "")
+            due_at = a.get("due_at", "")
+            is_overdue = bool(a.get("status") == "pending" and due_at and due_at < now_str)
+            sla = sla_by_type.get(subj_type)
             items.append(
                 {
                     "id": a["approval_id"],
@@ -1158,14 +1191,17 @@ class PlatformService:
                     "assignedUserId": a.get("approver_user_id", ""),
                     "assignedUserName": (usr.get("name") if usr else None) or a.get("approver_user_id", ""),
                     "assignedRole": (
-                        steps[0].get("approver_role")
-                        if steps
+                        active_step.get("approver_role")
+                        if active_step
                         else ((usr.get("role") if usr else None) or "Order Commitment Approver")
                     ),
                     "reason": a.get("decision_reason") or None,
                     "requestedAt": a.get("requested_at", ""),
                     "responseAt": a.get("response_at") or None,
-                    "dueAt": a.get("due_at", ""),
+                    "dueAt": due_at,
+                    "escalatedAt": a.get("escalated_at") or None,
+                    "isOverdue": is_overdue,
+                    "escalationRole": (sla.get("escalation_role") if sla else None),
                     "plantId": a.get("plant_id", ""),
                     "version": self.store.get_version(f"approval:{a['approval_id']}"),
                     "steps": steps,
@@ -1193,6 +1229,14 @@ class PlatformService:
         grns = self._filter_scope(self.store.get_table("goods_receipt_notes"), plant_id, ctx)
         sorted_rows = sorted(grns, key=lambda g: g.get("arrival_date", ""), reverse=True)
         sorted_rows.sort(key=lambda g: 0 if g.get("status") == "partially_accepted" else 1)
+
+        released_grn_ids = {
+            m.get("reference")
+            for m in self.store.get_table("inventory_movements")
+            if m.get("movement_type") == "QMS_RELEASE_TO_USABLE"
+            and (not ctx or not ctx.tenant_id or m.get("tenant_id") == ctx.tenant_id)
+            and m.get("reference")
+        }
 
         total = len(sorted_rows)
         offset = (page - 1) * limit
@@ -1228,7 +1272,7 @@ class PlatformService:
                     "discrepancyQty": int(rejected_qty) if float(rejected_qty).is_integer() else rejected_qty,
                     "status": g.get("status", ""),
                     "qmsDisposition": qms_disposition,
-                    "quarantineReleased": g.get("status") == "accepted" and has_conditional,
+                    "quarantineReleased": g["grn_id"] in released_grn_ids,
                 }
             )
 
@@ -1282,7 +1326,7 @@ class PlatformService:
                     "vehicleNo": s.get("vehicle_no", ""),
                     "packagesCount": len(pkgs),
                     "totalUnits": int(total_units) if float(total_units).is_integer() else total_units,
-                    "truckBookingApproved": True,
+                    "truckBookingApproved": self._is_shipment_booking_approved(s),
                     "eWayBillNumber": ewb.get("ewb_no") if ewb else "Pending",
                     "status": s.get("status", ""),
                     "podStatus": (
@@ -1336,6 +1380,7 @@ class PlatformService:
             "dispatchDate": s.get("dispatch_date", ""),
             "eta": s.get("eta", ""),
             "status": s.get("status", ""),
+            "truckBookingApproved": self._is_shipment_booking_approved(s),
             "eWayBillNumber": ewb.get("ewb_no") if ewb else "Pending",
             "packages": pkgs,
             "trackingEvents": tracking,
@@ -1749,6 +1794,20 @@ class PlatformService:
             )
         return out
 
+    def _currency_rate_to_inr(self, currency_code: str, tenant_id: Optional[str] = None) -> float:
+        code = str(currency_code or "INR").strip().upper()
+        if code == "INR":
+            return 1.0
+        for c in self.store.get_table("currencies"):
+            if tenant_id and c.get("tenant_id") and c.get("tenant_id") != tenant_id:
+                continue
+            if str(c.get("currency_code") or "").strip().upper() == code:
+                rate = _num(c.get("rate_to_inr"), 0.0)
+                if rate > 0:
+                    return rate
+        defaults = {"USD": 84.6, "EUR": 91.4, "CNY": 11.7}
+        return defaults.get(code, 1.0)
+
     def get_analytics_overview(
         self,
         plant_id: Optional[str],
@@ -1758,16 +1817,43 @@ class PlatformService:
         shortages = self._filter_scope(self.store.get_table("shortage_alerts"), plant_id, ctx)
         shipments = self._filter_scope(self.store.get_table("shipments"), plant_id, ctx)
         pods = self._filter_scope(self.store.get_table("proof_of_delivery"), plant_id, ctx)
+        pos = self._filter_scope(self.store.get_table("purchase_orders"), plant_id, ctx)
+        grns = self._filter_scope(self.store.get_table("goods_receipt_notes"), plant_id, ctx)
+        budgets = self._filter_scope(self.store.get_table("financial_budgets"), plant_id, ctx)
+        cycle_counts = self._filter_scope(self.store.get_table("cycle_counts"), plant_id, ctx)
         llm_calls = self._filter_scope(self.store.get_table("llm_calls"), plant_id, ctx)
         grounding = self._filter_scope(self.store.get_table("grounding_checks"), plant_id, ctx)
         suppliers = self.get_suppliers(ctx)
+        tenant_id = ctx.tenant_id if ctx else None
 
         orders_by_status: Dict[str, int] = {}
         for o in orders:
             k = (o.get("status") or "").lower()
             orders_by_status[k] = orders_by_status.get(k, 0) + 1
 
-        open_shortages = sum(1 for s in shortages if s.get("status") == "open")
+        open_shortage_rows = [s for s in shortages if s.get("status") == "open"]
+        open_shortages = len(open_shortage_rows)
+        exposure_orders: set[str] = set()
+        estimated_risk_inr = 0.0
+        for s in open_shortage_rows:
+            if s.get("order_id"):
+                exposure_orders.add(s["order_id"])
+            else:
+                impacts = self.store.shortage_impacts_by_alert_id.get(s["alert_id"], [])
+                for imp in impacts:
+                    if imp.get("customer_order_id"):
+                        exposure_orders.add(imp["customer_order_id"])
+                if not impacts:
+                    mat = self.store.materials_by_id.get(s.get("material_id", ""))
+                    estimated_risk_inr += _num(s.get("qty_short")) * _num(
+                        mat.get("standard_cost") if mat else "0", 0.0
+                    )
+        for oid in exposure_orders:
+            ord_row = self.store.orders_by_id.get(oid)
+            if ord_row:
+                estimated_risk_inr += _num(ord_row.get("total_amount"))
+
+        usd_to_inr = self._currency_rate_to_inr("USD", tenant_id)
         total_cost_usd = sum(_num(c.get("cost_usd")) for c in llm_calls)
         avg_latency_ms = (
             round(sum(_num(c.get("latency_ms")) for c in llm_calls) / len(llm_calls))
@@ -1783,6 +1869,26 @@ class PlatformService:
             _num(c.get("input_tokens")) + _num(c.get("output_tokens")) for c in llm_calls
         )
 
+        open_pos = [p for p in pos if str(p.get("status") or "").lower() not in ("closed", "cancelled", "rejected")]
+        total_po_value_inr = sum(
+            _num(p.get("total_cost")) * self._currency_rate_to_inr(str(p.get("currency_code") or "INR"), tenant_id)
+            for p in pos
+        )
+
+        total_budget_inr = sum(_num(b.get("amount")) for b in budgets)
+        total_spent_inr = sum(_num(b.get("spent")) for b in budgets)
+        total_balance_inr = sum(_num(b.get("balance")) for b in budgets)
+
+        cc_variances = [c for c in cycle_counts if abs(_num(c.get("variance_qty"))) > 1e-6]
+        cc_unadjusted = [c for c in cc_variances if not str(c.get("adjustment_movement_id") or "").strip()]
+        cc_net_var = sum(_num(c.get("variance_qty")) for c in cycle_counts)
+
+        eligible_pod_shipments = [
+            s for s in shipments
+            if str(s.get("status") or "").lower() not in ("cancelled", "rejected")
+        ]
+        pod_shipment_ids = {p.get("shipment_id") for p in pods if p.get("shipment_id")}
+
         return {
             "plantId": plant_id or "ALL",
             "orders": {
@@ -1792,7 +1898,7 @@ class PlatformService:
             "inventory": {
                 "totalShortageAlerts": len(shortages),
                 "openShortages": open_shortages,
-                "estimatedRiskInr": open_shortages * 1450000,
+                "estimatedRiskInr": round(estimated_risk_inr, 2),
             },
             "suppliers": {
                 "total": len(suppliers),
@@ -1808,17 +1914,572 @@ class PlatformService:
             },
             "logistics": {
                 "totalShipments": len(shipments),
+                "pendingBooking": sum(1 for s in shipments if s.get("status") in ("planned", "pending_booking")),
+                "booked": sum(1 for s in shipments if s.get("status") == "booked"),
                 "inTransit": sum(1 for s in shipments if s.get("status") == "in_transit"),
                 "delivered": sum(1 for s in shipments if s.get("status") == "delivered"),
+                "failedDelivery": sum(1 for s in shipments if s.get("status") == "failed_delivery"),
+                "podDisputed": sum(1 for s in shipments if s.get("status") == "pod_disputed"),
+                "cancelled": sum(1 for s in shipments if s.get("status") == "cancelled"),
+                "rejected": sum(1 for s in shipments if s.get("status") == "rejected"),
                 "podsVerified": sum(1 for p in pods if p.get("discrepancy_status") == "none"),
                 "podsDisputed": sum(1 for p in pods if p.get("discrepancy_status") != "none"),
+                "podsPending": sum(
+                    1 for s in eligible_pod_shipments if s.get("shipment_id") not in pod_shipment_ids
+                ),
+            },
+            "procurement": {
+                "totalPos": len(pos),
+                "openPos": len(open_pos),
+                "totalPoValueInr": round(total_po_value_inr, 2),
+                "totalGrns": len(grns),
+            },
+            "budgets": {
+                "totalBudgetInr": round(total_budget_inr, 2),
+                "totalSpentInr": round(total_spent_inr, 2),
+                "totalBalanceInr": round(total_balance_inr, 2),
+                "utilizationPct": round((total_spent_inr / total_budget_inr) * 100.0, 1) if total_budget_inr > 0 else 0.0,
+            },
+            "cycleCounts": {
+                "totalCounts": len(cycle_counts),
+                "varianceCount": len(cc_variances),
+                "unadjustedVarianceCount": len(cc_unadjusted),
+                "netVarianceQty": round(cc_net_var, 3),
             },
             "agents": {
                 "totalLlmCalls": len(llm_calls),
                 "totalTokens": int(total_tokens) if float(total_tokens).is_integer() else total_tokens,
-                "totalCostInr": round(total_cost_usd * 84.0, 2),
+                "totalCostInr": round(total_cost_usd * usd_to_inr, 2),
                 "avgLatencyMs": avg_latency_ms,
                 "groundingPassedPct": grounding_passed_pct,
+            },
+        }
+
+    def get_reconciliation_report(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, Any]:
+        """Read-only cross-domain reconciliation across inventory, in-transit, reservations, PO/GRN, shipments/POD, and budgets."""
+        stock_rows = self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+        movement_rows = self._filter_scope(self.store.get_table("inventory_movements"), plant_id, ctx)
+        transfer_rows = [
+            tr
+            for tr in self.store.get_table("transfer_proposals")
+            if (not ctx or not ctx.tenant_id or tr.get("tenant_id") == ctx.tenant_id)
+            and (
+                not plant_id
+                or tr.get("from_plant") == plant_id
+                or tr.get("to_plant") == plant_id
+            )
+        ]
+        reservation_rows = self._filter_scope(self.store.get_table("stock_reservations"), plant_id, ctx)
+        po_rows = self._filter_scope(self.store.get_table("purchase_orders"), plant_id, ctx)
+        grn_line_rows = self._filter_scope(self.store.get_table("grn_lines"), plant_id, ctx)
+        order_rows = self._filter_scope(self.store.get_table("customer_orders"), plant_id, ctx)
+        shipment_rows = self._filter_scope(self.store.get_table("shipments"), plant_id, ctx)
+        cycle_count_rows = self._filter_scope(self.store.get_table("cycle_counts"), plant_id, ctx)
+        budget_rows = self._filter_scope(self.store.get_table("financial_budgets"), plant_id, ctx)
+
+        # 1a. Physical inventory stock vs movement ledger by (plant_id, material_id, location_id)
+        # Physical buckets = on_hand + qc_hold + blocked + damaged_rejected (excludes in_transit).
+        # Bucket-neutral internal reclassifications (QMS_RELEASE_TO_USABLE) and in_transit-only
+        # movements (transfer_cancel_out) contribute 0 to net physical stock.
+        physical_inflow_types = {
+            "opening",
+            "receipt",
+            "grn_receipt_usable",
+            "grn_receipt_quarantine",
+            "grn_receipt_rejected",
+            "transfer_in",
+            "transfer_damaged",
+            "transfer_cancel_return",
+        }
+        physical_outflow_types = {"issue", "transfer_out"}
+        physical_neutral_types = {"qms_release_to_usable", "transfer_cancel_out"}
+
+        stock_by_key: Dict[Tuple[str, str, str], float] = {}
+        for s in stock_rows:
+            key = (str(s.get("plant_id") or ""), str(s.get("material_id") or ""), str(s.get("location_id") or ""))
+            physical = (
+                _num(s.get("on_hand"))
+                + _num(s.get("qc_hold"))
+                + _num(s.get("blocked"))
+                + _num(s.get("damaged_rejected"))
+            )
+            stock_by_key[key] = stock_by_key.get(key, 0.0) + physical
+
+        ledger_by_key: Dict[Tuple[str, str, str], float] = {}
+        unsupported_by_key: Dict[Tuple[str, str, str], List[str]] = {}
+        for m in movement_rows:
+            key = (str(m.get("plant_id") or ""), str(m.get("material_id") or ""), str(m.get("location_id") or ""))
+            mtype = str(m.get("movement_type") or "").strip().lower()
+            qty = _num(m.get("quantity"))
+            if mtype in physical_inflow_types:
+                delta = abs(qty)
+            elif mtype in physical_outflow_types:
+                delta = -abs(qty)
+            elif mtype == "adjustment":
+                delta = qty
+            elif mtype in physical_neutral_types:
+                delta = 0.0
+            else:
+                unsupported_by_key.setdefault(key, []).append(mtype or "unknown")
+                continue
+            ledger_by_key[key] = ledger_by_key.get(key, 0.0) + delta
+
+        all_inv_keys = sorted(set(stock_by_key.keys()) | set(ledger_by_key.keys()) | set(unsupported_by_key.keys()))
+        inv_variances: List[Dict[str, Any]] = []
+        inv_unverifiable: List[Dict[str, Any]] = []
+        inv_reconciled = 0
+        for key in all_inv_keys:
+            sqty = stock_by_key.get(key, 0.0)
+            lqty = ledger_by_key.get(key, 0.0)
+            diff = round(sqty - lqty, 4)
+            if key in unsupported_by_key:
+                inv_unverifiable.append(
+                    {
+                        "plantId": key[0],
+                        "materialId": key[1],
+                        "locationId": key[2],
+                        "status": "unverifiable",
+                        "stockQty": round(sqty, 4),
+                        "ledgerNetQty": round(lqty, 4),
+                        "unsupportedMovementTypes": sorted(set(unsupported_by_key[key])),
+                    }
+                )
+            elif abs(diff) > 1e-3:
+                inv_variances.append(
+                    {
+                        "plantId": key[0],
+                        "materialId": key[1],
+                        "locationId": key[2],
+                        "status": "variance",
+                        "stockQty": round(sqty, 4),
+                        "ledgerNetQty": round(lqty, 4),
+                        "varianceQty": diff,
+                    }
+                )
+            else:
+                inv_reconciled += 1
+
+        # 1b. Separate in_transit reconciliation: inventory_stock.in_transit vs active transfer_proposals
+        # Recipient in_transit increases on dispatch_transfer and decreases on receive_transfer / cancel_transfer.
+        in_transit_stock_by_pm: Dict[Tuple[str, str], float] = {}
+        for s in stock_rows:
+            pm = (str(s.get("plant_id") or ""), str(s.get("material_id") or ""))
+            in_transit_stock_by_pm[pm] = in_transit_stock_by_pm.get(pm, 0.0) + _num(s.get("in_transit"))
+
+        received_by_transfer: Dict[str, float] = {}
+        for m in movement_rows:
+            mtype = str(m.get("movement_type") or "").strip().lower()
+            ref = str(m.get("reference") or "")
+            if ref and mtype in ("transfer_in", "transfer_damaged"):
+                received_by_transfer[ref] = received_by_transfer.get(ref, 0.0) + abs(_num(m.get("quantity")))
+
+        expected_in_transit_by_pm: Dict[Tuple[str, str], float] = {}
+        for tr in transfer_rows:
+            tr_status = str(tr.get("status") or "").strip().lower()
+            if tr_status not in ("in_transit", "partially_received"):
+                continue
+            to_plant = str(tr.get("to_plant") or "")
+            if plant_id and to_plant != plant_id:
+                continue
+            mat_id = str(tr.get("material_id") or "")
+            dispatched = _num(tr.get("quantity"))
+            received = received_by_transfer.get(tr["transfer_id"], 0.0)
+            outstanding = max(0.0, dispatched - received)
+            pm = (to_plant, mat_id)
+            expected_in_transit_by_pm[pm] = expected_in_transit_by_pm.get(pm, 0.0) + outstanding
+
+        in_transit_reconciled = 0
+        in_transit_variances: List[Dict[str, Any]] = []
+        in_transit_unverifiable: List[Dict[str, Any]] = []
+        for pm in sorted(set(in_transit_stock_by_pm.keys()) | set(expected_in_transit_by_pm.keys())):
+            s_it = in_transit_stock_by_pm.get(pm, 0.0)
+            e_it = expected_in_transit_by_pm.get(pm, 0.0)
+            diff = round(s_it - e_it, 4)
+            if abs(diff) <= 1e-3:
+                in_transit_reconciled += 1
+            elif e_it <= 1e-6 and s_it > 1e-3:
+                # Seeded baseline in_transit with no active transfer_proposals record
+                in_transit_unverifiable.append(
+                    {
+                        "plantId": pm[0],
+                        "materialId": pm[1],
+                        "status": "unverifiable",
+                        "stockInTransitQty": round(s_it, 4),
+                        "expectedTransferInTransitQty": 0.0,
+                        "reason": "Stock in_transit present without active transfer_proposals record",
+                    }
+                )
+            else:
+                in_transit_variances.append(
+                    {
+                        "plantId": pm[0],
+                        "materialId": pm[1],
+                        "status": "variance",
+                        "stockInTransitQty": round(s_it, 4),
+                        "expectedTransferInTransitQty": round(e_it, 4),
+                        "varianceQty": diff,
+                    }
+                )
+
+        # 2. Stock reservations vs inventory_stock.reserved
+        # Only active "hard" reservations consume inventory_stock.reserved.
+        # "soft" reservations are planning commitments and are reported separately.
+        hard_res_sum_by_stock: Dict[str, float] = {}
+        soft_res_sum_by_stock: Dict[str, float] = {}
+        soft_res_count = 0
+        total_hard_reserved_qty = 0.0
+        total_soft_reserved_qty = 0.0
+        for r in reservation_rows:
+            if str(r.get("status") or "").strip().lower() in ("cancelled", "released"):
+                continue
+            sid = str(r.get("stock_id") or "")
+            qty = _num(r.get("quantity"))
+            rtype = str(r.get("reservation_type") or "").strip().lower()
+            if rtype == "hard":
+                total_hard_reserved_qty += qty
+                if sid:
+                    hard_res_sum_by_stock[sid] = hard_res_sum_by_stock.get(sid, 0.0) + qty
+            else:
+                soft_res_count += 1
+                total_soft_reserved_qty += qty
+                if sid:
+                    soft_res_sum_by_stock[sid] = soft_res_sum_by_stock.get(sid, 0.0) + qty
+
+        stock_by_id = {str(s.get("stock_id") or ""): s for s in stock_rows if s.get("stock_id")}
+        res_mismatches: List[Dict[str, Any]] = []
+        res_matched = 0
+        for sid in sorted(set(stock_by_id.keys()) | set(hard_res_sum_by_stock.keys())):
+            srow = stock_by_id.get(sid)
+            s_reserved = _num(srow.get("reserved")) if srow else 0.0
+            r_sum = hard_res_sum_by_stock.get(sid, 0.0)
+            diff = round(s_reserved - r_sum, 4)
+            if abs(diff) > 1e-3:
+                res_mismatches.append(
+                    {
+                        "stockId": sid,
+                        "plantId": str(srow.get("plant_id") or "") if srow else "",
+                        "materialId": str(srow.get("material_id") or "") if srow else "",
+                        "stockReservedQty": round(s_reserved, 4),
+                        "reservationsSumQty": round(r_sum, 4),
+                        "hardReservationsSumQty": round(r_sum, 4),
+                        "softReservationsSumQty": round(soft_res_sum_by_stock.get(sid, 0.0), 4),
+                        "varianceQty": diff,
+                    }
+                )
+            else:
+                res_matched += 1
+
+        # 3. Inbound PO lines vs GRN lines (received, accepted, rejected, quarantined, outstanding, over-received)
+        grn_agg_by_pol: Dict[str, Dict[str, float]] = {}
+        for gl in grn_line_rows:
+            pol_id = str(gl.get("po_line_id") or "")
+            if not pol_id:
+                continue
+            agg = grn_agg_by_pol.setdefault(
+                pol_id, {"received": 0.0, "accepted": 0.0, "rejected": 0.0, "quarantined": 0.0}
+            )
+            r_qty = _num(gl.get("qty_received"))
+            a_qty = _num(gl.get("qty_accepted"))
+            rej_qty = _num(gl.get("qty_rejected"))
+            q_qty = max(0.0, r_qty - a_qty - rej_qty)
+            agg["received"] += r_qty
+            agg["accepted"] += a_qty
+            agg["rejected"] += rej_qty
+            agg["quarantined"] += q_qty
+
+        total_po_lines = 0
+        fully_received_lines = 0
+        fully_accepted_lines = 0
+        open_po_lines = 0
+        total_ordered_qty = 0.0
+        total_received_qty = 0.0
+        total_accepted_qty = 0.0
+        total_rejected_qty = 0.0
+        total_quarantined_qty = 0.0
+        total_outstanding_qty = 0.0
+        total_over_received_qty = 0.0
+        over_received: List[Dict[str, Any]] = []
+        po_line_details: List[Dict[str, Any]] = []
+
+        for po in po_rows:
+            if str(po.get("status") or "").lower() in ("cancelled", "rejected"):
+                continue
+            for pol in self.store.po_lines_by_po_id.get(po["po_id"], []):
+                total_po_lines += 1
+                ordered = _num(pol.get("quantity"))
+                agg = grn_agg_by_pol.get(
+                    pol["po_line_id"], {"received": 0.0, "accepted": 0.0, "rejected": 0.0, "quarantined": 0.0}
+                )
+                received = agg["received"]
+                accepted = agg["accepted"]
+                rejected = agg["rejected"]
+                quarantined = agg["quarantined"]
+                outstanding = max(0.0, ordered - received)
+                over_recv = max(0.0, received - ordered)
+
+                total_ordered_qty += ordered
+                total_received_qty += received
+                total_accepted_qty += accepted
+                total_rejected_qty += rejected
+                total_quarantined_qty += quarantined
+                total_outstanding_qty += outstanding
+                total_over_received_qty += over_recv
+
+                if accepted >= ordered - 1e-3:
+                    fully_accepted_lines += 1
+                if over_recv > 1e-3:
+                    over_received.append(
+                        {
+                            "poId": po["po_id"],
+                            "poLineId": pol["po_line_id"],
+                            "materialId": pol.get("material_id", ""),
+                            "orderedQty": round(ordered, 4),
+                            "receivedQty": round(received, 4),
+                            "acceptedQty": round(accepted, 4),
+                            "rejectedQty": round(rejected, 4),
+                            "quarantinedQty": round(quarantined, 4),
+                            "overReceivedQty": round(over_recv, 4),
+                            "varianceQty": round(over_recv, 4),
+                        }
+                    )
+                elif received >= ordered - 1e-3:
+                    fully_received_lines += 1
+                else:
+                    open_po_lines += 1
+
+                if received > 0 or outstanding > 0:
+                    po_line_details.append(
+                        {
+                            "poId": po["po_id"],
+                            "poLineId": pol["po_line_id"],
+                            "materialId": pol.get("material_id", ""),
+                            "orderedQty": round(ordered, 4),
+                            "receivedQty": round(received, 4),
+                            "acceptedQty": round(accepted, 4),
+                            "rejectedQty": round(rejected, 4),
+                            "quarantinedQty": round(quarantined, 4),
+                            "outstandingQty": round(outstanding, 4),
+                            "overReceivedQty": round(over_recv, 4),
+                        }
+                    )
+
+        # 4. Outbound Order -> Shipment -> POD
+        shipped_by_item: Dict[str, float] = {}
+        delivered_by_item: Dict[str, float] = {}
+        shipment_count_by_order: Dict[str, int] = {}
+        verified_pod_shipment_count_by_order: Dict[str, int] = {}
+        cancelled_shipments_count = 0
+        rejected_shipments_count = 0
+        delivered_without_verified_pod: List[str] = []
+        disputed_pods: List[Dict[str, Any]] = []
+
+        for shp in shipment_rows:
+            shp_status = str(shp.get("status") or "").lower()
+            if shp_status == "cancelled":
+                cancelled_shipments_count += 1
+                continue
+            if shp_status == "rejected":
+                rejected_shipments_count += 1
+                continue
+
+            oid = str(shp.get("order_id") or "")
+            if oid:
+                shipment_count_by_order[oid] = shipment_count_by_order.get(oid, 0) + 1
+
+            pod = self.store.pod_by_shipment_id.get(shp["shipment_id"])
+            has_verified_pod = bool(pod and pod.get("discrepancy_status") == "none")
+            if shp_status == "delivered" and not has_verified_pod:
+                delivered_without_verified_pod.append(shp["shipment_id"])
+            if pod and pod.get("discrepancy_status") != "none":
+                disputed_pods.append(
+                    {
+                        "podId": pod["pod_id"],
+                        "shipmentId": shp["shipment_id"],
+                        "discrepancyStatus": pod.get("discrepancy_status", ""),
+                    }
+                )
+            if shp_status == "delivered" and has_verified_pod and oid:
+                verified_pod_shipment_count_by_order[oid] = verified_pod_shipment_count_by_order.get(oid, 0) + 1
+
+            for pkg in self.store.packages_by_shipment_id.get(shp["shipment_id"], []):
+                iid = str(pkg.get("order_item_id") or "")
+                qty = _num(pkg.get("quantity"))
+                if iid:
+                    shipped_by_item[iid] = shipped_by_item.get(iid, 0.0) + qty
+                    if shp_status == "delivered" and has_verified_pod:
+                        delivered_by_item[iid] = delivered_by_item.get(iid, 0.0) + qty
+
+        over_shipped: List[Dict[str, Any]] = []
+        under_shipped: List[Dict[str, Any]] = []
+        fully_shipped_items = 0
+        partially_shipped_items = 0
+        partial_deliveries_count = 0
+
+        for ord_row in order_rows:
+            if str(ord_row.get("status") or "").lower() in ("cancelled", "declined"):
+                continue
+            for it in self.store.order_items_by_order_id.get(ord_row["order_id"], []):
+                ordered = _num(it.get("quantity"))
+                shipped = shipped_by_item.get(it["item_id"], 0.0)
+                delivered = delivered_by_item.get(it["item_id"], 0.0)
+                if 1e-3 < delivered < ordered - 1e-3:
+                    partial_deliveries_count += 1
+                if shipped > ordered + 1e-3:
+                    over_shipped.append(
+                        {
+                            "orderId": ord_row["order_id"],
+                            "orderItemId": it["item_id"],
+                            "productId": it.get("product_id", ""),
+                            "orderedQty": round(ordered, 4),
+                            "shippedQty": round(shipped, 4),
+                            "deliveredQty": round(delivered, 4),
+                            "varianceQty": round(shipped - ordered, 4),
+                        }
+                    )
+                elif shipped < ordered - 1e-3:
+                    if shipped > 1e-3:
+                        partially_shipped_items += 1
+                    under_shipped.append(
+                        {
+                            "orderId": ord_row["order_id"],
+                            "orderItemId": it["item_id"],
+                            "productId": it.get("product_id", ""),
+                            "orderedQty": round(ordered, 4),
+                            "shippedQty": round(shipped, 4),
+                            "deliveredQty": round(delivered, 4),
+                            "shortQty": round(ordered - shipped, 4),
+                        }
+                    )
+                else:
+                    fully_shipped_items += 1
+
+        # 5. Cycle counts & budgets
+        unadjusted_cc = [
+            {
+                "countId": c["count_id"],
+                "materialId": c.get("material_id", ""),
+                "locationId": c.get("location_id", ""),
+                "varianceQty": _num(c.get("variance_qty")),
+            }
+            for c in cycle_count_rows
+            if abs(_num(c.get("variance_qty"))) > 1e-6 and not str(c.get("adjustment_movement_id") or "").strip()
+        ]
+        budget_mismatches = [
+            {
+                "budgetId": b["budget_id"],
+                "department": b.get("department", ""),
+                "amount": _num(b.get("amount")),
+                "spent": _num(b.get("spent")),
+                "balance": _num(b.get("balance")),
+                "expectedBalance": round(_num(b.get("amount")) - _num(b.get("spent")), 2),
+            }
+            for b in budget_rows
+            if abs((_num(b.get("amount")) - _num(b.get("spent"))) - _num(b.get("balance"))) > 0.01
+        ]
+
+        healthy = (
+            len(inv_variances) == 0
+            and len(inv_unverifiable) == 0
+            and len(in_transit_variances) == 0
+            and len(in_transit_unverifiable) == 0
+            and len(res_mismatches) == 0
+            and len(over_received) == 0
+            and len(over_shipped) == 0
+            and len(delivered_without_verified_pod) == 0
+            and len(budget_mismatches) == 0
+        )
+
+        return {
+            "plantId": plant_id or "ALL",
+            "generatedAt": self._now_str(),
+            "healthy": healthy,
+            "summary": {
+                "inventoryLedgerReconciled": inv_reconciled,
+                "inventoryLedgerVariances": len(inv_variances),
+                "inventoryLedgerUnverifiable": len(inv_unverifiable),
+                "inTransitReconciled": in_transit_reconciled,
+                "inTransitVariances": len(in_transit_variances),
+                "inTransitUnverifiable": len(in_transit_unverifiable),
+                "reservationMismatches": len(res_mismatches),
+                "poOverReceivedLines": len(over_received),
+                "orderOverShippedItems": len(over_shipped),
+                "orderUnderShippedItems": len(under_shipped),
+                "orderFullyShippedItems": fully_shipped_items,
+                "orderPartiallyShippedItems": partially_shipped_items,
+                "partialDeliveriesCount": partial_deliveries_count,
+                "cancelledShipmentsCount": cancelled_shipments_count,
+                "rejectedShipmentsCount": rejected_shipments_count,
+                "deliveredWithoutVerifiedPod": len(delivered_without_verified_pod),
+                "disputedPods": len(disputed_pods),
+                "unadjustedCycleCounts": len(unadjusted_cc),
+                "budgetBalanceMismatches": len(budget_mismatches),
+            },
+            "inventoryLedger": {
+                "reconciledCount": inv_reconciled,
+                "matchedCount": inv_reconciled,
+                "varianceCount": len(inv_variances),
+                "unverifiableCount": len(inv_unverifiable),
+                "variances": inv_variances[:100],
+                "unverifiable": inv_unverifiable[:100],
+            },
+            "inTransit": {
+                "reconciledCount": in_transit_reconciled,
+                "varianceCount": len(in_transit_variances),
+                "unverifiableCount": len(in_transit_unverifiable),
+                "totalStockInTransitQty": round(sum(in_transit_stock_by_pm.values()), 4),
+                "totalExpectedTransferInTransitQty": round(sum(expected_in_transit_by_pm.values()), 4),
+                "variances": in_transit_variances[:100],
+                "unverifiable": in_transit_unverifiable[:100],
+            },
+            "reservations": {
+                "matchedCount": res_matched,
+                "mismatchCount": len(res_mismatches),
+                "totalHardReservedQty": round(total_hard_reserved_qty, 4),
+                "totalSoftReservedQty": round(total_soft_reserved_qty, 4),
+                "softReservationCount": soft_res_count,
+                "mismatches": res_mismatches[:100],
+            },
+            "inboundPoGrn": {
+                "totalPoLines": total_po_lines,
+                "fullyReceivedLines": fully_received_lines,
+                "fullyAcceptedLines": fully_accepted_lines,
+                "openLines": open_po_lines,
+                "overReceivedCount": len(over_received),
+                "totals": {
+                    "orderedQty": round(total_ordered_qty, 4),
+                    "receivedQty": round(total_received_qty, 4),
+                    "acceptedQty": round(total_accepted_qty, 4),
+                    "rejectedQty": round(total_rejected_qty, 4),
+                    "quarantinedQty": round(total_quarantined_qty, 4),
+                    "outstandingQty": round(total_outstanding_qty, 4),
+                    "overReceivedQty": round(total_over_received_qty, 4),
+                },
+                "overReceived": over_received[:100],
+                "lines": po_line_details[:100],
+            },
+            "outboundOrderShipment": {
+                "overShippedCount": len(over_shipped),
+                "underShippedCount": len(under_shipped),
+                "fullyShippedItemsCount": fully_shipped_items,
+                "partiallyShippedItemsCount": partially_shipped_items,
+                "partialDeliveriesCount": partial_deliveries_count,
+                "cancelledShipmentsCount": cancelled_shipments_count,
+                "rejectedShipmentsCount": rejected_shipments_count,
+                "overShipped": over_shipped[:100],
+                "underShipped": under_shipped[:100],
+                "deliveredWithoutVerifiedPod": delivered_without_verified_pod[:100],
+                "disputedPodsCount": len(disputed_pods),
+                "disputedPods": disputed_pods[:100],
+            },
+            "cycleCountsAndBudgets": {
+                "unadjustedCycleCountCount": len(unadjusted_cc),
+                "unadjustedCycleCounts": unadjusted_cc[:100],
+                "budgetBalanceMismatchCount": len(budget_mismatches),
+                "budgetBalanceMismatches": budget_mismatches[:100],
             },
         }
 
@@ -1963,7 +2624,7 @@ class PlatformService:
                 "created_at": now,
                 "updated_at": now,
             }
-            boms = self.store.boms_by_product_id.get(product_id, [])
+            active_bom = self._resolve_active_bom(product_id, ctx.tenant_id, plant_id, requested_date)
             item_row: CsvRow = {
                 "item_id": f"ITM-MAN-{next_num}",
                 "order_id": order_id,
@@ -1972,7 +2633,7 @@ class PlatformService:
                 "unit_price": str(unit_price),
                 "uom": "PC",
                 "line_status": "open",
-                "bom_id": boms[0]["bom_id"] if boms else "BOM-0001",
+                "bom_id": active_bom["bom_id"],
                 "tenant_id": ctx.tenant_id,
                 "plant_id": plant_id,
                 "created_at": now,
@@ -2033,116 +2694,1643 @@ class PlatformService:
             )
         return self._format_order_summary(live_created)
 
-    def validate_order(self, order_id: str, ctx: RequestContext) -> Dict[str, Any]:
+    def _resolve_active_bom(
+        self,
+        product_id: str,
+        tenant_id: str,
+        plant_id: str,
+        reference_date: str,
+    ) -> CsvRow:
+        candidates = [
+            b for b in self.store.boms_by_product_id.get(product_id, [])
+            if b.get("tenant_id") == tenant_id
+            and (not b.get("plant_id") or b.get("plant_id") == plant_id)
+            and str(b.get("is_active") or "").strip().lower() == "true"
+        ]
+        ref_day = (reference_date or self._now_str()[:10])[:10]
+        date_valid: List[CsvRow] = []
+        for b in candidates:
+            v_from = (b.get("valid_from") or "")[:10]
+            v_to = (b.get("valid_to") or "")[:10]
+            if v_from and ref_day < v_from:
+                continue
+            if v_to and ref_day > v_to:
+                continue
+            date_valid.append(b)
+        if not date_valid:
+            raise HttpError(
+                409,
+                "NO_ACTIVE_BOM",
+                f'No active date-valid BOM found for product "{product_id}" on {ref_day}.',
+            )
+        return date_valid[-1]
+
+    def _material_availability_with_overlap(
+        self,
+        tenant_id: str,
+        plant_id: str,
+        material_id: str,
+        exclude_order_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        stock_rows = [
+            r for r in self.store.get_table("inventory_stock")
+            if r.get("tenant_id") == tenant_id
+            and r.get("plant_id") == plant_id
+            and r.get("material_id") == material_id
+        ]
+        stock_ids = {r["stock_id"] for r in stock_rows if r.get("stock_id")}
+        on_hand = sum(_num(r.get("on_hand")) for r in stock_rows)
+        allocated = sum(_num(r.get("allocated")) for r in stock_rows)
+        reserved = sum(_num(r.get("reserved")) for r in stock_rows)
+        blocked = sum(_num(r.get("blocked")) for r in stock_rows)
+        qc_hold = sum(_num(r.get("qc_hold")) for r in stock_rows)
+        damaged = sum(_num(r.get("damaged_rejected")) for r in stock_rows)
+
+        today = self._now_str()[:10]
+        own_reserved = 0.0
+        other_hard_resv = 0.0
+        for rsv in self.store.get_table("stock_reservations"):
+            if rsv.get("tenant_id") != tenant_id or rsv.get("stock_id") not in stock_ids:
+                continue
+            exp = (rsv.get("expires_at") or "")[:10]
+            if exp and exp < today:
+                continue
+            q = _num(rsv.get("quantity"))
+            if exclude_order_id and rsv.get("order_id") == exclude_order_id:
+                own_reserved += q
+            elif (rsv.get("reservation_type") or "").lower() == "hard":
+                other_hard_resv += q
+
+        # Prevent double-deduction of overlapping allocated+reserved and this order's existing reservation
+        overlap = min(allocated, reserved, other_hard_resv) + min(reserved, own_reserved)
+        pol = self.store.get_material_policy(tenant_id, plant_id, material_id)
+        safety_stock = _num(pol.get("safety_stock")) if pol else 0.0
+
+        buckets = InventoryBucketsInput(
+            gross_physical_on_hand=on_hand,
+            allocated=allocated,
+            reserved=reserved,
+            overlapping_alloc_reserved=overlap,
+            blocked=blocked,
+            quality_held=qc_hold,
+            damaged_or_rejected=damaged,
+            safety_stock=safety_stock,
+        )
+        net_available = calculate_current_net_available(
+            buckets,
+            AvailabilityPolicyOptions(deduct_safety_stock=True, is_pre_cleaned_source=False),
+        )
+        return {
+            "netAvailable": net_available,
+            "freelyAvailable": max(0.0, net_available),
+            "stockRows": stock_rows,
+        }
+
+    def _eligible_inbound_supply(
+        self,
+        tenant_id: str,
+        plant_id: str,
+        material_id: str,
+        requested_date: str,
+    ) -> Dict[str, Any]:
+        req_day = (requested_date or self._now_str()[:10])[:10]
+        received_by_po_line: Dict[str, float] = {}
+        for gl in self.store.get_table("grn_lines"):
+            if gl.get("tenant_id") == tenant_id and gl.get("po_line_id"):
+                pid = gl["po_line_id"]
+                received_by_po_line[pid] = received_by_po_line.get(pid, 0.0) + _num(gl.get("qty_received"))
+
+        asn_by_po: Dict[str, str] = {}
+        for a in self.store.get_table("asns"):
+            if a.get("tenant_id") == tenant_id and a.get("po_id") and a.get("eta"):
+                po_k = a["po_id"]
+                eta = a["eta"][:10]
+                if po_k not in asn_by_po or eta < asn_by_po[po_k]:
+                    asn_by_po[po_k] = eta
+
+        lots: List[Tuple[str, float, str]] = []
+        for pl in self.store.get_table("purchase_order_lines"):
+            if pl.get("tenant_id") != tenant_id or pl.get("plant_id") != plant_id:
+                continue
+            if pl.get("material_id") != material_id:
+                continue
+            po = self.store.po_by_id.get(pl.get("po_id", ""))
+            if not po or po.get("status") not in ("approved", "sent", "partially_received", "open", "confirmed"):
+                continue
+            open_qty = max(0.0, _num(pl.get("quantity")) - received_by_po_line.get(pl["po_line_id"], 0.0))
+            if open_qty <= 0:
+                continue
+            eta = asn_by_po.get(po["po_id"]) or (pl.get("promised_date") or "")[:10] or req_day
+            lots.append((eta, open_qty, po["po_id"]))
+
+        lots.sort(key=lambda x: x[0])
+        on_time_qty = sum(q for eta, q, _ in lots if eta <= req_day)
+        late_lots = [(eta, q, po_id) for eta, q, po_id in lots if eta > req_day]
+        return {
+            "onTimeQty": on_time_qty,
+            "lateQty": sum(q for _, q, _ in late_lots),
+            "lots": lots,
+            "lateLots": late_lots,
+        }
+
+    def _check_production_capacity(
+        self,
+        tenant_id: str,
+        plant_id: str,
+        required_units: float,
+        requested_date: str,
+        start_date: str,
+    ) -> Dict[str, Any]:
+        req_day = (requested_date or self._now_str()[:10])[:10]
+        start_day = (start_date or self._now_str()[:10])[:10]
+        rows = [
+            c for c in self.store.get_table("capacity_calendar")
+            if c.get("tenant_id") == tenant_id
+            and c.get("plant_id") == plant_id
+            and start_day <= (c.get("cal_date") or "")[:10] <= req_day
+        ]
+        if not rows:
+            return {"capacityOk": True, "availableCapacityUnits": required_units, "capacityDeficit": 0.0}
+        remaining = sum(max(0.0, _num(c.get("available_units")) - _num(c.get("planned_units"))) for c in rows)
+        deficit = max(0.0, required_units - remaining)
+        return {
+            "capacityOk": deficit <= 1e-6,
+            "availableCapacityUnits": remaining,
+            "capacityDeficit": deficit,
+        }
+
+    def evaluate_order_feasibility(self, order_id: str, ctx: RequestContext) -> Dict[str, Any]:
         order = self.store.orders_by_id.get(order_id)
         if not order:
             raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
         assert_entity_scope(ctx, order, f"Order {order_id}")
-        now = self._now_str()
 
-        def _tx_fn(tx: StoreTransaction) -> None:
-            fin = self.store.finance_checks_by_order_id.get(order_id)
-            if not fin:
-                new_fin: CsvRow = {
-                    "check_id": f"FIN-LIVE-{order_id}",
+        plant_id = str(order.get("plant_id") or ctx.plant_id or "P01")
+        requested_date = (order.get("requested_date") or self._now_str()[:10])[:10]
+        raw_items = self.store.order_items_by_order_id.get(order_id, [])
+        if not raw_items:
+            raise HttpError(400, "ORDER_HAS_NO_ITEMS", f"Order {order_id} has no line items.")
+
+        req_by_material: Dict[str, float] = {}
+        bom_refs: List[str] = []
+        total_order_units = 0.0
+
+        for it in raw_items:
+            qty = _num(it.get("quantity"))
+            total_order_units += qty
+            product_id = str(it.get("product_id") or "")
+            bom_id = str(it.get("bom_id") or "")
+            bom = self.store.boms_by_id.get(bom_id) if bom_id else None
+            if (
+                not bom
+                or bom.get("tenant_id") != ctx.tenant_id
+                or str(bom.get("is_active") or "").strip().lower() != "true"
+            ):
+                bom = self._resolve_active_bom(product_id, ctx.tenant_id, plant_id, requested_date)
+                bom_id = bom["bom_id"]
+            if bom_id not in bom_refs:
+                bom_refs.append(bom_id)
+            for bi in self.store.bom_items_by_bom_id.get(bom_id, []):
+                mat_id = str(bi.get("material_id") or "")
+                if not mat_id:
+                    continue
+                base_qty = _num(bi.get("quantity") or bi.get("quantity_per_unit") or bi.get("qty_per_unit"), 1.0)
+                scrap = max(0.0, _num(bi.get("scrap_factor"), 0.0))
+                req_by_material[mat_id] = req_by_material.get(mat_id, 0.0) + (qty * base_qty * (1.0 + scrap))
+
+        material_checks: List[Dict[str, Any]] = []
+        shortage_items: List[Dict[str, Any]] = []
+        reservations_needed: List[Tuple[str, str, float]] = []
+        latest_supply_date = requested_date
+
+        for mat_id, req_qty in req_by_material.items():
+            avail = self._material_availability_with_overlap(ctx.tenant_id, plant_id, mat_id, exclude_order_id=order_id)
+            freely_avail = avail["freelyAvailable"]
+            uncovered = max(0.0, req_qty - freely_avail)
+            inbound = self._eligible_inbound_supply(ctx.tenant_id, plant_id, mat_id, requested_date) if uncovered > 0 else {
+                "onTimeQty": 0.0, "lateQty": 0.0, "lots": [], "lateLots": []
+            }
+            on_time_cov = min(uncovered, inbound["onTimeQty"])
+            shortage_qty = max(0.0, uncovered - on_time_cov)
+
+            earliest_late_date = None
+            if shortage_qty > 0 and inbound["lateQty"] >= shortage_qty:
+                rem = shortage_qty
+                for eta, lq, _ in inbound["lateLots"]:
+                    rem -= lq
+                    if rem <= 1e-6:
+                        earliest_late_date = eta
+                        if eta > latest_supply_date:
+                            latest_supply_date = eta
+                        break
+
+            if freely_avail > 0 and avail["stockRows"]:
+                reservations_needed.append((avail["stockRows"][0]["stock_id"], mat_id, min(req_qty, freely_avail)))
+
+            check_entry = {
+                "materialId": mat_id,
+                "requiredQty": round(req_qty, 4),
+                "freelyAvailable": round(freely_avail, 4),
+                "netAvailable": round(avail["netAvailable"], 4),
+                "inboundOnTimeQty": round(on_time_cov, 4),
+                "shortageQty": round(shortage_qty, 4),
+                "earliestLateEta": earliest_late_date,
+            }
+            material_checks.append(check_entry)
+            if shortage_qty > 0:
+                shortage_items.append(check_entry)
+
+        cap = self._check_production_capacity(
+            ctx.tenant_id,
+            plant_id,
+            total_order_units,
+            requested_date,
+            (order.get("created_at") or self._now_str())[:10],
+        )
+        stock_ok = len(shortage_items) == 0
+        capacity_ok = cap["capacityOk"]
+        if stock_ok and capacity_ok:
+            verdict = "feasible"
+        elif not stock_ok:
+            verdict = "shortage"
+        else:
+            verdict = "constrained"
+
+        replenishment_options: List[Dict[str, Any]] = []
+        for si in shortage_items:
+            replenishment_options.append(
+                {
+                    "action": "CREATE_RFQ",
+                    "materialId": si["materialId"],
+                    "quantity": round(si["shortageQty"], 4),
+                    "plantId": plant_id,
+                }
+            )
+            if si["earliestLateEta"]:
+                replenishment_options.append(
+                    {
+                        "action": "ACCEPT_LATE_PROMISE",
+                        "materialId": si["materialId"],
+                        "promisedDate": si["earliestLateEta"],
+                    }
+                )
+
+        return {
+            "orderId": order_id,
+            "plantId": plant_id,
+            "requestedDate": requested_date,
+            "promisedDate": requested_date if verdict == "feasible" else latest_supply_date,
+            "verdict": verdict,
+            "stockOk": stock_ok,
+            "capacityOk": capacity_ok,
+            "totalOrderUnits": total_order_units,
+            "availableCapacityUnits": round(cap["availableCapacityUnits"], 4),
+            "capacityDeficit": round(cap["capacityDeficit"], 4),
+            "bomRefs": bom_refs,
+            "materials": material_checks,
+            "shortages": shortage_items,
+            "reservationsNeeded": reservations_needed,
+            "replenishmentOptions": replenishment_options,
+        }
+
+    def validate_order(self, order_id: str, ctx: RequestContext) -> Dict[str, Any]:
+        with self._entity_lock(f"order:{ctx.tenant_id}:{order_id}"):
+            order = self.store.orders_by_id.get(order_id)
+            if not order:
+                raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
+            assert_entity_scope(ctx, order, f"Order {order_id}")
+
+            eval_res = self.evaluate_order_feasibility(order_id, ctx)
+            now = self._now_str()
+            plant_id = eval_res["plantId"]
+            verdict = eval_res["verdict"]
+            workflows = self.store.workflows_by_order_id.get(order_id, [])
+            wf_id = workflows[0]["workflow_id"] if workflows else f"WF-{order_id}"
+
+            def _tx_fn(tx: StoreTransaction) -> None:
+                fin = self.store.finance_checks_by_order_id.get(order_id)
+                if not fin:
+                    new_fin: CsvRow = {
+                        "check_id": f"FIN-LIVE-{order_id}",
+                        "order_id": order_id,
+                        "credit_ok": "True",
+                        "margin_ok": "True",
+                        "advance_required": "False",
+                        "margin_pct": "21.5",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("finance_checks", new_fin, None)
+                    tx.on_after_commit(
+                        lambda: self.store.finance_checks_by_order_id.__setitem__(
+                            order_id,
+                            self.store.get_live_row("finance_checks", new_fin["check_id"]) or new_fin,
+                        )
+                    )
+
+                plan_id = f"PLAN-{self._next_seq_number('feasibility_plans', 'plan_id', 'PLAN-'):06d}"
+                plan_row: CsvRow = {
+                    "plan_id": plan_id,
+                    "workflow_id": wf_id,
                     "order_id": order_id,
-                    "credit_ok": "True",
-                    "margin_ok": "True",
-                    "advance_required": "False",
-                    "margin_pct": "21.5",
+                    "total_qty": self._fmt_qty(eval_res["totalOrderUnits"]),
+                    "verdict": verdict,
+                    "delivery_date": eval_res["promisedDate"],
+                    "deadline_date": eval_res["requestedDate"],
+                    "buffer_days": "0",
+                    "biggest_risk": (
+                        f"Material shortage ({len(eval_res['shortages'])} components)"
+                        if not eval_res["stockOk"]
+                        else ("Production capacity deficit" if not eval_res["capacityOk"] else "None")
+                    ),
+                    "run_id": "ORDER-VALIDATE",
                     "tenant_id": ctx.tenant_id,
-                    "plant_id": order.get("plant_id", ""),
+                    "plant_id": plant_id,
                     "created_at": now,
                     "updated_at": now,
                 }
-                tx.upsert("finance_checks", new_fin, None)
-                tx.on_after_commit(
-                    lambda: self.store.finance_checks_by_order_id.__setitem__(
+                tx.upsert("feasibility_plans", plan_row, None)
+
+                check_id = f"PRC-{self._next_seq_number('promise_checks', 'check_id', 'PRC-'):06d}"
+                risks_payload = eval_res["replenishmentOptions"]
+                if not eval_res["capacityOk"]:
+                    risks_payload = risks_payload + [
+                        {"action": "CAPACITY_CONSTRAINED", "deficitUnits": eval_res["capacityDeficit"]}
+                    ]
+                prc_row: CsvRow = {
+                    "check_id": check_id,
+                    "order_id": order_id,
+                    "workflow_id": wf_id,
+                    "plan_id": plan_id,
+                    "stock_ok": "True" if eval_res["stockOk"] else "False",
+                    "capacity_ok": "True" if eval_res["capacityOk"] else "False",
+                    "promised_date": eval_res["promisedDate"],
+                    "risks": json.dumps(risks_payload),
+                    "confidence": "0.95" if verdict == "feasible" else "0.45",
+                    "run_id": "ORDER-VALIDATE",
+                    "bom_refs": json.dumps(eval_res["bomRefs"]),
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("promise_checks", prc_row, None)
+
+                new_alerts: List[CsvRow] = []
+                new_impacts: List[CsvRow] = []
+
+                if verdict == "feasible":
+                    existing_resv_stocks = {
+                        r.get("stock_id")
+                        for r in self.store.get_table("stock_reservations")
+                        if r.get("order_id") == order_id and r.get("tenant_id") == ctx.tenant_id
+                    }
+                    rsv_seq = self._next_seq_number("stock_reservations", "reservation_id", "RSV-")
+                    rsv_idx = 0
+                    for stock_id, _mat_id, resv_qty in eval_res["reservationsNeeded"]:
+                        if stock_id in existing_resv_stocks or resv_qty <= 0:
+                            continue
+                        rsv_id = f"RSV-{rsv_seq + rsv_idx:06d}"
+                        tx.upsert(
+                            "stock_reservations",
+                            {
+                                "reservation_id": rsv_id,
+                                "order_id": order_id,
+                                "stock_id": stock_id,
+                                "quantity": self._fmt_qty(resv_qty),
+                                "expires_at": f"{eval_res['requestedDate']} 23:59:00",
+                                "order_item_id": "",
+                                "bom_id": eval_res["bomRefs"][0] if eval_res["bomRefs"] else "",
+                                "reservation_type": "soft",
+                                "tenant_id": ctx.tenant_id,
+                                "plant_id": plant_id,
+                                "created_at": now,
+                                "updated_at": now,
+                            },
+                            None,
+                        )
+                        rsv_idx += 1
+                    next_status = "confirmed" if order.get("status") in ("received", "draft") else order.get("status", "")
+                    next_promised = order.get("promised_date") or eval_res["promisedDate"]
+                else:
+                    alr_seq = self._next_seq_number("shortage_alerts", "alert_id", "ALR-")
+                    imp_seq = self._next_seq_number("shortage_impacts", "impact_id", "IMP-")
+                    for idx_s, sh in enumerate(eval_res["shortages"]):
+                        alr_id = f"ALR-{alr_seq + idx_s:06d}"
+                        imp_id = f"IMP-{imp_seq + idx_s:05d}"
+                        alr_row: CsvRow = {
+                            "alert_id": alr_id,
+                            "material_id": sh["materialId"],
+                            "order_id": order_id,
+                            "shortage_date": eval_res["requestedDate"],
+                            "qty_short": self._fmt_qty(sh["shortageQty"]),
+                            "alert_type": "shortage",
+                            "status": "open",
+                            "run_id": "ORDER-VALIDATE",
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": plant_id,
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                        imp_row: CsvRow = {
+                            "impact_id": imp_id,
+                            "alert_id": alr_id,
+                            "workflow_id": wf_id,
+                            "material_id": sh["materialId"],
+                            "qty_short": self._fmt_qty(sh["shortageQty"]),
+                            "need_by": eval_res["requestedDate"],
+                            "production_order_id": "",
+                            "customer_order_id": order_id,
+                            "earliest_impact_date": eval_res["requestedDate"],
+                            "run_id": "ORDER-VALIDATE",
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": plant_id,
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                        tx.upsert("shortage_alerts", alr_row, None)
+                        tx.upsert("shortage_impacts", imp_row, None)
+                        new_alerts.append(alr_row)
+                        new_impacts.append(imp_row)
+                    next_status = order.get("status", "received")
+                    next_promised = order.get("promised_date") or ""
+
+                next_order: CsvRow = {
+                    **order,
+                    "feasibility_status": verdict,
+                    "promised_date": next_promised,
+                    "status": next_status,
+                    "updated_at": now,
+                }
+                tx.upsert("customer_orders", next_order, order)
+                tx.bump_version(f"order:{order_id}")
+
+                def _after_feasibility() -> None:
+                    live_ord = self.store.get_live_row("customer_orders", order_id) or next_order
+                    self.store.orders_by_id[order_id] = live_ord
+                    self.store.push_group(
+                        self.store.feasibility_plans_by_order_id,
                         order_id,
-                        self.store.get_live_row("finance_checks", new_fin["check_id"]) or new_fin,
+                        self.store.get_live_row("feasibility_plans", plan_id) or plan_row,
                     )
-                )
+                    self.store.push_group(
+                        self.store.promise_checks_by_order_id,
+                        order_id,
+                        self.store.get_live_row("promise_checks", check_id) or prc_row,
+                    )
+                    for ar in new_alerts:
+                        self.store.shortages_by_id[ar["alert_id"]] = (
+                            self.store.get_live_row("shortage_alerts", ar["alert_id"]) or ar
+                        )
+                    for ir in new_impacts:
+                        live_ir = self.store.get_live_row("shortage_impacts", ir["impact_id"]) or ir
+                        self.store.push_group(self.store.shortage_impacts_by_alert_id, ir["alert_id"], live_ir)
+                        self.store.push_group(self.store.shortage_impacts_by_order_id, order_id, live_ir)
 
-            next_order: CsvRow = {
-                **order,
-                "feasibility_status": "feasible",
-                "status": "confirmed" if order.get("status") in ("received", "draft") else order.get("status", ""),
-                "updated_at": now,
-            }
-            tx.upsert("customer_orders", next_order, order)
-            tx.bump_version(f"order:{order_id}")
+                tx.on_after_commit(_after_feasibility)
 
-        self.store.run_transaction(self._actor(ctx), "VALIDATE_ORDER", _tx_fn)
-        return self.get_order_detail(order_id, None, ctx)
+            self.store.run_transaction(self._actor(ctx), "VALIDATE_ORDER", _tx_fn)
+            return self.get_order_detail(order_id, None, ctx)
 
-    def create_transfer_proposal(self, body: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
+    def _validate_plant_in_tenant(self, tenant_id: str, plant_id: str, label: str) -> None:
+        plant = self.store.get_plant(plant_id, tenant_id)
+        if not plant:
+            raise HttpError(
+                400,
+                "INVALID_PLANT",
+                f'{label} "{plant_id}" does not exist in tenant "{tenant_id}".',
+            )
+
+    def _transfer_ledger_summary(self, transfer_id: str, tenant_id: str, to_plant: str) -> Dict[str, float]:
+        dispatched = 0.0
+        accepted = 0.0
+        damaged = 0.0
+        cancelled = 0.0
+        for m in self.store.get_table("inventory_movements"):
+            if m.get("tenant_id") != tenant_id or m.get("reference") != transfer_id:
+                continue
+            mtype = m.get("movement_type")
+            qty = _num(m.get("quantity"))
+            if mtype == "transfer_out":
+                dispatched += qty
+            elif mtype == "transfer_in" and m.get("plant_id") == to_plant:
+                accepted += qty
+            elif mtype == "transfer_damaged" and m.get("plant_id") == to_plant:
+                damaged += qty
+            elif mtype == "transfer_cancel_return":
+                cancelled += qty
+        outstanding = max(0.0, dispatched - accepted - damaged - cancelled)
+        return {
+            "dispatched": dispatched,
+            "accepted": accepted,
+            "damaged": damaged,
+            "cancelled": cancelled,
+            "outstanding": outstanding,
+        }
+
+    def create_transfer_proposal(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         material_id = body.get("materialId")
         from_plant = body.get("fromPlant")
         to_plant = body.get("toPlant")
         quantity = body.get("quantity")
-        if not material_id or not from_plant or not to_plant or not quantity:
+        if not material_id or not from_plant or not to_plant or quantity is None:
             raise HttpError(
                 400,
                 "INVALID_TRANSFER",
                 "materialId, fromPlant, toPlant and quantity are required.",
             )
-        assert_plant_access(ctx, from_plant, f"Source plant {from_plant}")
-        now = self._now_str()
-
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            tr_id = f"TRP-{self._next_seq_number('transfer_proposals', 'transfer_id', 'TRP-'):06d}"
-            row: CsvRow = {
-                "transfer_id": tr_id,
-                "material_id": str(material_id),
-                "from_plant": str(from_plant),
-                "to_plant": str(to_plant),
-                "quantity": str(quantity),
-                "status": "proposed",
-                "run_id": "UI-PROPOSAL",
-                "tenant_id": ctx.tenant_id,
-                "plant_id": str(from_plant),
-                "created_at": now,
-                "updated_at": now,
-            }
-            tx.upsert("transfer_proposals", row, None)
-            tx.set_version(f"transfer:{tr_id}", 1)
-            tx.on_after_commit(
-                lambda: self.store.transfers_by_id.__setitem__(
-                    tr_id,
-                    self.store.get_live_row("transfer_proposals", tr_id) or row,
-                )
+        if not isinstance(quantity, (int, float)) or isinstance(quantity, bool) or float(quantity) <= 0:
+            raise HttpError(
+                400,
+                "INVALID_TRANSFER",
+                "Transfer quantity must be a positive number.",
             )
-            mat = self.store.materials_by_id.get(str(material_id))
+
+        mat_id_str = str(material_id).strip()
+        from_plant_str = str(from_plant).strip()
+        to_plant_str = str(to_plant).strip()
+        if from_plant_str == to_plant_str:
+            raise HttpError(
+                400,
+                "INVALID_TRANSFER",
+                "Source plant (fromPlant) and destination plant (toPlant) must be different.",
+            )
+        if mat_id_str not in self.store.materials_by_id:
+            raise HttpError(400, "INVALID_MATERIAL", f'Material "{mat_id_str}" does not exist.')
+
+        self._validate_plant_in_tenant(ctx.tenant_id, from_plant_str, "Source plant")
+        self._validate_plant_in_tenant(ctx.tenant_id, to_plant_str, "Destination plant")
+        assert_plant_access(ctx, from_plant_str, f"Source plant {from_plant_str}")
+
+        operation = "POST:/inventory/transfers"
+        request_hash = json.dumps(
+            {
+                "materialId": mat_id_str,
+                "fromPlant": from_plant_str,
+                "toPlant": to_plant_str,
+                "quantity": float(quantity),
+            },
+            sort_keys=True,
+        )
+        with self._entity_lock(f"transfer-create:{ctx.tenant_id}:{from_plant_str}:{to_plant_str}:{mat_id_str}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, from_plant_str, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            now = self._now_str()
+            mat = self.store.materials_by_id.get(mat_id_str)
+            std_cost = _num(mat.get("standard_cost")) if mat else 500.0
+            est_amount = round(float(quantity) * std_cost, 2)
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                tr_id = f"TRP-{self._next_seq_number('transfer_proposals', 'transfer_id', 'TRP-'):06d}"
+                row: CsvRow = {
+                    "transfer_id": tr_id,
+                    "material_id": mat_id_str,
+                    "from_plant": from_plant_str,
+                    "to_plant": to_plant_str,
+                    "quantity": self._fmt_qty(float(quantity)),
+                    "status": "proposed",
+                    "run_id": "UI-PROPOSAL",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": from_plant_str,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("transfer_proposals", row, None)
+                tx.set_version(f"transfer:{tr_id}", 1)
+
+                apr_row, step_rows = self._stage_centralized_approval(
+                    tx,
+                    subject_type="transfer_proposal",
+                    subject_id=tr_id,
+                    amount=est_amount,
+                    plant_id=from_plant_str,
+                    ctx=ctx,
+                    task_id="UI-PROPOSAL",
+                    now=now,
+                )
+                apr_id = apr_row["approval_id"]
+                self._approval_requesters[apr_id] = ctx.user_id
+
+                def _after() -> None:
+                    live_tr = self.store.get_live_row("transfer_proposals", tr_id) or row
+                    live_apr = self.store.get_live_row("approval_requests", apr_id) or apr_row
+                    live_steps = [
+                        self.store.get_live_row("approval_steps", sr["approval_step_id"]) or sr
+                        for sr in step_rows
+                    ]
+                    self.store.transfers_by_id[tr_id] = live_tr
+                    self.store.approvals_by_id[apr_id] = live_apr
+                    self.store.push_group(self.store.approvals_by_subject_id, tr_id, live_apr)
+                    self.store.approval_steps_by_approval_id[apr_id] = live_steps
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    **row,
+                    "materialName": (mat.get("name") if mat else None) or mat_id_str,
+                    "quantity": quantity,
+                    "approvalId": apr_id,
+                    "version": 1,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=from_plant_str,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "CREATE_TRANSFER_PROPOSAL", _tx_fn)
+
+    def request_transfer_execution(
+        self,
+        transfer_id: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        with self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"):
+            tr = self.store.transfers_by_id.get(transfer_id)
+            if not tr:
+                raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
+            assert_entity_scope(
+                ctx,
+                {"tenant_id": tr.get("tenant_id"), "plant_id": tr.get("from_plant") or tr.get("plant_id")},
+                f"Transfer {transfer_id}",
+            )
+            operation = "POST:/inventory/transfers/request-execution"
+            request_hash = json.dumps({"transferId": transfer_id}, sort_keys=True)
+            replayed = self._lookup_idempotent_replay(ctx, operation, transfer_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            if tr.get("status") == "execution_requested":
+                return {**tr, "version": self.store.get_version(f"transfer:{transfer_id}")}
+            if tr.get("status") != "proposed":
+                raise HttpError(
+                    409,
+                    "TRANSFER_INVALID_STATE",
+                    f'Cannot request execution for transfer {transfer_id} in status "{tr.get("status")}".',
+                )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_row: CsvRow = {**tr, "status": "execution_requested", "updated_at": now}
+                tx.upsert("transfer_proposals", next_row, tr)
+                version = tx.bump_version(f"transfer:{transfer_id}")
+                tx.on_after_commit(
+                    lambda: self.store.transfers_by_id.__setitem__(
+                        transfer_id,
+                        self.store.get_live_row("transfer_proposals", transfer_id) or next_row,
+                    )
+                )
+                result = {**next_row, "version": version}
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=transfer_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "REQUEST_TRANSFER_EXECUTION", _tx_fn)
+
+    def _decide_transfer_via_approval(
+        self,
+        transfer_id: str,
+        decision: str,
+        reason: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        with self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"):
+            tr = self.store.transfers_by_id.get(transfer_id)
+            if not tr:
+                raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
+            assert_entity_scope(
+                ctx,
+                {"tenant_id": tr.get("tenant_id"), "plant_id": tr.get("from_plant") or tr.get("plant_id")},
+                f"Transfer {transfer_id}",
+            )
+            if tr.get("status") in ("in_transit", "partially_received", "executed", "cancelled"):
+                raise HttpError(
+                    409,
+                    "TRANSFER_INVALID_STATE",
+                    f'Transfer {transfer_id} cannot be {decision.lower()}d in status "{tr.get("status")}".',
+                )
+
+            approvals = [
+                a for a in self.store.approvals_by_subject_id.get(transfer_id, [])
+                if a.get("tenant_id") == ctx.tenant_id and a.get("subject_type") == "transfer_proposal"
+            ]
+            if approvals:
+                approval = approvals[-1]
+            else:
+                # Backfill centralized approval record for legacy proposed transfers
+                now = self._now_str()
+                apr_id = f"APR-{self._next_seq_number('approval_requests', 'approval_id', 'APR-'):06d}"
+                approval = {
+                    "approval_id": apr_id,
+                    "task_id": tr.get("run_id") or "UI-PROPOSAL",
+                    "approver_user_id": ctx.user_id,
+                    "subject_type": "transfer_proposal",
+                    "subject_id": transfer_id,
+                    "amount": "0",
+                    "approval_level": "L1",
+                    "status": "pending",
+                    "decision_reason": "",
+                    "requested_at": now,
+                    "response_at": "",
+                    "due_at": now,
+                    "escalated_at": "",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": tr.get("from_plant") or tr.get("plant_id") or "",
+                    "created_at": now,
+                    "updated_at": now,
+                }
+
+                def _create_apr(tx: StoreTransaction) -> None:
+                    tx.upsert("approval_requests", approval, None)
+                    tx.set_version(f"approval:{apr_id}", 1)
+                    tx.on_after_commit(
+                        lambda: (
+                            self.store.approvals_by_id.__setitem__(apr_id, approval),
+                            self.store.push_group(self.store.approvals_by_subject_id, transfer_id, approval),
+                        )
+                    )
+
+                self.store.run_transaction(self._actor(ctx), "CREATE_TRANSFER_APPROVAL", _create_apr)
+
+            apr_id = approval["approval_id"]
+            expected_version = self.store.get_version(f"approval:{apr_id}")
+            apr_result = self.decide_approval(
+                apr_id,
+                {
+                    "decision": decision,
+                    "reason": reason,
+                    "expectedVersion": expected_version,
+                    "idempotencyKey": idempotency_key,
+                },
+                ctx,
+            )
+            updated_tr = self.store.transfers_by_id.get(transfer_id) or tr
             return {
-                **row,
-                "materialName": (mat.get("name") if mat else None) or str(material_id),
-                "quantity": quantity,
-                "version": 1,
+                **updated_tr,
+                "approvalId": apr_id,
+                "approvalStatus": apr_result["status"],
+                "version": self.store.get_version(f"transfer:{transfer_id}"),
             }
 
-        return self.store.run_transaction(self._actor(ctx), "CREATE_TRANSFER_PROPOSAL", _tx_fn)
+    def approve_transfer(
+        self,
+        transfer_id: str,
+        reason: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._decide_transfer_via_approval(
+            transfer_id,
+            "APPROVE",
+            reason or f"Transfer approved by {ctx.role}",
+            ctx,
+            idempotency_key=idempotency_key,
+        )
 
-    def request_transfer_execution(self, transfer_id: str, ctx: RequestContext) -> Dict[str, Any]:
+    def reject_transfer(
+        self,
+        transfer_id: str,
+        reason: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._decide_transfer_via_approval(
+            transfer_id,
+            "REJECT",
+            reason,
+            ctx,
+            idempotency_key=idempotency_key,
+        )
+
+    def dispatch_transfer(
+        self,
+        transfer_id: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         tr = self.store.transfers_by_id.get(transfer_id)
         if not tr:
             raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
-        assert_entity_scope(
-            ctx,
-            {"tenant_id": tr.get("tenant_id"), "plant_id": tr.get("from_plant") or tr.get("plant_id")},
-            f"Transfer {transfer_id}",
+        from_plant = str(tr.get("from_plant") or tr.get("plant_id") or "")
+        to_plant = str(tr.get("to_plant") or "")
+        material_id = str(tr.get("material_id") or "")
+        assert_entity_scope(ctx, {"tenant_id": tr.get("tenant_id"), "plant_id": from_plant}, f"Transfer {transfer_id}")
+
+        p_first, p_second = sorted([from_plant, to_plant])
+        with (
+            self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"),
+            self._entity_lock(f"stock:{ctx.tenant_id}:{p_first}:{material_id}"),
+            self._entity_lock(f"stock:{ctx.tenant_id}:{p_second}:{material_id}"),
+        ):
+            tr = self.store.transfers_by_id.get(transfer_id) or tr
+            operation = "POST:/inventory/transfers/dispatch"
+            request_hash = json.dumps({"transferId": transfer_id}, sort_keys=True)
+            replayed = self._lookup_idempotent_replay(ctx, operation, transfer_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            status = tr.get("status")
+            if status in ("in_transit", "partially_received", "executed"):
+                raise HttpError(
+                    409,
+                    "TRANSFER_ALREADY_DISPATCHED",
+                    f'Transfer {transfer_id} has already been dispatched (status "{status}").',
+                )
+            if status != "approved":
+                raise HttpError(
+                    409,
+                    "TRANSFER_NOT_APPROVED",
+                    f'Transfer {transfer_id} must be approved before dispatch (current status "{status}").',
+                )
+
+            qty = _num(tr.get("quantity"))
+            if qty <= 0:
+                raise HttpError(400, "INVALID_TRANSFER", "Transfer quantity must be positive.")
+
+            summary_items = self.get_inventory_summary(from_plant, True, ctx)
+            mat_summary = next((i for i in summary_items if i["materialId"] == material_id), None)
+            net_available = float(mat_summary["currentNetAvailable"]) if mat_summary else 0.0
+            if net_available + 1e-6 < qty:
+                raise HttpError(
+                    409,
+                    "INSUFFICIENT_DONOR_STOCK",
+                    f"Donor plant {from_plant} has insufficient net available {material_id} ({self._qty_out(net_available)} < {self._qty_out(qty)}).",
+                )
+
+            donor_rows = [
+                r for r in self.store.get_table("inventory_stock")
+                if r.get("tenant_id") == ctx.tenant_id
+                and r.get("plant_id") == from_plant
+                and r.get("material_id") == material_id
+                and _num(r.get("on_hand")) > 0
+            ]
+            donor_on_hand_total = sum(_num(r.get("on_hand")) for r in donor_rows)
+            if donor_on_hand_total + 1e-6 < qty:
+                raise HttpError(
+                    409,
+                    "INSUFFICIENT_DONOR_STOCK",
+                    f"Donor plant {from_plant} physical on_hand ({self._qty_out(donor_on_hand_total)}) is less than {self._qty_out(qty)}.",
+                )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                remaining = qty
+                next_mov_seq = self._next_seq_number("inventory_movements", "movement_id", "MOV-")
+                mov_idx = 0
+                for d_row in donor_rows:
+                    if remaining <= 1e-6:
+                        break
+                    avail_row = _num(d_row.get("on_hand"))
+                    take = min(avail_row, remaining)
+                    if take <= 0:
+                        continue
+                    remaining -= take
+                    updated_donor: CsvRow = {
+                        **d_row,
+                        "on_hand": self._fmt_qty(avail_row - take),
+                        "updated_at": now,
+                    }
+                    tx.upsert("inventory_stock", updated_donor, d_row)
+                    tx.upsert(
+                        "inventory_movements",
+                        {
+                            "movement_id": f"MOV-{next_mov_seq + mov_idx:07d}",
+                            "material_id": material_id,
+                            "location_id": d_row.get("location_id", ""),
+                            "lot_id": d_row.get("lot_id", ""),
+                            "movement_type": "transfer_out",
+                            "quantity": self._fmt_qty(take),
+                            "reference": transfer_id,
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": from_plant,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
+                        None,
+                    )
+                    mov_idx += 1
+
+                recip_row = self._find_stock_row(ctx.tenant_id, to_plant, material_id)
+                if recip_row is None:
+                    recip_stock_id = f"STK-{self._next_seq_number('inventory_stock', 'stock_id', 'STK-'):06d}"
+                    base_recip: CsvRow = {
+                        "stock_id": recip_stock_id,
+                        "location_id": f"LOC-{to_plant}-RECV",
+                        "material_id": material_id,
+                        "lot_id": "",
+                        "on_hand": "0",
+                        "allocated": "0",
+                        "reserved": "0",
+                        "damaged_rejected": "0",
+                        "blocked": "0",
+                        "qc_hold": "0",
+                        "in_transit": "0",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": to_plant,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    prev_recip = None
+                else:
+                    base_recip = recip_row
+                    prev_recip = recip_row
+
+                updated_recip: CsvRow = {
+                    **base_recip,
+                    "in_transit": self._fmt_qty(_num(base_recip.get("in_transit")) + qty),
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_stock", updated_recip, prev_recip)
+
+                next_tr: CsvRow = {**tr, "status": "in_transit", "updated_at": now}
+                tx.upsert("transfer_proposals", next_tr, tr)
+                version = tx.bump_version(f"transfer:{transfer_id}")
+                tx.on_after_commit(
+                    lambda: self.store.transfers_by_id.__setitem__(
+                        transfer_id,
+                        self.store.get_live_row("transfer_proposals", transfer_id) or next_tr,
+                    )
+                )
+
+                result = {
+                    **next_tr,
+                    "quantity": self._qty_out(qty),
+                    "dispatchedQty": self._qty_out(qty),
+                    "outstandingQty": self._qty_out(qty),
+                    "version": version,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=transfer_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "DISPATCH_TRANSFER", _tx_fn)
+
+    def receive_transfer(
+        self,
+        transfer_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        tr = self.store.transfers_by_id.get(transfer_id)
+        if not tr:
+            raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
+        to_plant = str(tr.get("to_plant") or "")
+        material_id = str(tr.get("material_id") or "")
+        assert_entity_scope(ctx, {"tenant_id": tr.get("tenant_id"), "plant_id": to_plant}, f"Transfer {transfer_id}")
+
+        with (
+            self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"),
+            self._entity_lock(f"stock:{ctx.tenant_id}:{to_plant}:{material_id}"),
+        ):
+            tr = self.store.transfers_by_id.get(transfer_id) or tr
+            if tr.get("status") not in ("in_transit", "partially_received"):
+                raise HttpError(
+                    409,
+                    "TRANSFER_NOT_IN_TRANSIT",
+                    f'Transfer {transfer_id} is in status "{tr.get("status")}" and cannot be received.',
+                )
+
+            ledger = self._transfer_ledger_summary(transfer_id, ctx.tenant_id, to_plant)
+            outstanding = ledger["outstanding"]
+
+            has_explicit = any(k in payload for k in ("acceptedQty", "damagedQty", "rejectedQty"))
+            if has_explicit:
+                accepted_qty = float(payload.get("acceptedQty") or 0)
+                damaged_qty = float(payload.get("damagedQty") if "damagedQty" in payload else (payload.get("rejectedQty") or 0))
+            else:
+                accepted_qty = outstanding
+                damaged_qty = 0.0
+
+            if accepted_qty < 0 or damaged_qty < 0 or (accepted_qty + damaged_qty) <= 0:
+                raise HttpError(
+                    400,
+                    "INVALID_TRANSFER_RECEIPT",
+                    "acceptedQty + damagedQty must be positive and non-negative.",
+                )
+
+            operation = "POST:/inventory/transfers/receive"
+            request_hash = json.dumps(
+                {"transferId": transfer_id, "acceptedQty": accepted_qty, "damagedQty": damaged_qty},
+                sort_keys=True,
+            )
+            replayed = self._lookup_idempotent_replay(ctx, operation, transfer_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            total_receipt = accepted_qty + damaged_qty
+            if total_receipt > outstanding + 1e-6:
+                raise HttpError(
+                    409,
+                    "TRANSFER_OVER_RECEIPT",
+                    f"Receipt quantity {self._qty_out(total_receipt)} exceeds outstanding in-transit quantity {self._qty_out(outstanding)}.",
+                )
+
+            recip_row = self._find_stock_row(ctx.tenant_id, to_plant, material_id)
+            if recip_row is None or _num(recip_row.get("in_transit")) + 1e-6 < total_receipt:
+                avail_it = _num(recip_row.get("in_transit")) if recip_row else 0.0
+                raise HttpError(
+                    409,
+                    "STOCK_BUCKET_INSUFFICIENT",
+                    f"Recipient plant {to_plant} in_transit ({self._qty_out(avail_it)}) is less than {self._qty_out(total_receipt)}.",
+                )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                updated_recip: CsvRow = {
+                    **recip_row,
+                    "in_transit": self._fmt_qty(max(0.0, _num(recip_row.get("in_transit")) - total_receipt)),
+                    "on_hand": self._fmt_qty(_num(recip_row.get("on_hand")) + accepted_qty),
+                    "damaged_rejected": self._fmt_qty(_num(recip_row.get("damaged_rejected")) + damaged_qty),
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_stock", updated_recip, recip_row)
+
+                next_mov_seq = self._next_seq_number("inventory_movements", "movement_id", "MOV-")
+                mov_idx = 0
+                for mov_type, mov_qty in (
+                    ("transfer_in", accepted_qty),
+                    ("transfer_damaged", damaged_qty),
+                ):
+                    if mov_qty > 0:
+                        tx.upsert(
+                            "inventory_movements",
+                            {
+                                "movement_id": f"MOV-{next_mov_seq + mov_idx:07d}",
+                                "material_id": material_id,
+                                "location_id": recip_row.get("location_id", ""),
+                                "lot_id": recip_row.get("lot_id", ""),
+                                "movement_type": mov_type,
+                                "quantity": self._fmt_qty(mov_qty),
+                                "reference": transfer_id,
+                                "tenant_id": ctx.tenant_id,
+                                "plant_id": to_plant,
+                                "created_at": now,
+                                "updated_at": now,
+                            },
+                            None,
+                        )
+                        mov_idx += 1
+
+                remaining_outstanding = max(0.0, outstanding - total_receipt)
+                next_status = "executed" if remaining_outstanding <= 1e-6 else "partially_received"
+                next_tr: CsvRow = {**tr, "status": next_status, "updated_at": now}
+                tx.upsert("transfer_proposals", next_tr, tr)
+                version = tx.bump_version(f"transfer:{transfer_id}")
+                tx.on_after_commit(
+                    lambda: self.store.transfers_by_id.__setitem__(
+                        transfer_id,
+                        self.store.get_live_row("transfer_proposals", transfer_id) or next_tr,
+                    )
+                )
+
+                result = {
+                    **next_tr,
+                    "quantity": self._qty_out(_num(next_tr.get("quantity"))),
+                    "acceptedQty": self._qty_out(accepted_qty),
+                    "damagedQty": self._qty_out(damaged_qty),
+                    "outstandingQty": self._qty_out(remaining_outstanding),
+                    "version": version,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=transfer_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "RECEIVE_TRANSFER", _tx_fn)
+
+    def cancel_transfer(
+        self,
+        transfer_id: str,
+        reason: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        tr = self.store.transfers_by_id.get(transfer_id)
+        if not tr:
+            raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
+        from_plant = str(tr.get("from_plant") or tr.get("plant_id") or "")
+        to_plant = str(tr.get("to_plant") or "")
+        material_id = str(tr.get("material_id") or "")
+        assert_entity_scope(ctx, {"tenant_id": tr.get("tenant_id"), "plant_id": from_plant}, f"Transfer {transfer_id}")
+
+        p_first, p_second = sorted([from_plant, to_plant])
+        with (
+            self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"),
+            self._entity_lock(f"stock:{ctx.tenant_id}:{p_first}:{material_id}"),
+            self._entity_lock(f"stock:{ctx.tenant_id}:{p_second}:{material_id}"),
+        ):
+            tr = self.store.transfers_by_id.get(transfer_id) or tr
+            operation = "POST:/inventory/transfers/cancel"
+            request_hash = json.dumps({"transferId": transfer_id, "reason": reason}, sort_keys=True)
+            replayed = self._lookup_idempotent_replay(ctx, operation, transfer_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            status = tr.get("status")
+            if status in ("executed", "rejected", "cancelled"):
+                raise HttpError(
+                    409,
+                    "TRANSFER_CANNOT_CANCEL",
+                    f'Transfer {transfer_id} in status "{status}" cannot be cancelled.',
+                )
+
+            now = self._now_str()
+            ledger = self._transfer_ledger_summary(transfer_id, ctx.tenant_id, to_plant)
+            outstanding = ledger["outstanding"]
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                restored_qty = 0.0
+                if status in ("in_transit", "partially_received"):
+                    if outstanding <= 1e-6:
+                        raise HttpError(
+                            409,
+                            "TRANSFER_CANNOT_CANCEL",
+                            f"Transfer {transfer_id} has no unreceived in-transit quantity to cancel.",
+                        )
+                    recip_row = self._find_stock_row(ctx.tenant_id, to_plant, material_id)
+                    if recip_row is None or _num(recip_row.get("in_transit")) + 1e-6 < outstanding:
+                        raise HttpError(
+                            409,
+                            "STOCK_BUCKET_INSUFFICIENT",
+                            f"Recipient {to_plant} in_transit is insufficient to cancel outstanding {self._qty_out(outstanding)}.",
+                        )
+                    donor_row = self._find_stock_row(ctx.tenant_id, from_plant, material_id)
+                    if donor_row is None:
+                        raise HttpError(
+                            409,
+                            "STOCK_BUCKET_INSUFFICIENT",
+                            f"Donor {from_plant} stock record missing for {material_id}.",
+                        )
+
+                    tx.upsert(
+                        "inventory_stock",
+                        {
+                            **recip_row,
+                            "in_transit": self._fmt_qty(max(0.0, _num(recip_row.get("in_transit")) - outstanding)),
+                            "updated_at": now,
+                        },
+                        recip_row,
+                    )
+                    tx.upsert(
+                        "inventory_stock",
+                        {
+                            **donor_row,
+                            "on_hand": self._fmt_qty(_num(donor_row.get("on_hand")) + outstanding),
+                            "updated_at": now,
+                        },
+                        donor_row,
+                    )
+                    next_mov_seq = self._next_seq_number("inventory_movements", "movement_id", "MOV-")
+                    tx.upsert(
+                        "inventory_movements",
+                        {
+                            "movement_id": f"MOV-{next_mov_seq:07d}",
+                            "material_id": material_id,
+                            "location_id": recip_row.get("location_id", ""),
+                            "lot_id": recip_row.get("lot_id", ""),
+                            "movement_type": "transfer_cancel_out",
+                            "quantity": self._fmt_qty(outstanding),
+                            "reference": transfer_id,
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": to_plant,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
+                        None,
+                    )
+                    tx.upsert(
+                        "inventory_movements",
+                        {
+                            "movement_id": f"MOV-{next_mov_seq + 1:07d}",
+                            "material_id": material_id,
+                            "location_id": donor_row.get("location_id", ""),
+                            "lot_id": donor_row.get("lot_id", ""),
+                            "movement_type": "transfer_cancel_return",
+                            "quantity": self._fmt_qty(outstanding),
+                            "reference": transfer_id,
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": from_plant,
+                            "created_at": now,
+                            "updated_at": now,
+                        },
+                        None,
+                    )
+                    restored_qty = outstanding
+
+                next_tr: CsvRow = {**tr, "status": "cancelled", "updated_at": now}
+                tx.upsert("transfer_proposals", next_tr, tr)
+                version = tx.bump_version(f"transfer:{transfer_id}")
+                tx.on_after_commit(
+                    lambda: self.store.transfers_by_id.__setitem__(
+                        transfer_id,
+                        self.store.get_live_row("transfer_proposals", transfer_id) or next_tr,
+                    )
+                )
+                result = {
+                    **next_tr,
+                    "quantity": self._qty_out(_num(next_tr.get("quantity"))),
+                    "restoredQty": self._qty_out(restored_qty),
+                    "reason": reason,
+                    "version": version,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=transfer_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "CANCEL_TRANSFER", _tx_fn)
+
+    _SUBJECT_TO_POLICY_ACTION: Dict[str, str] = {
+        "purchase_order": "po_approval",
+        "order_promise": "order_approval",
+        "award_decision": "award_approval",
+        "credit_hold": "credit_hold",
+        "discount_exception": "discount_exception",
+        "transfer_proposal": "transfer_approval",
+        "shipment_booking": "shipment_booking",
+    }
+
+    def _find_approver_user_for_role(
+        self,
+        tenant_id: str,
+        plant_id: str,
+        approver_role: str,
+        exclude_user_id: Optional[str] = None,
+    ) -> str:
+        role_low = approver_role.strip().lower()
+        plant_matches: List[str] = []
+        tenant_matches: List[str] = []
+        for u in self.store.get_table("users_and_roles"):
+            if u.get("tenant_id") != tenant_id:
+                continue
+            if str(u.get("is_active") or "true").strip().lower() == "false":
+                continue
+            if (u.get("role") or "").strip().lower() != role_low:
+                continue
+            uid = str(u.get("user_id") or "")
+            if not uid:
+                continue
+            user_plants = self.store.get_user_plants(uid, tenant_id)
+            if plant_id and (u.get("plant_id") == plant_id or plant_id in user_plants):
+                plant_matches.append(uid)
+            else:
+                tenant_matches.append(uid)
+
+        for pool in (plant_matches, tenant_matches):
+            non_excluded = [uid for uid in pool if uid != exclude_user_id]
+            if non_excluded:
+                return non_excluded[0]
+            if pool:
+                return pool[0]
+        return ""
+
+    def resolve_doa_steps(
+        self,
+        *,
+        tenant_id: str,
+        plant_id: str,
+        subject_type: str,
+        amount: float,
+        requester_user_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        action = self._SUBJECT_TO_POLICY_ACTION.get(subject_type, subject_type)
+        rules = [
+            r for r in self.store.get_table("policy_rules")
+            if r.get("tenant_id") == tenant_id
+            and str(r.get("active") or "true").strip().lower() == "true"
+            and (r.get("action") or "").strip().lower() == action.lower()
+            and (not r.get("plant_id") or r.get("plant_id") == plant_id)
+        ]
+        # Prefer plant-specific rules if present, otherwise tenant-wide rules
+        plant_rules = [r for r in rules if r.get("plant_id") == plant_id]
+        active_rules = plant_rules if plant_rules else rules
+
+        if not active_rules:
+            # Explicit policy defaults for subject types without policy_rules rows (transfer_proposal, shipment_booking)
+            if subject_type == "transfer_proposal":
+                tiers: List[Tuple[str, float]] = [("planner", 20000000.0), ("plant_head", 50000000.0)]
+            elif subject_type == "shipment_booking":
+                tiers = [("logistics_lead", 0.0)]
+            else:
+                raise HttpError(
+                    409,
+                    "DOA_POLICY_NOT_FOUND",
+                    f'No active DoA policy rule configured for "{action}" in tenant {tenant_id} / plant {plant_id}.',
+                )
+        else:
+            sorted_rules = sorted(active_rules, key=lambda r: _num(r.get("limit_amount")))
+            seen_limits: set[float] = set()
+            tiers = []
+            for r in sorted_rules:
+                lim = _num(r.get("limit_amount"))
+                if lim in seen_limits:
+                    raise HttpError(
+                        409,
+                        "AMBIGUOUS_DOA_POLICY",
+                        f'Ambiguous duplicate DoA threshold {lim} for "{action}" in plant {plant_id}.',
+                    )
+                seen_limits.add(lim)
+                tiers.append((str(r.get("approver_role") or "").strip(), lim))
+
+        selected_tiers: List[Dict[str, Any]] = []
+        for idx, (role_name, _lim) in enumerate(tiers):
+            if idx == 0 or amount > tiers[idx - 1][1]:
+                assigned_uid = self._find_approver_user_for_role(
+                    tenant_id, plant_id, role_name, exclude_user_id=requester_user_id
+                )
+                selected_tiers.append(
+                    {
+                        "sequence": idx + 1,
+                        "approval_level": f"L{idx + 1}",
+                        "approver_role": role_name,
+                        "approver_user_id": assigned_uid,
+                    }
+                )
+        return selected_tiers
+
+    def _compute_sla_due_at(self, tenant_id: str, subject_type: str, now_str: str) -> str:
+        sla = next(
+            (
+                s for s in self.store.get_table("sla_policies")
+                if s.get("tenant_id") == tenant_id and s.get("task_type") == subject_type
+            ),
+            None,
         )
-        if tr.get("status") == "execution_requested":
-            return {**tr, "version": self.store.get_version(f"transfer:{transfer_id}")}
+        target_hours = _num(sla.get("target_hours"), 24.0) if sla else 24.0
+        dt = datetime.now(timezone.utc) + timedelta(hours=target_hours)
+        return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+    def _stage_centralized_approval(
+        self,
+        tx: StoreTransaction,
+        *,
+        subject_type: str,
+        subject_id: str,
+        amount: float,
+        plant_id: str,
+        ctx: RequestContext,
+        task_id: str,
+        now: str,
+    ) -> Tuple[CsvRow, List[CsvRow]]:
+        tiers = self.resolve_doa_steps(
+            tenant_id=ctx.tenant_id,
+            plant_id=plant_id,
+            subject_type=subject_type,
+            amount=amount,
+            requester_user_id=ctx.user_id,
+        )
+        apr_id = f"APR-{self._next_seq_number('approval_requests', 'approval_id', 'APR-'):06d}"
+        first_tier = tiers[0]
+        due_at = self._compute_sla_due_at(ctx.tenant_id, subject_type, now)
+        apr_row: CsvRow = {
+            "approval_id": apr_id,
+            "task_id": task_id,
+            "approver_user_id": first_tier["approver_user_id"] or ctx.user_id,
+            "subject_type": subject_type,
+            "subject_id": subject_id,
+            "amount": self._fmt_qty(amount),
+            "approval_level": first_tier["approval_level"],
+            "status": "pending",
+            "decision_reason": "",
+            "requested_at": now,
+            "response_at": "",
+            "due_at": due_at,
+            "escalated_at": "",
+            "tenant_id": ctx.tenant_id,
+            "plant_id": plant_id,
+            "created_at": now,
+            "updated_at": now,
+        }
+        tx.upsert("approval_requests", apr_row, None)
+        tx.set_version(f"approval:{apr_id}", 1)
+
+        step_seq = self._next_seq_number("approval_steps", "approval_step_id", "APS-")
+        step_rows: List[CsvRow] = []
+        for idx, tier in enumerate(tiers):
+            step_id = f"APS-{step_seq + idx:06d}"
+            step_row: CsvRow = {
+                "approval_step_id": step_id,
+                "approval_id": apr_id,
+                "subject_type": subject_type,
+                "subject_id": subject_id,
+                "sequence": str(tier["sequence"]),
+                "approval_level": tier["approval_level"],
+                "approver_role": tier["approver_role"],
+                "approver_user_id": tier["approver_user_id"],
+                "status": "pending",
+                "decided_at": "",
+                "tenant_id": ctx.tenant_id,
+                "plant_id": plant_id,
+                "created_at": now,
+                "updated_at": now,
+            }
+            tx.upsert("approval_steps", step_row, None)
+            step_rows.append(step_row)
+
+        return apr_row, step_rows
+
+    def _user_matches_required_role(self, ctx: RequestContext, required_role: str) -> bool:
+        from app.middleware.context import STORED_ROLE_MAP
+
+        req_low = required_role.strip().lower()
+        if not req_low:
+            return True
+        stored_user = self.store.users_by_id.get(ctx.user_id)
+        if stored_user:
+            stored_role = (stored_user.get("role") or "").strip().lower()
+            if stored_role == req_low:
+                return True
+            # Prevent lower-tier buyer from matching procurement_manager even though STORED_ROLE_MAP maps both
+            if req_low == "procurement_manager" and stored_role == "buyer":
+                return False
+        canonical_req = STORED_ROLE_MAP.get(req_low, required_role)
+        return ctx.role == canonical_req or ctx.role.lower() == req_low
+
+    def _is_valid_delegate(
+        self,
+        *,
+        ctx: RequestContext,
+        assigned_user_id: str,
+        required_role: str,
+        subject_type: str,
+        plant_id: str,
+        requester_id: Optional[str],
+    ) -> bool:
+        today = self._now_str()[:10]
+        action = self._SUBJECT_TO_POLICY_ACTION.get(subject_type, subject_type)
+        for dlg in self.store.get_table("approval_delegations"):
+            if dlg.get("tenant_id") != ctx.tenant_id:
+                continue
+            if dlg.get("status") != "active":
+                continue
+            if dlg.get("delegate_user_id") != ctx.user_id:
+                continue
+            dlg_plant = dlg.get("plant_id") or ""
+            if dlg_plant and plant_id and dlg_plant != plant_id:
+                continue
+            v_from = (dlg.get("valid_from") or "")[:10]
+            v_to = (dlg.get("valid_to") or "")[:10]
+            if (v_from and today < v_from) or (v_to and today > v_to):
+                continue
+            scope = (dlg.get("scope") or "all_assigned_approvals").strip().lower()
+            if scope not in ("all_assigned_approvals", subject_type.lower(), action.lower()):
+                continue
+            delegator_id = dlg.get("delegator_user_id") or ""
+            if requester_id and delegator_id == requester_id:
+                continue
+            if assigned_user_id and delegator_id == assigned_user_id:
+                return True
+            if not assigned_user_id and delegator_id:
+                delegator_row = self.store.users_by_id.get(delegator_id)
+                if delegator_row and (delegator_row.get("role") or "").strip().lower() == required_role.strip().lower():
+                    return True
+        return False
+
+    def _authorize_approval_actor(
+        self,
+        approval: CsvRow,
+        active_step: Optional[CsvRow],
+        ctx: RequestContext,
+    ) -> None:
+        if ctx.auth_kind == "service_jwt":
+            raise HttpError(
+                403,
+                "SERVICE_APPROVAL_FORBIDDEN",
+                "Service accounts are prohibited from making human approval decisions.",
+            )
+
+        apr_id = approval["approval_id"]
+        requester_id = self._approval_requesters.get(apr_id)
+        if requester_id and ctx.user_id == requester_id:
+            raise HttpError(
+                403,
+                "SEPARATION_OF_DUTIES_VIOLATION",
+                "Separation of duties: request creator cannot approve or reject their own request.",
+            )
+
+        if "system.all" in ctx.permissions:
+            return
+
+        required_role = (active_step.get("approver_role") if active_step else "") or ""
+        assigned_user_id = (
+            (active_step.get("approver_user_id") if active_step else None)
+            or approval.get("approver_user_id")
+            or ""
+        )
+        if not required_role:
+            return
+
+        if self._user_matches_required_role(ctx, required_role):
+            return
+
+        if self._is_valid_delegate(
+            ctx=ctx,
+            assigned_user_id=assigned_user_id,
+            required_role=required_role,
+            subject_type=approval.get("subject_type", ""),
+            plant_id=approval.get("plant_id", ""),
+            requester_id=requester_id,
+        ):
+            return
+
+        raise HttpError(
+            403,
+            "APPROVAL_AUTHORITY_DENIED",
+            f'Role "{ctx.role}" lacks DoA authority "{required_role}" for {approval.get("approval_level", "L1")} approval.',
+        )
+
+    def escalate_overdue_approval(self, approval_id: str, ctx: RequestContext) -> Dict[str, Any]:
+        approval = self.store.approvals_by_id.get(approval_id)
+        if not approval:
+            raise HttpError(404, "APPROVAL_NOT_FOUND", f"Approval request {approval_id} not found.")
+        assert_entity_scope(ctx, approval, f"Approval {approval_id}")
+        if approval.get("status") != "pending":
+            raise HttpError(409, "APPROVAL_ALREADY_DECIDED", f"Approval {approval_id} is not pending.")
 
         now = self._now_str()
+        due_at = approval.get("due_at") or ""
+        if not due_at or due_at >= now:
+            raise HttpError(409, "APPROVAL_NOT_OVERDUE", f"Approval {approval_id} is not overdue yet.")
+
+        subj_type = approval.get("subject_type", "")
+        sla = next(
+            (
+                s for s in self.store.get_table("sla_policies")
+                if s.get("tenant_id") == ctx.tenant_id and s.get("task_type") == subj_type
+            ),
+            None,
+        )
+        escalation_role = (sla.get("escalation_role") if sla else None) or "plant_head"
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            next_row: CsvRow = {**tr, "status": "execution_requested", "updated_at": now}
-            tx.upsert("transfer_proposals", next_row, tr)
-            version = tx.bump_version(f"transfer:{transfer_id}")
-            return {**next_row, "version": version}
+            next_apr: CsvRow = {
+                **approval,
+                "escalated_at": approval.get("escalated_at") or now,
+                "updated_at": now,
+            }
+            tx.upsert("approval_requests", next_apr, approval)
+            version = tx.bump_version(f"approval:{approval_id}")
+            tx.on_after_commit(
+                lambda: self.store.approvals_by_id.__setitem__(
+                    approval_id,
+                    self.store.get_live_row("approval_requests", approval_id) or next_apr,
+                )
+            )
+            return {
+                "id": approval_id,
+                "status": "ACTIONABLE",
+                "escalatedAt": next_apr["escalated_at"],
+                "escalationRole": escalation_role,
+                "version": version,
+            }
 
-        return self.store.run_transaction(self._actor(ctx), "REQUEST_TRANSFER_EXECUTION", _tx_fn)
+        return self.store.run_transaction(self._actor(ctx), "ESCALATE_APPROVAL", _tx_fn)
 
     def decide_approval(
         self,
@@ -2159,6 +4347,9 @@ class PlatformService:
         reason = str(payload.get("reason") or "")
         expected_version = payload.get("expectedVersion")
         idempotency_key = payload.get("idempotencyKey")
+
+        if decision not in ("APPROVE", "REJECT", "REQUEST_INFO"):
+            raise HttpError(400, "INVALID_DECISION", f'Unsupported approval decision "{decision}".')
 
         operation = "POST:/approvals/decisions"
         request_hash = json.dumps(
@@ -2220,6 +4411,18 @@ class PlatformService:
                 "A decision rationale reason is mandatory for Reject or Request Info.",
             )
 
+        steps = sorted(
+            self.store.approval_steps_by_approval_id.get(approval_id, []),
+            key=lambda s: int(s.get("sequence") or 1),
+        )
+        pending_steps = [s for s in steps if s.get("status") == "pending"]
+        active_step = pending_steps[0] if pending_steps else None
+
+        if decision in ("APPROVE", "REJECT"):
+            self._authorize_approval_actor(approval, active_step, ctx)
+        elif ctx.auth_kind == "service_jwt":
+            raise HttpError(403, "SERVICE_APPROVAL_FORBIDDEN", "Service accounts cannot decide approvals.")
+
         now = self._now_str()
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
@@ -2234,39 +4437,186 @@ class PlatformService:
                         )
                     return cached_tx.response_value
 
-            next_status = (
-                "approved"
-                if decision == "APPROVE"
-                else ("rejected" if decision == "REJECT" else "info_requested")
-            )
+            updated_steps_map: Dict[str, CsvRow] = {}
+            is_final_approval = False
+
+            if decision == "REQUEST_INFO":
+                next_status = "info_requested"
+                next_level = approval.get("approval_level", "L1")
+                next_approver = approval.get("approver_user_id", "")
+                next_response_at = now
+            elif decision == "REJECT":
+                next_status = "rejected"
+                next_level = approval.get("approval_level", "L1")
+                next_approver = approval.get("approver_user_id", "")
+                next_response_at = now
+                if active_step:
+                    next_step: CsvRow = {
+                        **active_step,
+                        "status": "rejected",
+                        "approver_user_id": ctx.user_id,
+                        "decided_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("approval_steps", next_step, active_step)
+                    updated_steps_map[active_step["approval_step_id"]] = next_step
+            else:
+                # APPROVE
+                if active_step:
+                    next_step = {
+                        **active_step,
+                        "status": "approved",
+                        "approver_user_id": ctx.user_id,
+                        "decided_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("approval_steps", next_step, active_step)
+                    updated_steps_map[active_step["approval_step_id"]] = next_step
+
+                remaining_pending = pending_steps[1:] if pending_steps else []
+                if remaining_pending:
+                    next_step_pending = remaining_pending[0]
+                    next_status = "pending"
+                    next_level = next_step_pending.get("approval_level", "L2")
+                    next_approver = next_step_pending.get("approver_user_id") or approval.get("approver_user_id", "")
+                    next_response_at = ""
+                else:
+                    next_status = "approved"
+                    next_level = approval.get("approval_level", "L1")
+                    next_approver = approval.get("approver_user_id", "")
+                    next_response_at = now
+                    is_final_approval = True
+
             next_approval: CsvRow = {
                 **approval,
                 "status": next_status,
+                "approval_level": next_level,
+                "approver_user_id": next_approver,
                 "decision_reason": reason or f"Decided by {ctx.role}",
-                "response_at": now,
+                "response_at": next_response_at,
                 "updated_at": now,
             }
             tx.upsert("approval_requests", next_approval, approval)
 
-            if decision == "APPROVE" and approval.get("subject_type") in (
-                "order_promise",
-                "discount_exception",
-            ):
-                ord_row = self.store.orders_by_id.get(approval.get("subject_id", ""))
-                if ord_row:
-                    next_ord: CsvRow = {
-                        **ord_row,
-                        "status": "promised",
-                        "promised_date": ord_row.get("promised_date") or ord_row.get("requested_date", ""),
-                        "updated_at": now,
-                    }
-                    tx.upsert("customer_orders", next_ord, ord_row)
-                    tx.bump_version(f"order:{ord_row['order_id']}")
+            subj_type = approval.get("subject_type", "")
+            subj_id = approval.get("subject_id", "")
+
+            # Subject state propagation strictly on final approval or rejection
+            if is_final_approval:
+                if subj_type in ("order_promise", "discount_exception"):
+                    ord_row = self.store.orders_by_id.get(subj_id)
+                    if ord_row:
+                        next_ord: CsvRow = {
+                            **ord_row,
+                            "status": "promised",
+                            "promised_date": ord_row.get("promised_date") or ord_row.get("requested_date", ""),
+                            "updated_at": now,
+                        }
+                        tx.upsert("customer_orders", next_ord, ord_row)
+                        tx.bump_version(f"order:{ord_row['order_id']}")
+                elif subj_type == "credit_hold":
+                    ord_row = self.store.orders_by_id.get(subj_id)
+                    if ord_row:
+                        next_ord = {
+                            **ord_row,
+                            "status": "confirmed" if ord_row.get("status") in ("on_hold", "received") else ord_row.get("status", ""),
+                            "updated_at": now,
+                        }
+                        tx.upsert("customer_orders", next_ord, ord_row)
+                        tx.bump_version(f"order:{ord_row['order_id']}")
+                elif subj_type == "transfer_proposal":
+                    tr_row = self.store.transfers_by_id.get(subj_id)
+                    if tr_row:
+                        next_tr: CsvRow = {**tr_row, "status": "approved", "updated_at": now}
+                        tx.upsert("transfer_proposals", next_tr, tr_row)
+                        tx.bump_version(f"transfer:{subj_id}")
+                        tx.on_after_commit(
+                            lambda: self.store.transfers_by_id.__setitem__(
+                                subj_id,
+                                self.store.get_live_row("transfer_proposals", subj_id) or next_tr,
+                            )
+                        )
+                elif subj_type == "purchase_order":
+                    po_row = self.store.po_by_id.get(subj_id)
+                    if po_row:
+                        next_po: CsvRow = {**po_row, "status": "approved", "updated_at": now}
+                        tx.upsert("purchase_orders", next_po, po_row)
+                        tx.on_after_commit(
+                            lambda: self.store.po_by_id.__setitem__(
+                                subj_id,
+                                self.store.get_live_row("purchase_orders", subj_id) or next_po,
+                            )
+                        )
+                elif subj_type == "shipment_booking":
+                    shp_row = self.store.shipments_by_id.get(subj_id)
+                    if shp_row:
+                        next_shp: CsvRow = {**shp_row, "status": "booked", "updated_at": now}
+                        tx.upsert("shipments", next_shp, shp_row)
+                        tx.on_after_commit(
+                            lambda: self.store.shipments_by_id.__setitem__(
+                                subj_id,
+                                self.store.get_live_row("shipments", subj_id) or next_shp,
+                            )
+                        )
+            elif decision == "REJECT":
+                if subj_type == "transfer_proposal":
+                    tr_row = self.store.transfers_by_id.get(subj_id)
+                    if tr_row:
+                        next_tr = {**tr_row, "status": "rejected", "updated_at": now}
+                        tx.upsert("transfer_proposals", next_tr, tr_row)
+                        tx.bump_version(f"transfer:{subj_id}")
+                        tx.on_after_commit(
+                            lambda: self.store.transfers_by_id.__setitem__(
+                                subj_id,
+                                self.store.get_live_row("transfer_proposals", subj_id) or next_tr,
+                            )
+                        )
+                elif subj_type == "purchase_order":
+                    po_row = self.store.po_by_id.get(subj_id)
+                    if po_row:
+                        next_po = {**po_row, "status": "rejected", "updated_at": now}
+                        tx.upsert("purchase_orders", next_po, po_row)
+                        tx.on_after_commit(
+                            lambda: self.store.po_by_id.__setitem__(
+                                subj_id,
+                                self.store.get_live_row("purchase_orders", subj_id) or next_po,
+                            )
+                        )
+                elif subj_type == "shipment_booking":
+                    shp_row = self.store.shipments_by_id.get(subj_id)
+                    if shp_row:
+                        next_shp = {**shp_row, "status": "rejected", "updated_at": now}
+                        tx.upsert("shipments", next_shp, shp_row)
+                        tx.on_after_commit(
+                            lambda: self.store.shipments_by_id.__setitem__(
+                                subj_id,
+                                self.store.get_live_row("shipments", subj_id) or next_shp,
+                            )
+                        )
+
+            def _after_apr() -> None:
+                self.store.approvals_by_id[approval_id] = (
+                    self.store.get_live_row("approval_requests", approval_id) or next_approval
+                )
+                if updated_steps_map:
+                    new_steps: List[CsvRow] = []
+                    for orig_st in steps:
+                        sid = orig_st["approval_step_id"]
+                        if sid in updated_steps_map:
+                            new_steps.append(
+                                self.store.get_live_row("approval_steps", sid) or updated_steps_map[sid]
+                            )
+                        else:
+                            new_steps.append(orig_st)
+                    self.store.approval_steps_by_approval_id[approval_id] = new_steps
+
+            tx.on_after_commit(_after_apr)
 
             next_version = tx.bump_version(f"approval:{approval_id}")
             result = {
                 "id": approval["approval_id"],
                 "status": next_status.upper(),
+                "approvalLevel": next_level,
                 "decisionReason": next_approval["decision_reason"],
                 "responseAt": next_approval["response_at"],
                 "version": next_version,
@@ -2284,82 +4634,255 @@ class PlatformService:
 
         return self.store.run_transaction(self._actor(ctx), "DECIDE_APPROVAL", _tx_fn)
 
+    @staticmethod
+    def _fmt_qty(value: float) -> str:
+        rounded = round(float(value), 4)
+        return str(int(rounded)) if rounded.is_integer() else str(rounded)
+
+    @staticmethod
+    def _qty_out(value: float) -> int | float:
+        rounded = round(float(value), 4)
+        return int(rounded) if rounded.is_integer() else rounded
+
+    def _find_stock_row(
+        self,
+        tenant_id: str,
+        plant_id: str,
+        material_id: str,
+        lot_id: str = "",
+    ) -> Optional[CsvRow]:
+        candidates = [
+            r for r in self.store.get_table("inventory_stock")
+            if r.get("tenant_id") == tenant_id
+            and r.get("plant_id") == plant_id
+            and r.get("material_id") == material_id
+        ]
+        if not candidates:
+            return None
+        if lot_id:
+            for c in candidates:
+                if (c.get("lot_id") or "") == lot_id:
+                    return c
+        return candidates[0]
+
+    def _resolve_grn_line_material(self, line: CsvRow, grn: CsvRow) -> str:
+        po_id = grn.get("po_id", "")
+        po_line_id = line.get("po_line_id", "")
+        po_lines = self.store.po_lines_by_po_id.get(po_id, [])
+        for pl in po_lines:
+            if pl.get("po_line_id") == po_line_id and pl.get("material_id"):
+                return str(pl["material_id"])
+        if po_lines and po_lines[0].get("material_id"):
+            return str(po_lines[0]["material_id"])
+        raise HttpError(
+            400,
+            "GRN_MATERIAL_UNRESOLVED",
+            f"Unable to resolve material for GRN {grn.get('grn_id')} / PO {po_id}.",
+        )
+
     def release_quarantine(
         self,
         grn_id: str,
         ctx: RequestContext,
         idempotency_key: Optional[str] = None,
+        released_qty: Optional[float] = None,
     ) -> Dict[str, Any]:
-        grn = self.store.grns_by_id.get(grn_id)
-        if not grn:
-            raise HttpError(404, "GRN_NOT_FOUND", f"Receipt {grn_id} not found.")
-        assert_entity_scope(ctx, grn, f"GRN {grn_id}")
+        with self._entity_lock(f"qms:{ctx.tenant_id}:{grn_id}"):
+            grn = self.store.grns_by_id.get(grn_id)
+            if not grn:
+                raise HttpError(404, "GRN_NOT_FOUND", f"Receipt {grn_id} not found.")
+            assert_entity_scope(ctx, grn, f"GRN {grn_id}")
 
-        operation = "POST:/inbound/receipts/qms-release"
-        request_hash = json.dumps({"grnId": grn_id})
-        replayed = self._lookup_idempotent_replay(ctx, operation, grn_id, idempotency_key, request_hash)
-        if replayed is not None:
-            return replayed
+            if released_qty is not None and (not isinstance(released_qty, (int, float)) or released_qty <= 0):
+                raise HttpError(400, "INVALID_RELEASE_QTY", "releasedQty must be a positive number.")
 
-        lines = self.store.grn_lines_by_grn_id.get(grn_id, [])
-        has_conditional = any(
-            (self.store.qc_by_grn_line_id.get(line["grn_line_id"]) or {}).get("result") == "conditional"
-            for line in lines
-        )
-        if grn.get("status") == "accepted" and not has_conditional:
-            return {
-                "id": grn["grn_id"],
-                "qmsDisposition": "PASS",
-                "quarantineReleased": True,
-                "releasedQty": 0,
-                "alreadyReleased": True,
-            }
+            operation = "POST:/inbound/receipts/qms-release"
+            request_hash = json.dumps({"grnId": grn_id, "releasedQty": released_qty}, sort_keys=True)
+            replayed = self._lookup_idempotent_replay(ctx, operation, grn_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
 
-        now = self._now_str()
-
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            released_qty = 0.0
+            lines = self.store.grn_lines_by_grn_id.get(grn_id, [])
+            eligible_lines: List[Tuple[CsvRow, CsvRow, float, str]] = []
+            has_fail_only = False
             for line in lines:
                 qc = self.store.qc_by_grn_line_id.get(line["grn_line_id"])
-                if qc and qc.get("result") == "conditional":
-                    next_qc: CsvRow = {**qc, "result": "pass", "updated_at": now}
-                    tx.upsert("qc_inspections", next_qc, qc)
-                    released_qty += _num(line.get("qty_received"))
+                if not qc:
+                    continue
+                if qc.get("result") == "fail":
+                    has_fail_only = True
+                if qc.get("result") == "conditional":
+                    held = max(
+                        0.0,
+                        _num(line.get("qty_received"))
+                        - _num(line.get("qty_accepted"))
+                        - _num(line.get("qty_rejected")),
+                    )
+                    if held > 0:
+                        mat_id = self._resolve_grn_line_material(line, grn)
+                        eligible_lines.append((line, qc, held, mat_id))
 
-            next_grn: CsvRow = {**grn, "status": "accepted", "updated_at": now}
-            tx.upsert("goods_receipt_notes", next_grn, grn)
+            total_held = sum(item[2] for item in eligible_lines)
+            if total_held <= 0:
+                if grn.get("status") == "accepted" and released_qty is None:
+                    return {
+                        "id": grn["grn_id"],
+                        "qmsDisposition": "PASS",
+                        "quarantineReleased": True,
+                        "releasedQty": 0,
+                        "remainingHeldQty": 0,
+                        "alreadyReleased": True,
+                    }
+                if released_qty is not None:
+                    raise HttpError(
+                        409,
+                        "RELEASE_EXCEEDS_HELD_QTY",
+                        f"Requested release {released_qty} exceeds remaining held quantity 0 for {grn_id}.",
+                    )
+                if has_fail_only or grn.get("status") == "quarantined":
+                    raise HttpError(
+                        409,
+                        "QC_NOT_ELIGIBLE_FOR_RELEASE",
+                        f"Receipt {grn_id} has no conditional held quantity eligible for quality release.",
+                    )
+                return {
+                    "id": grn["grn_id"],
+                    "qmsDisposition": "PASS",
+                    "quarantineReleased": True,
+                    "releasedQty": 0,
+                    "remainingHeldQty": 0,
+                    "alreadyReleased": True,
+                }
 
-            mov: CsvRow = {
-                "movement_id": f"MOV-QMS-{int(time.time() * 1000)}",
-                "material_id": "MAT-0001",
-                "movement_type": "QMS_RELEASE_TO_USABLE",
-                "quantity": str(int(released_qty) if float(released_qty).is_integer() else released_qty),
-                "reference_id": grn_id,
-                "tenant_id": ctx.tenant_id,
-                "plant_id": grn.get("plant_id", ""),
-                "created_at": now,
-                "updated_at": now,
-            }
-            tx.upsert("inventory_movements", mov, None)
-
-            result = {
-                "id": grn["grn_id"],
-                "qmsDisposition": "PASS",
-                "quarantineReleased": True,
-                "releasedQty": int(released_qty) if float(released_qty).is_integer() else released_qty,
-            }
-            if idempotency_key:
-                tx.save_idempotency(
-                    raw_key=idempotency_key,
-                    operation=operation,
-                    target_id=grn_id,
-                    request_hash=request_hash,
-                    status_code=200,
-                    response=result,
+            target_release = float(released_qty) if released_qty is not None else total_held
+            if target_release > total_held + 1e-6:
+                raise HttpError(
+                    409,
+                    "RELEASE_EXCEEDS_HELD_QTY",
+                    f"Requested release {self._qty_out(target_release)} exceeds remaining held quantity {self._qty_out(total_held)}.",
                 )
-            return result
 
-        return self.store.run_transaction(self._actor(ctx), "RELEASE_QUARANTINE", _tx_fn)
+            now = self._now_str()
+            plant_id = grn.get("plant_id", "")
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                remaining_to_release = target_release
+                actual_released = 0.0
+                next_lines_map: Dict[str, CsvRow] = {}
+                next_qc_map: Dict[str, CsvRow] = {}
+                next_mov_seq = self._next_seq_number("inventory_movements", "movement_id", "MOV-")
+                mov_idx = 0
+
+                # Track pending stock mutations per stock_id in case multiple lines share a stock row
+                pending_stock: Dict[str, CsvRow] = {}
+                next_stk_seq = self._next_seq_number("inventory_stock", "stock_id", "STK-")
+
+                for line, qc, line_held, mat_id in eligible_lines:
+                    if remaining_to_release <= 1e-6:
+                        break
+                    line_release = min(line_held, remaining_to_release)
+                    remaining_to_release -= line_release
+                    actual_released += line_release
+
+                    stock_row = self._find_stock_row(ctx.tenant_id, plant_id, mat_id, line.get("lot_id") or "")
+                    if stock_row is None:
+                        raise HttpError(
+                            409,
+                            "STOCK_BUCKET_INSUFFICIENT",
+                            f"No inventory_stock record found for {mat_id} at plant {plant_id}.",
+                        )
+                    stock_key = stock_row["stock_id"]
+                    base_stock = pending_stock.get(stock_key, stock_row)
+                    current_qc_hold = _num(base_stock.get("qc_hold"))
+                    if current_qc_hold + 1e-6 < line_release:
+                        raise HttpError(
+                            409,
+                            "STOCK_BUCKET_INSUFFICIENT",
+                            f"Inventory qc_hold ({self._qty_out(current_qc_hold)}) is less than release qty ({self._qty_out(line_release)}).",
+                        )
+
+                    new_qc_hold = max(0.0, current_qc_hold - line_release)
+                    new_on_hand = _num(base_stock.get("on_hand")) + line_release
+                    updated_stock: CsvRow = {
+                        **base_stock,
+                        "qc_hold": self._fmt_qty(new_qc_hold),
+                        "on_hand": self._fmt_qty(new_on_hand),
+                        "updated_at": now,
+                    }
+                    pending_stock[stock_key] = updated_stock
+                    tx.upsert("inventory_stock", updated_stock, stock_row)
+
+                    new_qty_accepted = _num(line.get("qty_accepted")) + line_release
+                    next_line: CsvRow = {
+                        **line,
+                        "qty_accepted": self._fmt_qty(new_qty_accepted),
+                        "updated_at": now,
+                    }
+                    tx.upsert("grn_lines", next_line, line)
+                    next_lines_map[line["grn_line_id"]] = next_line
+
+                    line_remaining_held = max(0.0, line_held - line_release)
+                    if line_remaining_held <= 1e-6:
+                        next_qc: CsvRow = {**qc, "result": "pass", "updated_at": now}
+                        tx.upsert("qc_inspections", next_qc, qc)
+                        next_qc_map[line["grn_line_id"]] = next_qc
+
+                    mov: CsvRow = {
+                        "movement_id": f"MOV-{next_mov_seq + mov_idx:07d}",
+                        "material_id": mat_id,
+                        "location_id": updated_stock.get("location_id", ""),
+                        "lot_id": line.get("lot_id") or "",
+                        "movement_type": "QMS_RELEASE_TO_USABLE",
+                        "quantity": self._fmt_qty(line_release),
+                        "reference": grn_id,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("inventory_movements", mov, None)
+                    mov_idx += 1
+
+                remaining_total_held = max(0.0, total_held - actual_released)
+                next_grn_status = "accepted" if remaining_total_held <= 1e-6 else "partially_accepted"
+                next_grn: CsvRow = {**grn, "status": next_grn_status, "updated_at": now}
+                tx.upsert("goods_receipt_notes", next_grn, grn)
+
+                def _after() -> None:
+                    self.store.grns_by_id[grn_id] = self.store.get_live_row("goods_receipt_notes", grn_id) or next_grn
+                    updated_lines: List[CsvRow] = []
+                    for orig_line in lines:
+                        lid = orig_line["grn_line_id"]
+                        if lid in next_lines_map:
+                            updated_lines.append(self.store.get_live_row("grn_lines", lid) or next_lines_map[lid])
+                        else:
+                            updated_lines.append(orig_line)
+                    self.store.grn_lines_by_grn_id[grn_id] = updated_lines
+                    for lid, nqc in next_qc_map.items():
+                        self.store.qc_by_grn_line_id[lid] = self.store.get_live_row("qc_inspections", nqc["inspection_id"]) or nqc
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "id": grn["grn_id"],
+                    "qmsDisposition": "PASS" if remaining_total_held <= 1e-6 else "QUARANTINE",
+                    "quarantineReleased": True,
+                    "releasedQty": self._qty_out(actual_released),
+                    "remainingHeldQty": self._qty_out(remaining_total_held),
+                    "status": next_grn_status,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=grn_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "RELEASE_QUARANTINE", _tx_fn)
 
     def resolve_exception(
         self,
@@ -2535,6 +5058,7 @@ class PlatformService:
                 "updated_at": now,
             }
             tx.upsert("rfqs", rfq_row, None)
+            self._rfq_material_hints[rfq_id] = (str(material_id), float(quantity))
 
             suppliers = [
                 s for s in self.store.get_table("suppliers") if s.get("tenant_id") == ctx.tenant_id
@@ -2646,14 +5170,32 @@ class PlatformService:
             next_rfq: CsvRow = {**rfq, "status": "awarded", "updated_at": now}
             tx.upsert("rfqs", next_rfq, rfq)
 
+            hint = self._rfq_material_hints.get(rfq_id)
+            po_material_id = hint[0] if hint else "MAT-0001"
+            po_line_qty = hint[1] if hint else _num(award_row.get("awarded_quantity"), 1000.0)
+            po_total_cost = _num(quote.get("landed_cost")) * 1000.0
             po_id = f"PO-{self._next_seq_number('purchase_orders', 'po_id', 'PO-'):06d}"
+
+            po_apr_row, po_step_rows = self._stage_centralized_approval(
+                tx,
+                subject_type="purchase_order",
+                subject_id=po_id,
+                amount=po_total_cost,
+                plant_id=rfq.get("plant_id", ""),
+                ctx=ctx,
+                task_id=award_id,
+                now=now,
+            )
+            po_apr_id = po_apr_row["approval_id"]
+            self._approval_requesters[po_apr_id] = ctx.user_id
+
             po_row: CsvRow = {
                 "po_id": po_id,
                 "rfq_id": rfq_id,
                 "supplier_id": quote.get("supplier_id", ""),
                 "budget_id": "BUD-0001",
-                "approval_id": f"APR-PO-{int(time.time() * 1000)}",
-                "total_cost": str(_num(quote.get("landed_cost")) * 1000),
+                "approval_id": po_apr_id,
+                "total_cost": str(po_total_cost),
                 "currency_code": quote.get("currency_code") or "INR",
                 "status": "pending_approval",
                 "tenant_id": ctx.tenant_id,
@@ -2663,11 +5205,36 @@ class PlatformService:
             }
             tx.upsert("purchase_orders", po_row, None)
 
+            po_line_id = f"POL-{self._next_seq_number('purchase_order_lines', 'po_line_id', 'POL-'):06d}"
+            po_line_row: CsvRow = {
+                "po_line_id": po_line_id,
+                "po_id": po_id,
+                "material_id": po_material_id,
+                "quantity": self._fmt_qty(po_line_qty),
+                "unit_price": str(_num(quote.get("landed_cost"))),
+                "promised_date": str(quote.get("valid_until") or now[:10]),
+                "tenant_id": ctx.tenant_id,
+                "plant_id": rfq.get("plant_id", ""),
+                "created_at": now,
+                "updated_at": now,
+            }
+            tx.upsert("purchase_order_lines", po_line_row, None)
+
             def _after() -> None:
                 live_award = self.store.get_live_row("award_decisions", award_id) or award_row
                 live_po = self.store.get_live_row("purchase_orders", po_id) or po_row
+                live_po_line = self.store.get_live_row("purchase_order_lines", po_line_id) or po_line_row
+                live_apr = self.store.get_live_row("approval_requests", po_apr_id) or po_apr_row
+                live_steps = [
+                    self.store.get_live_row("approval_steps", sr["approval_step_id"]) or sr
+                    for sr in po_step_rows
+                ]
                 self.store.push_group(self.store.awards_by_rfq_id, rfq_id, live_award)
                 self.store.po_by_id[po_id] = live_po
+                self.store.push_group(self.store.po_lines_by_po_id, po_id, live_po_line)
+                self.store.approvals_by_id[po_apr_id] = live_apr
+                self.store.push_group(self.store.approvals_by_subject_id, po_id, live_apr)
+                self.store.approval_steps_by_approval_id[po_apr_id] = live_steps
 
             tx.on_after_commit(_after)
 
@@ -2705,112 +5272,680 @@ class PlatformService:
                 "approvedAt": po.get("updated_at", ""),
                 "alreadyApproved": True,
             }
-        now = self._now_str()
 
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            next_po: CsvRow = {**po, "status": "approved", "updated_at": now}
-            tx.upsert("purchase_orders", next_po, po)
-            return {
-                "poId": po["po_id"],
-                "status": next_po["status"],
-                "approvedBy": ctx.user_id,
-                "approvedAt": now,
-            }
+        apr = self.store.approvals_by_id.get(po.get("approval_id", ""))
+        if not apr:
+            candidates = [
+                a for a in self.store.approvals_by_subject_id.get(po_id, [])
+                if a.get("tenant_id") == ctx.tenant_id and a.get("subject_type") == "purchase_order"
+            ]
+            apr = candidates[-1] if candidates else None
 
-        return self.store.run_transaction(self._actor(ctx), "APPROVE_PURCHASE_ORDER", _tx_fn)
+        if not apr:
+            now = self._now_str()
 
-    def record_receipt(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
+            def _create_po_apr(tx: StoreTransaction) -> str:
+                apr_row, step_rows = self._stage_centralized_approval(
+                    tx,
+                    subject_type="purchase_order",
+                    subject_id=po_id,
+                    amount=_num(po.get("total_cost")),
+                    plant_id=po.get("plant_id", ""),
+                    ctx=ctx,
+                    task_id=po.get("rfq_id") or po_id,
+                    now=now,
+                )
+                aid = apr_row["approval_id"]
+                tx.upsert("purchase_orders", {**po, "approval_id": aid, "updated_at": now}, po)
+
+                def _after_c() -> None:
+                    self.store.approvals_by_id[aid] = apr_row
+                    self.store.push_group(self.store.approvals_by_subject_id, po_id, apr_row)
+                    self.store.approval_steps_by_approval_id[aid] = step_rows
+                    self.store.po_by_id[po_id] = {**po, "approval_id": aid, "updated_at": now}
+
+                tx.on_after_commit(_after_c)
+                return aid
+
+            apr_id = self.store.run_transaction(self._actor(ctx), "CREATE_PO_APPROVAL", _create_po_apr)
+        else:
+            apr_id = apr["approval_id"]
+
+        apr_res = self.decide_approval(
+            apr_id,
+            {
+                "decision": "APPROVE",
+                "reason": f"PO approved by {ctx.role}",
+                "expectedVersion": self.store.get_version(f"approval:{apr_id}"),
+            },
+            ctx,
+        )
+        updated_po = self.store.po_by_id.get(po_id) or po
+        return {
+            "poId": po_id,
+            "status": updated_po.get("status", "pending_approval"),
+            "approvalId": apr_id,
+            "approvalStatus": apr_res["status"],
+            "approvalLevel": apr_res.get("approvalLevel", "L1"),
+            "approvedBy": ctx.user_id,
+            "approvedAt": apr_res.get("responseAt") or self._now_str(),
+        }
+
+    def record_receipt(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         po_id = payload.get("poId")
         received_qty = payload.get("receivedQty")
         if not po_id or not (isinstance(received_qty, (int, float)) and received_qty > 0):
             raise HttpError(400, "INVALID_GRN", "poId and positive receivedQty are required.")
 
-        plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
-        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
-        existing_po = self.store.po_by_id.get(str(po_id))
-        if existing_po:
-            assert_entity_scope(ctx, existing_po, f"Purchase Order {po_id}")
+        po_id_str = str(po_id).strip()
+        with self._entity_lock(f"grn-po:{ctx.tenant_id}:{po_id_str}"):
+            operation = "POST:/inbound/receipts"
+            request_hash = json.dumps(
+                {
+                    "poId": po_id_str,
+                    "poLineId": payload.get("poLineId"),
+                    "materialId": payload.get("materialId"),
+                    "receivedQty": received_qty,
+                    "rejectedQty": payload.get("rejectedQty"),
+                    "qcResult": payload.get("qcResult"),
+                    "passedQty": payload.get("passedQty"),
+                    "conditionalQty": payload.get("conditionalQty"),
+                    "failedQty": payload.get("failedQty"),
+                    "plantId": payload.get("plantId"),
+                },
+                sort_keys=True,
+            )
+            replayed = self._lookup_idempotent_replay(ctx, operation, po_id_str, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
 
-        rejected_qty = payload.get("rejectedQty") or 0
-        qc_result = payload.get("qcResult") or "pass"
-        grn_status = "accepted" if qc_result == "pass" else "quarantined"
-        now = self._now_str()
+            existing_po = self.store.po_by_id.get(po_id_str)
+            if not existing_po:
+                raise HttpError(404, "PO_NOT_FOUND", f"Purchase Order {po_id_str} not found.")
+            assert_entity_scope(ctx, existing_po, f"Purchase Order {po_id_str}")
 
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            grn_id = f"GRN-{self._next_seq_number('goods_receipt_notes', 'grn_id', 'GRN-'):06d}"
-            grn_row: CsvRow = {
-                "grn_id": grn_id,
-                "po_id": str(po_id),
-                "asn_id": str(payload.get("asnId") or f"ASN-{int(time.time() * 1000)}"),
-                "arrival_date": now[:10],
-                "status": grn_status,
-                "tenant_id": ctx.tenant_id,
-                "plant_id": plant_id,
-                "created_at": now,
-                "updated_at": now,
-            }
-            tx.upsert("goods_receipt_notes", grn_row, None)
-
-            ts = int(time.time() * 1000)
-            line_id = f"GRNL-{ts}"
-            line_row: CsvRow = {
-                "grn_line_id": line_id,
-                "grn_id": grn_id,
-                "po_line_id": "POL-NEW",
-                "qty_received": str(received_qty),
-                "qty_rejected": str(rejected_qty),
-                "tenant_id": ctx.tenant_id,
-                "plant_id": plant_id,
-                "created_at": now,
-                "updated_at": now,
-            }
-            tx.upsert("grn_lines", line_row, None)
-
-            insp_id = f"INSP-{ts}"
-            qc_row: CsvRow = {
-                "inspection_id": insp_id,
-                "grn_line_id": line_id,
-                "inspector_user_id": ctx.user_id,
-                "result": str(qc_result),
-                "notes": "Recorded via Inbound Dock Workbench",
-                "tenant_id": ctx.tenant_id,
-                "plant_id": plant_id,
-                "created_at": now,
-                "updated_at": now,
-            }
-            tx.upsert("qc_inspections", qc_row, None)
-
-            def _after() -> None:
-                self.store.grns_by_id[grn_id] = self.store.get_live_row("goods_receipt_notes", grn_id) or grn_row
-                self.store.grn_lines_by_grn_id[grn_id] = [
-                    self.store.get_live_row("grn_lines", line_id) or line_row
-                ]
-                self.store.qc_by_grn_line_id[line_id] = (
-                    self.store.get_live_row("qc_inspections", insp_id) or qc_row
+            plant_id = str(
+                payload.get("plantId")
+                or existing_po.get("plant_id")
+                or ctx.plant_id
+                or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
+            )
+            assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+            if existing_po.get("plant_id") and existing_po.get("plant_id") != plant_id:
+                raise HttpError(
+                    403,
+                    "PLANT_SCOPE_MISMATCH",
+                    f"Purchase Order {po_id_str} belongs to plant {existing_po.get('plant_id')}, not {plant_id}.",
                 )
 
-            tx.on_after_commit(_after)
+            po_lines = self.store.po_lines_by_po_id.get(po_id_str, [])
+            if not po_lines:
+                raise HttpError(400, "PO_LINE_NOT_FOUND", f"Purchase Order {po_id_str} has no PO lines.")
 
-            return {
-                "id": grn_id,
-                "grnNumber": grn_id,
-                "poNumber": grn_row["po_id"],
-                "status": grn_status,
-                "qmsDisposition": (
-                    "PASS" if qc_result == "pass" else ("QUARANTINE" if qc_result == "conditional" else "FAIL")
-                ),
-                "receivedQty": received_qty,
-                "discrepancyQty": rejected_qty,
-            }
+            requested_po_line_id = payload.get("poLineId")
+            requested_material_id = payload.get("materialId")
+            po_line: Optional[CsvRow] = None
+            if requested_po_line_id:
+                po_line = next((l for l in po_lines if l.get("po_line_id") == str(requested_po_line_id)), None)
+                if not po_line:
+                    raise HttpError(
+                        404,
+                        "PO_LINE_NOT_FOUND",
+                        f"PO line {requested_po_line_id} not found on Purchase Order {po_id_str}.",
+                    )
+            elif requested_material_id:
+                po_line = next((l for l in po_lines if l.get("material_id") == str(requested_material_id)), None)
+                if not po_line:
+                    raise HttpError(
+                        400,
+                        "INVALID_GRN_MATERIAL",
+                        f"Material {requested_material_id} is not on Purchase Order {po_id_str}.",
+                    )
+            else:
+                po_line = po_lines[0]
 
-        return self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+            po_line_id = str(po_line["po_line_id"])
+            material_id = str(po_line.get("material_id") or "")
+            if not material_id or material_id not in self.store.materials_by_id:
+                raise HttpError(400, "INVALID_MATERIAL", f"Material {material_id or 'UNKNOWN'} does not exist.")
+
+            ordered_qty = _num(po_line.get("quantity"))
+            already_received = sum(
+                _num(gl.get("qty_received"))
+                for gl in self.store.get_table("grn_lines")
+                if gl.get("po_line_id") == po_line_id and gl.get("tenant_id") == ctx.tenant_id
+            )
+            if ordered_qty > 0 and already_received + float(received_qty) > ordered_qty + 1e-6:
+                raise HttpError(
+                    409,
+                    "PO_LINE_OVER_RECEIPT",
+                    f"Receipt qty {received_qty} exceeds remaining open PO line quantity ({self._qty_out(max(0.0, ordered_qty - already_received))}).",
+                )
+
+            has_explicit_split = any(k in payload for k in ("passedQty", "conditionalQty", "failedQty"))
+            if has_explicit_split:
+                passed_qty = float(payload.get("passedQty") or 0)
+                conditional_qty = float(payload.get("conditionalQty") or 0)
+                failed_qty = float(payload.get("failedQty") or 0)
+                if passed_qty < 0 or conditional_qty < 0 or failed_qty < 0:
+                    raise HttpError(400, "INVALID_QC_QUANTITIES", "QC quantities cannot be negative.")
+                if abs((passed_qty + conditional_qty + failed_qty) - float(received_qty)) > 1e-6:
+                    raise HttpError(
+                        400,
+                        "INVALID_QC_QUANTITIES",
+                        "passedQty + conditionalQty + failedQty must equal receivedQty.",
+                    )
+                if conditional_qty > 0:
+                    qc_result = "conditional"
+                elif failed_qty > 0 and passed_qty == 0:
+                    qc_result = "fail"
+                else:
+                    qc_result = "pass"
+            else:
+                qc_result = str(payload.get("qcResult") or "pass").strip().lower()
+                if qc_result not in ("pass", "conditional", "fail"):
+                    raise HttpError(400, "INVALID_QC_RESULT", "qcResult must be pass, conditional, or fail.")
+                raw_rejected = float(payload.get("rejectedQty") or 0)
+                if raw_rejected < 0 or raw_rejected > float(received_qty) + 1e-6:
+                    raise HttpError(400, "INVALID_GRN", "rejectedQty must be between 0 and receivedQty.")
+                if qc_result == "pass":
+                    passed_qty = float(received_qty) - raw_rejected
+                    conditional_qty = 0.0
+                    failed_qty = raw_rejected
+                elif qc_result == "conditional":
+                    passed_qty = 0.0
+                    conditional_qty = float(received_qty) - raw_rejected
+                    failed_qty = raw_rejected
+                else:
+                    passed_qty = 0.0
+                    conditional_qty = 0.0
+                    failed_qty = float(received_qty)
+
+            if conditional_qty > 0 and passed_qty > 0:
+                grn_status = "partially_accepted"
+            elif conditional_qty > 0 or (failed_qty > 0 and passed_qty == 0):
+                grn_status = "quarantined"
+            elif failed_qty > 0 and passed_qty > 0:
+                grn_status = "partially_accepted"
+            else:
+                grn_status = "accepted"
+
+            lot_id = str(payload.get("lotId") or "")
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                grn_id = f"GRN-{self._next_seq_number('goods_receipt_notes', 'grn_id', 'GRN-'):06d}"
+                grn_row: CsvRow = {
+                    "grn_id": grn_id,
+                    "po_id": po_id_str,
+                    "asn_id": str(payload.get("asnId") or f"ASN-{int(time.time() * 1000)}"),
+                    "arrival_date": now[:10],
+                    "status": grn_status,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("goods_receipt_notes", grn_row, None)
+
+                ts = int(time.time() * 1000)
+                line_id = f"GRNL-{ts}"
+                line_row: CsvRow = {
+                    "grn_line_id": line_id,
+                    "grn_id": grn_id,
+                    "po_line_id": po_line_id,
+                    "lot_id": lot_id,
+                    "qty_received": self._fmt_qty(float(received_qty)),
+                    "qty_accepted": self._fmt_qty(passed_qty),
+                    "qty_rejected": self._fmt_qty(failed_qty),
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("grn_lines", line_row, None)
+
+                insp_id = f"INSP-{ts}"
+                qc_row: CsvRow = {
+                    "inspection_id": insp_id,
+                    "grn_line_id": line_id,
+                    "result": qc_result,
+                    "defects": str(payload.get("notes") or "Recorded via Inbound Dock Workbench"),
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("qc_inspections", qc_row, None)
+
+                existing_stock = self._find_stock_row(ctx.tenant_id, plant_id, material_id, lot_id)
+                if existing_stock is None:
+                    stock_id = f"STK-{self._next_seq_number('inventory_stock', 'stock_id', 'STK-'):06d}"
+                    location_id = str(payload.get("locationId") or f"LOC-{plant_id}-RECV")
+                    base_stock: CsvRow = {
+                        "stock_id": stock_id,
+                        "location_id": location_id,
+                        "material_id": material_id,
+                        "lot_id": lot_id,
+                        "on_hand": "0",
+                        "allocated": "0",
+                        "reserved": "0",
+                        "damaged_rejected": "0",
+                        "blocked": "0",
+                        "qc_hold": "0",
+                        "in_transit": "0",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    prev_stock = None
+                else:
+                    base_stock = existing_stock
+                    prev_stock = existing_stock
+                    location_id = base_stock.get("location_id", "")
+
+                updated_stock: CsvRow = {
+                    **base_stock,
+                    "on_hand": self._fmt_qty(_num(base_stock.get("on_hand")) + passed_qty),
+                    "qc_hold": self._fmt_qty(_num(base_stock.get("qc_hold")) + conditional_qty),
+                    "damaged_rejected": self._fmt_qty(_num(base_stock.get("damaged_rejected")) + failed_qty),
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_stock", updated_stock, prev_stock)
+
+                next_mov_seq = self._next_seq_number("inventory_movements", "movement_id", "MOV-")
+                mov_idx = 0
+                for mov_type, mov_qty in (
+                    ("GRN_RECEIPT_USABLE", passed_qty),
+                    ("GRN_RECEIPT_QUARANTINE", conditional_qty),
+                    ("GRN_RECEIPT_REJECTED", failed_qty),
+                ):
+                    if mov_qty > 0:
+                        tx.upsert(
+                            "inventory_movements",
+                            {
+                                "movement_id": f"MOV-{next_mov_seq + mov_idx:07d}",
+                                "material_id": material_id,
+                                "location_id": location_id,
+                                "lot_id": lot_id,
+                                "movement_type": mov_type,
+                                "quantity": self._fmt_qty(mov_qty),
+                                "reference": grn_id,
+                                "tenant_id": ctx.tenant_id,
+                                "plant_id": plant_id,
+                                "created_at": now,
+                                "updated_at": now,
+                            },
+                            None,
+                        )
+                        mov_idx += 1
+
+                def _after() -> None:
+                    self.store.grns_by_id[grn_id] = self.store.get_live_row("goods_receipt_notes", grn_id) or grn_row
+                    self.store.grn_lines_by_grn_id[grn_id] = [
+                        self.store.get_live_row("grn_lines", line_id) or line_row
+                    ]
+                    self.store.qc_by_grn_line_id[line_id] = (
+                        self.store.get_live_row("qc_inspections", insp_id) or qc_row
+                    )
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "id": grn_id,
+                    "grnNumber": grn_id,
+                    "poNumber": grn_row["po_id"],
+                    "poLineId": po_line_id,
+                    "materialId": material_id,
+                    "status": grn_status,
+                    "qmsDisposition": (
+                        "PASS" if qc_result == "pass" else ("QUARANTINE" if qc_result == "conditional" else "FAIL")
+                    ),
+                    "receivedQty": received_qty,
+                    "passedQty": self._qty_out(passed_qty),
+                    "conditionalQty": self._qty_out(conditional_qty),
+                    "failedQty": self._qty_out(failed_qty),
+                    "discrepancyQty": self._qty_out(failed_qty),
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=po_id_str,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+
+    @staticmethod
+    def _parse_positive_num(raw_val: Any, label: str = "value") -> float:
+        if raw_val is None or isinstance(raw_val, bool):
+            raise HttpError(400, "INVALID_NUMBER", f"{label} must be a positive number.")
+        try:
+            num = float(raw_val)
+        except (TypeError, ValueError) as exc:
+            raise HttpError(400, "INVALID_NUMBER", f"{label} must be a positive number.") from exc
+        if num != num or abs(num) == float("inf") or num <= 0:
+            raise HttpError(400, "INVALID_NUMBER", f"{label} must be a positive number.")
+        return num
+
+    def _is_shipment_booking_approved(self, shp: CsvRow) -> bool:
+        status = str(shp.get("status") or "").strip().lower()
+        if status in {"booked", "in_transit", "delivered", "failed_delivery", "pod_disputed"}:
+            return True
+        if status in {"cancelled", "rejected"}:
+            return False
+        approvals = self.store.approvals_by_subject_id.get(shp.get("shipment_id", ""), [])
+        return any(
+            a.get("tenant_id") == shp.get("tenant_id")
+            and a.get("subject_type") == "shipment_booking"
+            and a.get("status") == "approved"
+            for a in approvals
+        )
+
+    def create_shipment(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        order_id = str(payload.get("orderId") or "").strip()
+        carrier_id = str(payload.get("carrierId") or "").strip()
+        packages_raw = payload.get("packages")
+        if not order_id or not carrier_id:
+            raise HttpError(400, "INVALID_SHIPMENT", "orderId and carrierId are required.")
+        if not isinstance(packages_raw, list) or not packages_raw:
+            raise HttpError(400, "INVALID_PACKAGES", "packages must be a non-empty list.")
+
+        eta = str(payload.get("eta") or "").strip()
+        vehicle_no = str(payload.get("vehicleNo") or "").strip()
+        lr_number = str(payload.get("lrNumber") or "").strip()
+        tracking_number = str(payload.get("trackingNumber") or "").strip()
+        eway_bill_raw = payload.get("ewayBill")
+
+        request_hash = json.dumps(
+            {
+                "orderId": order_id,
+                "carrierId": carrier_id,
+                "packages": packages_raw,
+                "eta": eta,
+                "vehicleNo": vehicle_no,
+                "lrNumber": lr_number,
+                "trackingNumber": tracking_number,
+                "ewayBill": eway_bill_raw,
+            },
+            sort_keys=True,
+        )
+        operation = "CREATE_SHIPMENT"
+        replayed = self._lookup_idempotent_replay(ctx, operation, order_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        order_row = self.store.orders_by_id.get(order_id)
+        if not order_row:
+            raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
+        assert_entity_scope(ctx, order_row, f"Order {order_id}")
+        plant_id = str(order_row.get("plant_id") or ctx.plant_id or "")
+
+        order_status = str(order_row.get("status") or "").strip().lower()
+        if order_status not in {"confirmed", "in_production", "promised"}:
+            raise HttpError(
+                409,
+                "ORDER_NOT_READY_FOR_SHIPMENT",
+                f"Order {order_id} has status '{order_status}' and is not ready for shipment.",
+            )
+        feasibility_status = str(order_row.get("feasibility_status") or "").strip().lower()
+        if feasibility_status in {"infeasible", "blocked", "credit_hold"}:
+            raise HttpError(
+                409,
+                "ORDER_NOT_READY_FOR_SHIPMENT",
+                f"Order {order_id} feasibility status '{feasibility_status}' blocks shipment creation.",
+            )
+
+        carrier = self.store.carriers_by_id.get(carrier_id)
+        if not carrier:
+            raise HttpError(404, "CARRIER_NOT_FOUND", f"Carrier {carrier_id} not found.")
+        assert_tenant_access(ctx, carrier.get("tenant_id"), f"Carrier {carrier_id}")
+        carrier_plant = str(carrier.get("plant_id") or "").strip()
+        if carrier_plant and carrier_plant != plant_id:
+            raise HttpError(
+                403,
+                "PLANT_SCOPE_FORBIDDEN",
+                f"Carrier {carrier_id} belongs to plant {carrier_plant}, not {plant_id}.",
+            )
+
+        order_items = {
+            it["item_id"]: it
+            for it in self.store.order_items_by_order_id.get(order_id, [])
+            if it.get("tenant_id") == ctx.tenant_id
+        }
+        order_schedules = {
+            sc["schedule_id"]: sc
+            for sc in self.store.fulfilment_schedules_by_order_id.get(order_id, [])
+            if sc.get("tenant_id") == ctx.tenant_id
+        }
+
+        parsed_packages: List[Dict[str, Any]] = []
+        requested_by_item: Dict[str, float] = {}
+        for pkg in packages_raw:
+            if not isinstance(pkg, dict):
+                raise HttpError(400, "INVALID_PACKAGES", "Each package entry must be an object.")
+            item_id = str(pkg.get("orderItemId") or "").strip()
+            item_row = order_items.get(item_id)
+            if not item_row:
+                raise HttpError(
+                    400,
+                    "INVALID_PACKAGE_ITEM",
+                    f"Order item '{item_id}' does not belong to order {order_id}.",
+                )
+            qty = self._parse_positive_num(pkg.get("quantity"), "package quantity")
+            product_id = str(pkg.get("productId") or item_row.get("product_id") or "").strip()
+            if product_id != str(item_row.get("product_id") or "").strip():
+                raise HttpError(
+                    400,
+                    "INVALID_PACKAGE_PRODUCT",
+                    f"Package product '{product_id}' does not match order item {item_id} product '{item_row.get('product_id')}'.",
+                )
+            schedule_id = str(pkg.get("scheduleId") or "").strip()
+            if schedule_id:
+                sched_row = order_schedules.get(schedule_id)
+                if not sched_row or sched_row.get("order_item_id") != item_id:
+                    raise HttpError(
+                        400,
+                        "INVALID_PACKAGE_SCHEDULE",
+                        f"Schedule '{schedule_id}' does not match order item {item_id}.",
+                    )
+            raw_weight = pkg.get("weight")
+            weight_val = 0.0
+            if raw_weight is not None and str(raw_weight).strip() != "":
+                try:
+                    weight_val = float(raw_weight)
+                except (TypeError, ValueError) as exc:
+                    raise HttpError(400, "INVALID_PACKAGE_WEIGHT", "package weight must be a non-negative number.") from exc
+                if weight_val < 0 or weight_val != weight_val or abs(weight_val) == float("inf"):
+                    raise HttpError(400, "INVALID_PACKAGE_WEIGHT", "package weight must be a non-negative number.")
+
+            requested_by_item[item_id] = requested_by_item.get(item_id, 0.0) + qty
+            parsed_packages.append(
+                {
+                    "order_item_id": item_id,
+                    "product_id": product_id,
+                    "quantity": qty,
+                    "weight": weight_val,
+                    "schedule_id": schedule_id,
+                }
+            )
+
+        ewb_no = ""
+        ewb_irn = ""
+        ewb_valid_until = ""
+        if eway_bill_raw is not None:
+            if not isinstance(eway_bill_raw, dict) or not str(eway_bill_raw.get("ewbNo") or "").strip():
+                raise HttpError(400, "INVALID_EWAY_BILL", "ewayBill.ewbNo is required when ewayBill is provided.")
+            ewb_no = str(eway_bill_raw.get("ewbNo") or "").strip()
+            ewb_irn = str(eway_bill_raw.get("irn") or "").strip()
+            ewb_valid_until = str(eway_bill_raw.get("validUntil") or "").strip()
+
+        with self._entity_lock(f"order_ship:{ctx.tenant_id}:{order_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, order_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            already_shipped_by_item: Dict[str, float] = {}
+            for existing_shp in self.store.shipments_by_order_id.get(order_id, []):
+                if existing_shp.get("tenant_id") != ctx.tenant_id:
+                    continue
+                if str(existing_shp.get("status") or "").strip().lower() in {"cancelled", "rejected"}:
+                    continue
+                for existing_pkg in self.store.packages_by_shipment_id.get(existing_shp["shipment_id"], []):
+                    iid = str(existing_pkg.get("order_item_id") or "")
+                    already_shipped_by_item[iid] = already_shipped_by_item.get(iid, 0.0) + _num(existing_pkg.get("quantity"))
+
+            for item_id, req_qty in requested_by_item.items():
+                ordered_qty = _num(order_items[item_id].get("quantity"))
+                already_qty = already_shipped_by_item.get(item_id, 0.0)
+                if already_qty + req_qty > ordered_qty + 1e-6:
+                    raise HttpError(
+                        409,
+                        "PACKAGE_QUANTITY_EXCEEDED",
+                        f"Order item {item_id} only has {self._qty_out(max(0.0, ordered_qty - already_qty))} units remaining to ship.",
+                    )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                shp_id = f"SHP-{self._next_seq_number('shipments', 'shipment_id', 'SHP-'):06d}"
+                shp_row: CsvRow = {
+                    "shipment_id": shp_id,
+                    "order_id": order_id,
+                    "carrier_id": carrier_id,
+                    "tracking_number": tracking_number,
+                    "dispatch_date": "",
+                    "eta": eta,
+                    "lr_number": lr_number,
+                    "vehicle_no": vehicle_no,
+                    "status": "pending_booking",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("shipments", shp_row, None)
+                tx.set_version(f"shipment:{shp_id}", 1)
+
+                pkg_seq = self._next_seq_number("shipment_packages", "package_id", "PKG-")
+                pkg_rows: List[CsvRow] = []
+                for idx, pkg in enumerate(parsed_packages):
+                    pkg_row: CsvRow = {
+                        "package_id": f"PKG-{pkg_seq + idx:06d}",
+                        "shipment_id": shp_id,
+                        "product_id": pkg["product_id"],
+                        "quantity": self._fmt_qty(pkg["quantity"]),
+                        "weight": str(pkg["weight"]),
+                        "order_item_id": pkg["order_item_id"],
+                        "schedule_id": pkg["schedule_id"],
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("shipment_packages", pkg_row, None)
+                    pkg_rows.append(pkg_row)
+
+                ewb_row: Optional[CsvRow] = None
+                if ewb_no:
+                    ewb_id = f"EWB-{self._next_seq_number('eway_bills', 'ewb_id', 'EWB-'):06d}"
+                    ewb_row = {
+                        "ewb_id": ewb_id,
+                        "shipment_id": shp_id,
+                        "ewb_no": ewb_no,
+                        "irn": ewb_irn,
+                        "valid_until": ewb_valid_until,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("eway_bills", ewb_row, None)
+
+                apr_row, step_rows = self._stage_centralized_approval(
+                    tx,
+                    subject_type="shipment_booking",
+                    subject_id=shp_id,
+                    amount=0.0,
+                    plant_id=plant_id,
+                    ctx=ctx,
+                    task_id=order_id,
+                    now=now,
+                )
+                aid = apr_row["approval_id"]
+
+                def _after() -> None:
+                    live_shp = self.store.get_live_row("shipments", shp_id) or shp_row
+                    self.store.shipments_by_id[shp_id] = live_shp
+                    self.store.push_group(self.store.shipments_by_order_id, order_id, live_shp)
+                    self.store.packages_by_shipment_id[shp_id] = [
+                        self.store.get_live_row("shipment_packages", p["package_id"]) or p
+                        for p in pkg_rows
+                    ]
+                    if ewb_row is not None:
+                        self.store.eway_by_shipment_id[shp_id] = (
+                            self.store.get_live_row("eway_bills", ewb_row["ewb_id"]) or ewb_row
+                        )
+                    self.store.approvals_by_id[aid] = self.store.get_live_row("approval_requests", aid) or apr_row
+                    self.store.push_group(self.store.approvals_by_subject_id, shp_id, self.store.approvals_by_id[aid])
+                    self.store.approval_steps_by_approval_id[aid] = step_rows
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "id": shp_id,
+                    "shipmentId": shp_id,
+                    "orderId": order_id,
+                    "carrierId": carrier_id,
+                    "carrierName": carrier.get("name") or carrier_id,
+                    "plantId": plant_id,
+                    "status": "pending_booking",
+                    "truckBookingApproved": False,
+                    "approvalId": aid,
+                    "packagesCount": len(pkg_rows),
+                    "eWayBillNumber": ewb_no or "Pending",
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=order_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
 
     def approve_shipment_booking(self, shipment_id: str, ctx: RequestContext) -> Dict[str, Any]:
         shp = self.store.shipments_by_id.get(shipment_id)
         if not shp:
             raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
         assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
-        if shp.get("status") not in ("planned", "pending_booking"):
+        status = str(shp.get("status") or "").strip().lower()
+        if status in ("cancelled", "rejected"):
+            raise HttpError(
+                409,
+                "INVALID_SHIPMENT_STATE",
+                f"Shipment {shipment_id} in status '{status}' cannot be approved for booking.",
+            )
+        if status not in ("planned", "pending_booking"):
             return {
                 "shipmentId": shp["shipment_id"],
                 "status": shp.get("status", ""),
@@ -2818,20 +5953,819 @@ class PlatformService:
                 "approvedBy": ctx.user_id,
                 "approvedAt": shp.get("updated_at", ""),
             }
-        now = self._now_str()
 
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            next_shp: CsvRow = {**shp, "status": "dispatched", "updated_at": now}
-            tx.upsert("shipments", next_shp, shp)
-            return {
-                "shipmentId": shp["shipment_id"],
-                "status": next_shp["status"],
-                "truckBookingApproved": True,
-                "approvedBy": ctx.user_id,
-                "approvedAt": now,
-            }
+        candidates = [
+            a for a in self.store.approvals_by_subject_id.get(shipment_id, [])
+            if a.get("tenant_id") == ctx.tenant_id and a.get("subject_type") == "shipment_booking"
+        ]
+        apr = candidates[-1] if candidates else None
+        if not apr:
+            now = self._now_str()
 
-        return self.store.run_transaction(self._actor(ctx), "APPROVE_SHIPMENT_BOOKING", _tx_fn)
+            def _create_shp_apr(tx: StoreTransaction) -> str:
+                apr_row, step_rows = self._stage_centralized_approval(
+                    tx,
+                    subject_type="shipment_booking",
+                    subject_id=shipment_id,
+                    amount=0.0,
+                    plant_id=shp.get("plant_id", ""),
+                    ctx=ctx,
+                    task_id=shp.get("order_id") or shipment_id,
+                    now=now,
+                )
+                aid = apr_row["approval_id"]
+                tx.on_after_commit(
+                    lambda: (
+                        self.store.approvals_by_id.__setitem__(aid, apr_row),
+                        self.store.push_group(self.store.approvals_by_subject_id, shipment_id, apr_row),
+                        self.store.approval_steps_by_approval_id.__setitem__(aid, step_rows),
+                    )
+                )
+                return aid
+
+            apr_id = self.store.run_transaction(self._actor(ctx), "CREATE_SHIPMENT_APPROVAL", _create_shp_apr)
+        else:
+            apr_id = apr["approval_id"]
+
+        apr_res = self.decide_approval(
+            apr_id,
+            {
+                "decision": "APPROVE",
+                "reason": f"Shipment booking approved by {ctx.role}",
+                "expectedVersion": self.store.get_version(f"approval:{apr_id}"),
+            },
+            ctx,
+        )
+        updated_shp = self.store.shipments_by_id.get(shipment_id) or shp
+        return {
+            "shipmentId": shipment_id,
+            "status": updated_shp.get("status", ""),
+            "approvalId": apr_id,
+            "truckBookingApproved": apr_res["status"] == "APPROVED",
+            "approvedBy": ctx.user_id,
+            "approvedAt": apr_res.get("responseAt") or self._now_str(),
+        }
+
+    def dispatch_shipment(
+        self,
+        shipment_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        shp = self.store.shipments_by_id.get(shipment_id)
+        if not shp:
+            raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+        assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
+
+        dispatch_date = str(payload.get("dispatchDate") or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        try:
+            datetime.strptime(dispatch_date, "%Y-%m-%d")
+        except ValueError as exc:
+            raise HttpError(400, "INVALID_DISPATCH_DATE", "dispatchDate must be in YYYY-MM-DD format.") from exc
+
+        vehicle_no = str(payload.get("vehicleNo") or shp.get("vehicle_no") or "").strip()
+        if not vehicle_no:
+            raise HttpError(400, "INVALID_DISPATCH_DETAILS", "vehicleNo is required to dispatch shipment.")
+        lr_number = str(payload.get("lrNumber") or shp.get("lr_number") or "").strip()
+        eta = str(payload.get("eta") or shp.get("eta") or "").strip()
+        location = str(payload.get("location") or f"Plant {shp.get('plant_id') or ''} dock").strip()
+
+        request_hash = json.dumps(
+            {
+                "shipmentId": shipment_id,
+                "dispatchDate": dispatch_date,
+                "vehicleNo": vehicle_no,
+                "lrNumber": lr_number,
+                "eta": eta,
+                "location": location,
+            },
+            sort_keys=True,
+        )
+        operation = "DISPATCH_SHIPMENT"
+        replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            live_shp = self.store.shipments_by_id.get(shipment_id) or shp
+            status = str(live_shp.get("status") or "").strip().lower()
+            if status in ("planned", "pending_booking"):
+                raise HttpError(
+                    409,
+                    "SHIPMENT_NOT_BOOKED",
+                    f"Shipment {shipment_id} cannot be dispatched before booking approval (status '{status}').",
+                )
+            if status != "booked":
+                raise HttpError(
+                    409,
+                    "INVALID_SHIPMENT_STATE",
+                    f"Shipment {shipment_id} in status '{status}' cannot be dispatched.",
+                )
+
+            approvals = [
+                a for a in self.store.approvals_by_subject_id.get(shipment_id, [])
+                if a.get("tenant_id") == ctx.tenant_id and a.get("subject_type") == "shipment_booking"
+            ]
+            if approvals and approvals[-1].get("status") != "approved":
+                raise HttpError(
+                    409,
+                    "SHIPMENT_NOT_BOOKED",
+                    f"Shipment {shipment_id} booking approval {approvals[-1].get('approval_id')} is not approved.",
+                )
+
+            carrier = self.store.carriers_by_id.get(live_shp.get("carrier_id", ""))
+            provider_name = (carrier.get("name") if carrier else None) or live_shp.get("carrier_id", "")
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_shp: CsvRow = {
+                    **live_shp,
+                    "status": "in_transit",
+                    "dispatch_date": dispatch_date,
+                    "vehicle_no": vehicle_no,
+                    "lr_number": lr_number,
+                    "eta": eta,
+                    "updated_at": now,
+                }
+                tx.upsert("shipments", next_shp, live_shp)
+                tx.bump_version(f"shipment:{shipment_id}")
+
+                evt_id = f"TRK-{self._next_seq_number('tracking_events', 'event_id', 'TRK-'):07d}"
+                evt_row: CsvRow = {
+                    "event_id": evt_id,
+                    "shipment_id": shipment_id,
+                    "location": location,
+                    "status": "picked_up",
+                    "event_time": now,
+                    "source": "dispatch",
+                    "provider": provider_name,
+                    "received_at": now,
+                    "dedupe_key": f"dispatch:{shipment_id}",
+                    "eta_type": "predicted",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": live_shp.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("tracking_events", evt_row, None)
+
+                def _after() -> None:
+                    self.store.shipments_by_id[shipment_id] = (
+                        self.store.get_live_row("shipments", shipment_id) or next_shp
+                    )
+                    self.store.push_group(
+                        self.store.tracking_by_shipment_id,
+                        shipment_id,
+                        self.store.get_live_row("tracking_events", evt_id) or evt_row,
+                    )
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "shipmentId": shipment_id,
+                    "status": "in_transit",
+                    "dispatchDate": dispatch_date,
+                    "vehicleNo": vehicle_no,
+                    "lrNumber": lr_number,
+                    "eta": eta,
+                    "initialTrackingEvent": {
+                        "eventId": evt_id,
+                        "status": "picked_up",
+                        "location": location,
+                        "eventTime": now,
+                        "dedupeKey": evt_row["dedupe_key"],
+                    },
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=shipment_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+
+    def record_tracking_event(
+        self,
+        shipment_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        shp = self.store.shipments_by_id.get(shipment_id)
+        if not shp:
+            raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+        assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
+
+        location = str(payload.get("location") or "").strip()
+        evt_status = str(payload.get("status") or "").strip().lower()
+        source = str(payload.get("source") or "").strip()
+        provider = str(payload.get("provider") or "").strip()
+        event_time = str(payload.get("eventTime") or "").strip()
+        received_at = str(payload.get("receivedAt") or "").strip() or self._now_str()
+        eta_type = str(payload.get("etaType") or "predicted").strip()
+
+        allowed_evt_statuses = {
+            "picked_up",
+            "in_transit",
+            "out_for_delivery",
+            "arrived",
+            "delayed",
+            "exception",
+        }
+        if not location or not source or not provider or not event_time:
+            raise HttpError(
+                400,
+                "INVALID_TRACKING_EVENT",
+                "location, source, provider, and eventTime are required.",
+            )
+        if evt_status not in allowed_evt_statuses:
+            raise HttpError(
+                400,
+                "INVALID_TRACKING_STATUS",
+                f"Tracking event status '{evt_status}' is not allowed.",
+            )
+
+        raw_dedupe = str(payload.get("dedupeKey") or "").strip()
+        dedupe_key = raw_dedupe or hashlib.sha256(
+            f"{shipment_id}|{evt_status}|{location}|{event_time}|{source}|{provider}".encode("utf-8")
+        ).hexdigest()[:16]
+
+        request_hash = json.dumps(
+            {
+                "shipmentId": shipment_id,
+                "location": location,
+                "status": evt_status,
+                "source": source,
+                "provider": provider,
+                "eventTime": event_time,
+                "dedupeKey": dedupe_key,
+            },
+            sort_keys=True,
+        )
+        operation = "RECORD_TRACKING_EVENT"
+        replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            live_shp = self.store.shipments_by_id.get(shipment_id) or shp
+            shp_status = str(live_shp.get("status") or "").strip().lower()
+            if shp_status not in {"in_transit", "failed_delivery"}:
+                raise HttpError(
+                    409,
+                    "INVALID_SHIPMENT_STATE",
+                    f"Cannot record tracking event for shipment {shipment_id} in status '{shp_status}'.",
+                )
+
+            existing_evt = next(
+                (
+                    e for e in self.store.tracking_by_shipment_id.get(shipment_id, [])
+                    if e.get("tenant_id") == ctx.tenant_id and e.get("dedupe_key") == dedupe_key
+                ),
+                None,
+            )
+            if existing_evt:
+                return {
+                    "eventId": existing_evt["event_id"],
+                    "shipmentId": shipment_id,
+                    "status": existing_evt.get("status", ""),
+                    "location": existing_evt.get("location", ""),
+                    "eventTime": existing_evt.get("event_time", ""),
+                    "receivedAt": existing_evt.get("received_at", ""),
+                    "dedupeKey": dedupe_key,
+                    "deduplicated": True,
+                    "shipmentStatus": live_shp.get("status", ""),
+                    "podCreated": False,
+                }
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                evt_id = f"TRK-{self._next_seq_number('tracking_events', 'event_id', 'TRK-'):07d}"
+                evt_row: CsvRow = {
+                    "event_id": evt_id,
+                    "shipment_id": shipment_id,
+                    "location": location,
+                    "status": evt_status,
+                    "event_time": event_time,
+                    "source": source,
+                    "provider": provider,
+                    "received_at": received_at,
+                    "dedupe_key": dedupe_key,
+                    "eta_type": eta_type,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": live_shp.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("tracking_events", evt_row, None)
+
+                tx.on_after_commit(
+                    lambda: self.store.push_group(
+                        self.store.tracking_by_shipment_id,
+                        shipment_id,
+                        self.store.get_live_row("tracking_events", evt_id) or evt_row,
+                    )
+                )
+
+                # GPS / carrier arrival updates tracking history only; never creates POD or marks delivered.
+                result = {
+                    "eventId": evt_id,
+                    "shipmentId": shipment_id,
+                    "status": evt_status,
+                    "location": location,
+                    "eventTime": event_time,
+                    "receivedAt": received_at,
+                    "dedupeKey": dedupe_key,
+                    "deduplicated": False,
+                    "shipmentStatus": live_shp.get("status", ""),
+                    "podCreated": False,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=shipment_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+
+    def mark_delivery_failed(
+        self,
+        shipment_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        shp = self.store.shipments_by_id.get(shipment_id)
+        if not shp:
+            raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+        assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
+
+        reason = str(payload.get("reason") or "").strip()
+        if not reason:
+            raise HttpError(400, "INVALID_FAILURE_REASON", "reason is required to mark delivery failed.")
+        location = str(payload.get("location") or "Destination").strip()
+        event_time = str(payload.get("eventTime") or "").strip() or self._now_str()
+
+        request_hash = json.dumps(
+            {"shipmentId": shipment_id, "reason": reason, "location": location, "eventTime": event_time},
+            sort_keys=True,
+        )
+        operation = "FAIL_DELIVERY"
+        replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            live_shp = self.store.shipments_by_id.get(shipment_id) or shp
+            status = str(live_shp.get("status") or "").strip().lower()
+            if status != "in_transit":
+                raise HttpError(
+                    409,
+                    "INVALID_SHIPMENT_STATE",
+                    f"Cannot mark delivery failed for shipment {shipment_id} in status '{status}'.",
+                )
+
+            carrier = self.store.carriers_by_id.get(live_shp.get("carrier_id", ""))
+            provider_name = (carrier.get("name") if carrier else None) or live_shp.get("carrier_id", "")
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_shp: CsvRow = {**live_shp, "status": "failed_delivery", "updated_at": now}
+                tx.upsert("shipments", next_shp, live_shp)
+                tx.bump_version(f"shipment:{shipment_id}")
+
+                evt_id = f"TRK-{self._next_seq_number('tracking_events', 'event_id', 'TRK-'):07d}"
+                dedupe_key = f"fail:{shipment_id}:{hashlib.sha256(f'{reason}|{event_time}'.encode('utf-8')).hexdigest()[:10]}"
+                evt_row: CsvRow = {
+                    "event_id": evt_id,
+                    "shipment_id": shipment_id,
+                    "location": location,
+                    "status": "delivery_failed",
+                    "event_time": event_time,
+                    "source": "delivery_attempt",
+                    "provider": provider_name,
+                    "received_at": now,
+                    "dedupe_key": dedupe_key,
+                    "eta_type": "actual",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": live_shp.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("tracking_events", evt_row, None)
+
+                def _after() -> None:
+                    self.store.shipments_by_id[shipment_id] = (
+                        self.store.get_live_row("shipments", shipment_id) or next_shp
+                    )
+                    self.store.push_group(
+                        self.store.tracking_by_shipment_id,
+                        shipment_id,
+                        self.store.get_live_row("tracking_events", evt_id) or evt_row,
+                    )
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "shipmentId": shipment_id,
+                    "status": "failed_delivery",
+                    "reason": reason,
+                    "eventId": evt_id,
+                    "recordedAt": now,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=shipment_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+
+    def cancel_shipment(
+        self,
+        shipment_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        shp = self.store.shipments_by_id.get(shipment_id)
+        if not shp:
+            raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+        assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
+
+        reason = str(payload.get("reason") or "").strip()
+        if not reason:
+            raise HttpError(400, "INVALID_CANCELLATION_REASON", "reason is required to cancel shipment.")
+
+        request_hash = json.dumps({"shipmentId": shipment_id, "reason": reason}, sort_keys=True)
+        operation = "CANCEL_SHIPMENT"
+        replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            live_shp = self.store.shipments_by_id.get(shipment_id) or shp
+            status = str(live_shp.get("status") or "").strip().lower()
+            if status not in {"planned", "pending_booking", "booked"}:
+                raise HttpError(
+                    409,
+                    "INVALID_SHIPMENT_STATE",
+                    f"Shipment {shipment_id} in status '{status}' cannot be cancelled.",
+                )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_shp: CsvRow = {**live_shp, "status": "cancelled", "updated_at": now}
+                tx.upsert("shipments", next_shp, live_shp)
+                tx.bump_version(f"shipment:{shipment_id}")
+
+                updated_approvals: List[Tuple[str, CsvRow]] = []
+                for apr in self.store.approvals_by_subject_id.get(shipment_id, []):
+                    if (
+                        apr.get("tenant_id") == ctx.tenant_id
+                        and apr.get("subject_type") == "shipment_booking"
+                        and apr.get("status") == "pending"
+                    ):
+                        next_apr: CsvRow = {
+                            **apr,
+                            "status": "cancelled",
+                            "decision_reason": reason,
+                            "response_at": now,
+                            "updated_at": now,
+                        }
+                        tx.upsert("approval_requests", next_apr, apr)
+                        updated_approvals.append((apr["approval_id"], next_apr))
+
+                def _after() -> None:
+                    self.store.shipments_by_id[shipment_id] = (
+                        self.store.get_live_row("shipments", shipment_id) or next_shp
+                    )
+                    for aid, next_apr in updated_approvals:
+                        live_apr = self.store.get_live_row("approval_requests", aid) or next_apr
+                        self.store.approvals_by_id[aid] = live_apr
+                        subj_list = self.store.approvals_by_subject_id.get(shipment_id, [])
+                        for idx, existing_a in enumerate(subj_list):
+                            if existing_a.get("approval_id") == aid:
+                                subj_list[idx] = live_apr
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "shipmentId": shipment_id,
+                    "status": "cancelled",
+                    "reason": reason,
+                    "cancelledAt": now,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=shipment_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+
+    def submit_pod(
+        self,
+        shipment_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        shp = self.store.shipments_by_id.get(shipment_id)
+        if not shp:
+            raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+        assert_entity_scope(ctx, shp, f"Shipment {shipment_id}")
+
+        document_id = str(payload.get("documentId") or "").strip()
+        signed_by = str(payload.get("signedBy") or "").strip()
+        receiver_designation = str(payload.get("receiverDesignation") or "").strip()
+        receiver_organisation = str(payload.get("receiverOrganisation") or "").strip()
+        delivered_at = str(payload.get("deliveredAt") or "").strip()
+        discrepancy_status = str(payload.get("discrepancyStatus") or "none").strip().lower()
+
+        if not document_id:
+            raise HttpError(400, "MISSING_POD_EVIDENCE", "documentId is required for Proof of Delivery.")
+        if not signed_by or not receiver_designation or not receiver_organisation or not delivered_at:
+            raise HttpError(
+                400,
+                "MISSING_POD_METADATA",
+                "signedBy, receiverDesignation, receiverOrganisation, and deliveredAt are required.",
+            )
+        allowed_discrepancies = {"none", "damaged", "shortage", "wrong_item", "refused", "disputed"}
+        if discrepancy_status not in allowed_discrepancies:
+            raise HttpError(
+                400,
+                "INVALID_DISCREPANCY_STATUS",
+                f"discrepancyStatus '{discrepancy_status}' is invalid.",
+            )
+
+        request_hash = json.dumps(
+            {
+                "shipmentId": shipment_id,
+                "documentId": document_id,
+                "signedBy": signed_by,
+                "receiverDesignation": receiver_designation,
+                "receiverOrganisation": receiver_organisation,
+                "deliveredAt": delivered_at,
+                "discrepancyStatus": discrepancy_status,
+            },
+            sort_keys=True,
+        )
+        operation = "SUBMIT_POD"
+        replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        doc = next(
+            (d for d in self.store.get_table("trade_documents") if d.get("document_id") == document_id),
+            None,
+        )
+        if not doc:
+            raise HttpError(404, "DOCUMENT_NOT_FOUND", f"Evidence document {document_id} not found.")
+        assert_entity_scope(ctx, doc, f"Document {document_id}")
+        if str(doc.get("doc_type") or "").strip().lower() != "pod":
+            raise HttpError(
+                400,
+                "INVALID_POD_DOCUMENT",
+                f"Document {document_id} has doc_type '{doc.get('doc_type')}', expected 'pod'.",
+            )
+
+        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            live_shp = self.store.shipments_by_id.get(shipment_id) or shp
+            status = str(live_shp.get("status") or "").strip().lower()
+            if status not in {"in_transit", "failed_delivery"}:
+                raise HttpError(
+                    409,
+                    "INVALID_SHIPMENT_STATE",
+                    f"Cannot submit POD for shipment {shipment_id} in status '{status}'.",
+                )
+            if self.store.pod_by_shipment_id.get(shipment_id):
+                raise HttpError(
+                    409,
+                    "POD_ALREADY_EXISTS",
+                    f"Proof of Delivery already exists for shipment {shipment_id}.",
+                )
+
+            now = self._now_str()
+            next_shp_status = "delivered" if discrepancy_status == "none" else "pod_disputed"
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                pod_id = f"POD-{self._next_seq_number('proof_of_delivery', 'pod_id', 'POD-'):06d}"
+                pod_row: CsvRow = {
+                    "pod_id": pod_id,
+                    "shipment_id": shipment_id,
+                    "document_id": document_id,
+                    "delivered_at": delivered_at,
+                    "signed_by": signed_by,
+                    "receiver_designation": receiver_designation,
+                    "receiver_organisation": receiver_organisation,
+                    "discrepancy_status": discrepancy_status,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": live_shp.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("proof_of_delivery", pod_row, None)
+
+                next_shp: CsvRow = {**live_shp, "status": next_shp_status, "updated_at": now}
+                tx.upsert("shipments", next_shp, live_shp)
+                tx.bump_version(f"shipment:{shipment_id}")
+
+                def _after() -> None:
+                    live_pod = self.store.get_live_row("proof_of_delivery", pod_id) or pod_row
+                    self.store.pod_by_id[pod_id] = live_pod
+                    self.store.pod_by_shipment_id[shipment_id] = live_pod
+                    self.store.shipments_by_id[shipment_id] = (
+                        self.store.get_live_row("shipments", shipment_id) or next_shp
+                    )
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "podId": pod_id,
+                    "shipmentId": shipment_id,
+                    "documentId": document_id,
+                    "deliveredAt": delivered_at,
+                    "signedBy": signed_by,
+                    "receiverDesignation": receiver_designation,
+                    "receiverOrganisation": receiver_organisation,
+                    "discrepancyStatus": discrepancy_status,
+                    "podStatus": "VERIFIED" if discrepancy_status == "none" else "DISPUTED",
+                    "shipmentStatus": next_shp_status,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=shipment_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+
+    def resolve_pod_dispute(
+        self,
+        pod_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if ctx.auth_kind == "service_jwt":
+            raise HttpError(
+                403,
+                "SERVICE_POD_RESOLUTION_FORBIDDEN",
+                "Service accounts cannot resolve POD disputes.",
+            )
+        if ctx.role == "Auditor" or (
+            "pod.review" not in ctx.permissions and "exception.resolve" not in ctx.permissions
+        ):
+            raise HttpError(
+                403,
+                "PERMISSION_DENIED",
+                "Human pod.review or exception.resolve permission is required to resolve POD disputes.",
+            )
+
+        pod = self.store.pod_by_id.get(pod_id)
+        if not pod:
+            raise HttpError(404, "POD_NOT_FOUND", f"Proof of Delivery {pod_id} not found.")
+        assert_entity_scope(ctx, pod, f"POD {pod_id}")
+
+        outcome = str(payload.get("outcome") or "").strip().upper()
+        reason = str(payload.get("reason") or "").strip()
+        if outcome not in {"CLEARED", "CONFIRMED_DISCREPANCY", "REJECTED"}:
+            raise HttpError(
+                400,
+                "INVALID_RESOLUTION_OUTCOME",
+                "outcome must be one of CLEARED, CONFIRMED_DISCREPANCY, REJECTED.",
+            )
+        if not reason:
+            raise HttpError(400, "INVALID_RESOLUTION_REASON", "reason is required to resolve POD dispute.")
+
+        request_hash = json.dumps(
+            {"podId": pod_id, "outcome": outcome, "reason": reason},
+            sort_keys=True,
+        )
+        operation = "RESOLVE_POD_DISPUTE"
+        replayed = self._lookup_idempotent_replay(ctx, operation, pod_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        shipment_id = str(pod.get("shipment_id") or "")
+        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+            replayed = self._lookup_idempotent_replay(ctx, operation, pod_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            live_pod = self.store.pod_by_id.get(pod_id) or pod
+            current_discrepancy = str(live_pod.get("discrepancy_status") or "").strip().lower()
+            if current_discrepancy == "none":
+                raise HttpError(
+                    409,
+                    "POD_NOT_DISPUTED",
+                    f"Proof of Delivery {pod_id} does not have an active dispute.",
+                )
+
+            live_shp = self.store.shipments_by_id.get(shipment_id)
+            if not live_shp:
+                raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
+
+            now = self._now_str()
+            next_discrepancy = "none" if outcome == "CLEARED" else current_discrepancy
+            next_shp_status = "delivered" if outcome == "CLEARED" else "failed_delivery"
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                # Preserve original evidence (document_id, signed_by, receiver_designation, receiver_organisation, delivered_at)
+                next_pod: CsvRow = {
+                    **live_pod,
+                    "discrepancy_status": next_discrepancy,
+                    "updated_at": now,
+                }
+                tx.upsert("proof_of_delivery", next_pod, live_pod)
+
+                next_shp: CsvRow = {**live_shp, "status": next_shp_status, "updated_at": now}
+                tx.upsert("shipments", next_shp, live_shp)
+                tx.bump_version(f"shipment:{shipment_id}")
+
+                def _after() -> None:
+                    updated_pod = self.store.get_live_row("proof_of_delivery", pod_id) or next_pod
+                    self.store.pod_by_id[pod_id] = updated_pod
+                    self.store.pod_by_shipment_id[shipment_id] = updated_pod
+                    self.store.shipments_by_id[shipment_id] = (
+                        self.store.get_live_row("shipments", shipment_id) or next_shp
+                    )
+
+                tx.on_after_commit(_after)
+
+                result = {
+                    "podId": pod_id,
+                    "shipmentId": shipment_id,
+                    "outcome": outcome,
+                    "reason": reason,
+                    "resolvedBy": ctx.user_id,
+                    "resolvedAt": now,
+                    "discrepancyStatus": next_discrepancy,
+                    "shipmentStatus": next_shp_status,
+                    "documentId": live_pod.get("document_id", ""),
+                    "signedBy": live_pod.get("signed_by", ""),
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=pod_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=result,
+                    )
+                return result
+
+            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
 
     def invite_user(self, payload: Dict[str, Any], ctx: RequestContext) -> CsvRow:
         name = payload.get("name")
