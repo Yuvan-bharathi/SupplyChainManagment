@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import math
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from app.data.csv_parser import CsvRow
 from app.data.data_store import RelationalDataStore, StoreTransaction, TransactionActor
@@ -67,7 +67,7 @@ class PlatformService:
     def __init__(self, store: RelationalDataStore) -> None:
         self.store = store
         self._locks_guard = threading.Lock()
-        self._entity_locks: Dict[str, threading.Lock] = {}
+        self._entity_locks: Dict[str, threading.RLock] = {}
         self._rfq_material_hints: Dict[str, Tuple[str, float]] = {}
         self._approval_requesters: Dict[str, str] = {}
 
@@ -76,10 +76,29 @@ class PlatformService:
         with self._locks_guard:
             lock = self._entity_locks.get(key)
             if lock is None:
-                lock = threading.Lock()
+                lock = threading.RLock()
                 self._entity_locks[key] = lock
         with lock:
             yield
+
+    @contextmanager
+    def _distributed_lock(
+        self,
+        keys: Sequence[str],
+        *,
+        refresh_tables: Sequence[str] = (),
+        row_locks: Sequence[Tuple[str, str]] = (),
+    ) -> Iterator[None]:
+        sorted_keys = sorted(set(keys))
+        with ExitStack() as stack:
+            for key in sorted_keys:
+                stack.enter_context(self._entity_lock(key))
+            with self.store.distributed_transaction(
+                sorted_keys,
+                refresh_tables=refresh_tables,
+                row_locks=row_locks,
+            ):
+                yield
 
     def _filter_scope(
         self,
@@ -2285,6 +2304,8 @@ class PlatformService:
             if shp_status == "rejected":
                 rejected_shipments_count += 1
                 continue
+            if shp_status == "failed_delivery":
+                continue
 
             oid = str(shp.get("order_id") or "")
             if oid:
@@ -2562,6 +2583,16 @@ class PlatformService:
         raise HttpError(400, "INVALID_ORDER_QUANTITY", "quantity must be a positive number.")
 
     def create_order(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
+        plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
+        idempotency_key = payload.get("idempotencyKey")
+        lock_key = f"order-create:{ctx.tenant_id}:{ctx.user_id}:{idempotency_key or plant_id}"
+        with self._distributed_lock(
+            [lock_key],
+            refresh_tables=["customer_orders", "customer_order_items", "workflows", "workflow_tasks", "workflow_events"],
+        ):
+            return self._create_order_locked(payload, ctx)
+
+    def _create_order_locked(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
         plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
         assert_plant_access(ctx, plant_id, f"Target plant {plant_id}")
 
@@ -2994,7 +3025,29 @@ class PlatformService:
         }
 
     def validate_order(self, order_id: str, ctx: RequestContext) -> Dict[str, Any]:
-        with self._entity_lock(f"order:{ctx.tenant_id}:{order_id}"):
+        with self._distributed_lock(
+            [f"order:{ctx.tenant_id}:{order_id}", f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=[
+                "customer_orders",
+                "customer_order_items",
+                "finance_checks",
+                "inventory_stock",
+                "stock_reservations",
+                "order_fulfilment_schedules",
+                "order_status_history",
+                "feasibility_plans",
+                "plan_steps",
+                "promise_checks",
+                "approval_requests",
+                "approval_steps",
+                "doa_policies",
+                "workflows",
+                "workflow_tasks",
+                "workflow_events",
+                "production_work_orders",
+            ],
+            row_locks=[("customer_orders", order_id)],
+        ):
             order = self.store.orders_by_id.get(order_id)
             if not order:
                 raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
@@ -3279,7 +3332,10 @@ class PlatformService:
             },
             sort_keys=True,
         )
-        with self._entity_lock(f"transfer-create:{ctx.tenant_id}:{from_plant_str}:{to_plant_str}:{mat_id_str}"):
+        with self._distributed_lock(
+            [f"transfer-create:{ctx.tenant_id}:{from_plant_str}:{to_plant_str}:{mat_id_str}"],
+            refresh_tables=["transfer_proposals", "inventory_stock", "approval_requests", "approval_steps", "doa_policies"],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, from_plant_str, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -3360,7 +3416,11 @@ class PlatformService:
         ctx: RequestContext,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        with self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"):
+        with self._distributed_lock(
+            [f"transfer:{ctx.tenant_id}:{transfer_id}"],
+            refresh_tables=["transfer_proposals", "approval_requests", "approval_steps", "doa_policies"],
+            row_locks=[("transfer_proposals", transfer_id)],
+        ):
             tr = self.store.transfers_by_id.get(transfer_id)
             if not tr:
                 raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
@@ -3418,7 +3478,11 @@ class PlatformService:
         ctx: RequestContext,
         idempotency_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        with self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"):
+        with self._distributed_lock(
+            [f"transfer:{ctx.tenant_id}:{transfer_id}"],
+            refresh_tables=["transfer_proposals", "approval_requests", "approval_steps", "doa_policies"],
+            row_locks=[("transfer_proposals", transfer_id)],
+        ):
             tr = self.store.transfers_by_id.get(transfer_id)
             if not tr:
                 raise HttpError(404, "TRANSFER_NOT_FOUND", f"Transfer {transfer_id} not found.")
@@ -3541,10 +3605,15 @@ class PlatformService:
         assert_entity_scope(ctx, {"tenant_id": tr.get("tenant_id"), "plant_id": from_plant}, f"Transfer {transfer_id}")
 
         p_first, p_second = sorted([from_plant, to_plant])
-        with (
-            self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"),
-            self._entity_lock(f"stock:{ctx.tenant_id}:{p_first}:{material_id}"),
-            self._entity_lock(f"stock:{ctx.tenant_id}:{p_second}:{material_id}"),
+        with self._distributed_lock(
+            [
+                f"transfer:{ctx.tenant_id}:{transfer_id}",
+                f"stock:{ctx.tenant_id}:{p_first}:{material_id}",
+                f"stock:{ctx.tenant_id}:{p_second}:{material_id}",
+                f"stock-tenant:{ctx.tenant_id}",
+            ],
+            refresh_tables=["transfer_proposals", "inventory_stock", "inventory_movements"],
+            row_locks=[("transfer_proposals", transfer_id)],
         ):
             tr = self.store.transfers_by_id.get(transfer_id) or tr
             operation = "POST:/inventory/transfers/dispatch"
@@ -3711,9 +3780,14 @@ class PlatformService:
         material_id = str(tr.get("material_id") or "")
         assert_entity_scope(ctx, {"tenant_id": tr.get("tenant_id"), "plant_id": to_plant}, f"Transfer {transfer_id}")
 
-        with (
-            self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"),
-            self._entity_lock(f"stock:{ctx.tenant_id}:{to_plant}:{material_id}"),
+        with self._distributed_lock(
+            [
+                f"transfer:{ctx.tenant_id}:{transfer_id}",
+                f"stock:{ctx.tenant_id}:{to_plant}:{material_id}",
+                f"stock-tenant:{ctx.tenant_id}",
+            ],
+            refresh_tables=["transfer_proposals", "inventory_stock", "inventory_movements"],
+            row_locks=[("transfer_proposals", transfer_id)],
         ):
             tr = self.store.transfers_by_id.get(transfer_id) or tr
             if tr.get("status") not in ("in_transit", "partially_received"):
@@ -3854,10 +3928,15 @@ class PlatformService:
         assert_entity_scope(ctx, {"tenant_id": tr.get("tenant_id"), "plant_id": from_plant}, f"Transfer {transfer_id}")
 
         p_first, p_second = sorted([from_plant, to_plant])
-        with (
-            self._entity_lock(f"transfer:{ctx.tenant_id}:{transfer_id}"),
-            self._entity_lock(f"stock:{ctx.tenant_id}:{p_first}:{material_id}"),
-            self._entity_lock(f"stock:{ctx.tenant_id}:{p_second}:{material_id}"),
+        with self._distributed_lock(
+            [
+                f"transfer:{ctx.tenant_id}:{transfer_id}",
+                f"stock:{ctx.tenant_id}:{p_first}:{material_id}",
+                f"stock:{ctx.tenant_id}:{p_second}:{material_id}",
+                f"stock-tenant:{ctx.tenant_id}",
+            ],
+            refresh_tables=["transfer_proposals", "inventory_stock", "inventory_movements"],
+            row_locks=[("transfer_proposals", transfer_id)],
         ):
             tr = self.store.transfers_by_id.get(transfer_id) or tr
             operation = "POST:/inventory/transfers/cancel"
@@ -4117,13 +4196,15 @@ class PlatformService:
         ctx: RequestContext,
         task_id: str,
         now: str,
+        requester_user_id: Optional[str] = None,
     ) -> Tuple[CsvRow, List[CsvRow]]:
+        eff_requester = ctx.user_id if requester_user_id is None else requester_user_id
         tiers = self.resolve_doa_steps(
             tenant_id=ctx.tenant_id,
             plant_id=plant_id,
             subject_type=subject_type,
             amount=amount,
-            requester_user_id=ctx.user_id,
+            requester_user_id=eff_requester or ctx.user_id,
         )
         apr_id = f"APR-{self._next_seq_number('approval_requests', 'approval_id', 'APR-'):06d}"
         first_tier = tiers[0]
@@ -4131,6 +4212,7 @@ class PlatformService:
         apr_row: CsvRow = {
             "approval_id": apr_id,
             "task_id": task_id,
+            "requester_user_id": eff_requester,
             "approver_user_id": first_tier["approver_user_id"] or ctx.user_id,
             "subject_type": subject_type,
             "subject_id": subject_id,
@@ -4142,6 +4224,7 @@ class PlatformService:
             "response_at": "",
             "due_at": due_at,
             "escalated_at": "",
+            "escalated_level": "",
             "tenant_id": ctx.tenant_id,
             "plant_id": plant_id,
             "created_at": now,
@@ -4246,7 +4329,10 @@ class PlatformService:
             )
 
         apr_id = approval["approval_id"]
-        requester_id = self._approval_requesters.get(apr_id)
+        requester_id = (
+            str(approval.get("requester_user_id") or "").strip()
+            or self._approval_requesters.get(apr_id)
+        )
         if requester_id and ctx.user_id == requester_id:
             raise HttpError(
                 403,
@@ -4286,53 +4372,111 @@ class PlatformService:
         )
 
     def escalate_overdue_approval(self, approval_id: str, ctx: RequestContext) -> Dict[str, Any]:
-        approval = self.store.approvals_by_id.get(approval_id)
-        if not approval:
-            raise HttpError(404, "APPROVAL_NOT_FOUND", f"Approval request {approval_id} not found.")
-        assert_entity_scope(ctx, approval, f"Approval {approval_id}")
-        if approval.get("status") != "pending":
-            raise HttpError(409, "APPROVAL_ALREADY_DECIDED", f"Approval {approval_id} is not pending.")
+        with self._distributed_lock(
+            [f"approval:{ctx.tenant_id}:{approval_id}"],
+            refresh_tables=["approval_requests", "approval_steps", "doa_policies"],
+            row_locks=[("approval_requests", approval_id)],
+        ):
+            approval = self.store.approvals_by_id.get(approval_id)
+            if not approval:
+                raise HttpError(404, "APPROVAL_NOT_FOUND", f"Approval request {approval_id} not found.")
+            assert_entity_scope(ctx, approval, f"Approval {approval_id}")
+            if approval.get("status") != "pending":
+                raise HttpError(409, "APPROVAL_ALREADY_DECIDED", f"Approval {approval_id} is not pending.")
 
-        now = self._now_str()
-        due_at = approval.get("due_at") or ""
-        if not due_at or due_at >= now:
-            raise HttpError(409, "APPROVAL_NOT_OVERDUE", f"Approval {approval_id} is not overdue yet.")
+            now = self._now_str()
+            due_at = approval.get("due_at") or ""
+            if not due_at or due_at >= now:
+                raise HttpError(409, "APPROVAL_NOT_OVERDUE", f"Approval {approval_id} is not overdue yet.")
 
-        subj_type = approval.get("subject_type", "")
-        sla = next(
-            (
-                s for s in self.store.get_table("sla_policies")
-                if s.get("tenant_id") == ctx.tenant_id and s.get("task_type") == subj_type
-            ),
-            None,
-        )
-        escalation_role = (sla.get("escalation_role") if sla else None) or "plant_head"
-
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            next_apr: CsvRow = {
-                **approval,
-                "escalated_at": approval.get("escalated_at") or now,
-                "updated_at": now,
-            }
-            tx.upsert("approval_requests", next_apr, approval)
-            version = tx.bump_version(f"approval:{approval_id}")
-            tx.on_after_commit(
-                lambda: self.store.approvals_by_id.__setitem__(
-                    approval_id,
-                    self.store.get_live_row("approval_requests", approval_id) or next_apr,
-                )
+            subj_type = approval.get("subject_type", "")
+            sla = next(
+                (
+                    s for s in self.store.get_table("sla_policies")
+                    if s.get("tenant_id") == ctx.tenant_id and s.get("task_type") == subj_type
+                ),
+                None,
             )
-            return {
-                "id": approval_id,
-                "status": "ACTIONABLE",
-                "escalatedAt": next_apr["escalated_at"],
-                "escalationRole": escalation_role,
-                "version": version,
-            }
+            escalation_role = (sla.get("escalation_role") if sla else None) or "plant_head"
+            current_level = str(approval.get("approval_level") or "L1").strip()
+            existing_escalated_at = str(approval.get("escalated_at") or "").strip()
+            existing_escalated_level = str(approval.get("escalated_level") or "").strip()
 
-        return self.store.run_transaction(self._actor(ctx), "ESCALATE_APPROVAL", _tx_fn)
+            if existing_escalated_at and (not existing_escalated_level or existing_escalated_level == current_level):
+                return {
+                    "id": approval_id,
+                    "status": "ACTIONABLE",
+                    "escalatedAt": existing_escalated_at,
+                    "escalationRole": escalation_role,
+                    "escalationLevel": current_level,
+                    "idempotentReplay": True,
+                    "version": self.store.get_version(f"approval:{approval_id}"),
+                }
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                recorder = getattr(self.store.persistence, "record_approval_escalation", None)
+                if recorder is not None and not recorder(approval_id, current_level, ctx.tenant_id, now):
+                    return {
+                        "id": approval_id,
+                        "status": "ACTIONABLE",
+                        "escalatedAt": str(approval.get("escalated_at") or now),
+                        "escalationRole": escalation_role,
+                        "escalationLevel": current_level,
+                        "idempotentReplay": True,
+                        "version": self.store.get_version(f"approval:{approval_id}"),
+                    }
+                next_apr: CsvRow = {
+                    **approval,
+                    "escalated_at": now,
+                    "escalated_level": current_level,
+                    "updated_at": now,
+                }
+                tx.upsert("approval_requests", next_apr, approval)
+                version = tx.bump_version(f"approval:{approval_id}")
+                tx.on_after_commit(
+                    lambda: self.store.approvals_by_id.__setitem__(
+                        approval_id,
+                        self.store.get_live_row("approval_requests", approval_id) or next_apr,
+                    )
+                )
+                return {
+                    "id": approval_id,
+                    "status": "ACTIONABLE",
+                    "escalatedAt": next_apr["escalated_at"],
+                    "escalationRole": escalation_role,
+                    "escalationLevel": current_level,
+                    "idempotentReplay": False,
+                    "version": version,
+                }
+
+            return self.store.run_transaction(self._actor(ctx), "ESCALATE_APPROVAL", _tx_fn)
 
     def decide_approval(
+        self,
+        approval_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+    ) -> Dict[str, Any]:
+        with self._distributed_lock(
+            [f"approval:{ctx.tenant_id}:{approval_id}"],
+            refresh_tables=[
+                "approval_requests",
+                "approval_steps",
+                "doa_policies",
+                "customer_orders",
+                "order_status_history",
+                "transfer_proposals",
+                "purchase_orders",
+                "shipments",
+                "workflows",
+                "workflow_tasks",
+                "workflow_events",
+            ],
+            row_locks=[("approval_requests", approval_id)],
+        ):
+            return self._decide_approval_locked(approval_id, payload, ctx)
+
+    def _decide_approval_locked(
         self,
         approval_id: str,
         payload: Dict[str, Any],
@@ -4524,6 +4668,12 @@ class PlatformService:
                         }
                         tx.upsert("customer_orders", next_ord, ord_row)
                         tx.bump_version(f"order:{ord_row['order_id']}")
+                        tx.on_after_commit(
+                            lambda: self.store.orders_by_id.__setitem__(
+                                ord_row["order_id"],
+                                self.store.get_live_row("customer_orders", ord_row["order_id"]) or next_ord,
+                            )
+                        )
                 elif subj_type == "transfer_proposal":
                     tr_row = self.store.transfers_by_id.get(subj_id)
                     if tr_row:
@@ -4687,7 +4837,11 @@ class PlatformService:
         idempotency_key: Optional[str] = None,
         released_qty: Optional[float] = None,
     ) -> Dict[str, Any]:
-        with self._entity_lock(f"qms:{ctx.tenant_id}:{grn_id}"):
+        with self._distributed_lock(
+            [f"qms:{ctx.tenant_id}:{grn_id}", f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["goods_receipts", "grn_lines", "qc_inspections", "inventory_stock", "inventory_movements"],
+            row_locks=[("goods_receipts", grn_id)],
+        ):
             grn = self.store.grns_by_id.get(grn_id)
             if not grn:
                 raise HttpError(404, "GRN_NOT_FOUND", f"Receipt {grn_id} not found.")
@@ -5114,6 +5268,25 @@ class PlatformService:
 
     def create_award_decision(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
         rfq_id = str(payload.get("rfqId") or "")
+        with self._distributed_lock(
+            [f"award:{ctx.tenant_id}:{rfq_id}"],
+            refresh_tables=[
+                "rfqs",
+                "rfq_suppliers",
+                "supplier_quotes",
+                "award_decisions",
+                "purchase_orders",
+                "po_lines",
+                "approval_requests",
+                "approval_steps",
+                "doa_policies",
+            ],
+            row_locks=[("rfqs", rfq_id)] if rfq_id else (),
+        ):
+            return self._create_award_decision_locked(payload, ctx)
+
+    def _create_award_decision_locked(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
+        rfq_id = str(payload.get("rfqId") or "")
         quote_id = str(payload.get("quoteId") or "")
         reason = str(payload.get("reason") or "")
         idempotency_key = payload.get("idempotencyKey")
@@ -5260,6 +5433,14 @@ class PlatformService:
         return self.store.run_transaction(self._actor(ctx), "CREATE_AWARD_DECISION", _tx_fn)
 
     def approve_purchase_order(self, po_id: str, ctx: RequestContext) -> Dict[str, Any]:
+        with self._distributed_lock(
+            [f"po:{ctx.tenant_id}:{po_id}"],
+            refresh_tables=["purchase_orders", "approval_requests", "approval_steps", "doa_policies"],
+            row_locks=[("purchase_orders", po_id)],
+        ):
+            return self._approve_purchase_order_locked(po_id, ctx)
+
+    def _approve_purchase_order_locked(self, po_id: str, ctx: RequestContext) -> Dict[str, Any]:
         po = self.store.po_by_id.get(po_id)
         if not po:
             raise HttpError(404, "PO_NOT_FOUND", f"Purchase Order {po_id} not found.")
@@ -5294,6 +5475,7 @@ class PlatformService:
                     ctx=ctx,
                     task_id=po.get("rfq_id") or po_id,
                     now=now,
+                    requester_user_id="",
                 )
                 aid = apr_row["approval_id"]
                 tx.upsert("purchase_orders", {**po, "approval_id": aid, "updated_at": now}, po)
@@ -5343,7 +5525,19 @@ class PlatformService:
             raise HttpError(400, "INVALID_GRN", "poId and positive receivedQty are required.")
 
         po_id_str = str(po_id).strip()
-        with self._entity_lock(f"grn-po:{ctx.tenant_id}:{po_id_str}"):
+        with self._distributed_lock(
+            [f"grn-po:{ctx.tenant_id}:{po_id_str}", f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=[
+                "purchase_orders",
+                "po_lines",
+                "goods_receipts",
+                "grn_lines",
+                "qc_inspections",
+                "inventory_stock",
+                "inventory_movements",
+            ],
+            row_locks=[("purchase_orders", po_id_str)],
+        ):
             operation = "POST:/inbound/receipts"
             request_hash = json.dumps(
                 {
@@ -5697,7 +5891,7 @@ class PlatformService:
         plant_id = str(order_row.get("plant_id") or ctx.plant_id or "")
 
         order_status = str(order_row.get("status") or "").strip().lower()
-        if order_status not in {"confirmed", "in_production", "promised"}:
+        if order_status not in {"confirmed", "in_production", "promised", "partially_shipped", "partially_delivered"}:
             raise HttpError(
                 409,
                 "ORDER_NOT_READY_FOR_SHIPMENT",
@@ -5795,7 +5989,11 @@ class PlatformService:
             ewb_irn = str(eway_bill_raw.get("irn") or "").strip()
             ewb_valid_until = str(eway_bill_raw.get("validUntil") or "").strip()
 
-        with self._entity_lock(f"order_ship:{ctx.tenant_id}:{order_id}"):
+        with self._distributed_lock(
+            [f"order_ship:{ctx.tenant_id}:{order_id}"],
+            refresh_tables=["customer_orders", "customer_order_items", "shipments", "shipment_packages", "order_status_history"],
+            row_locks=[("customer_orders", order_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, order_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -5804,7 +6002,7 @@ class PlatformService:
             for existing_shp in self.store.shipments_by_order_id.get(order_id, []):
                 if existing_shp.get("tenant_id") != ctx.tenant_id:
                     continue
-                if str(existing_shp.get("status") or "").strip().lower() in {"cancelled", "rejected"}:
+                if str(existing_shp.get("status") or "").strip().lower() in {"cancelled", "rejected", "failed_delivery"}:
                     continue
                 for existing_pkg in self.store.packages_by_shipment_id.get(existing_shp["shipment_id"], []):
                     iid = str(existing_pkg.get("order_item_id") or "")
@@ -5972,6 +6170,7 @@ class PlatformService:
                     ctx=ctx,
                     task_id=shp.get("order_id") or shipment_id,
                     now=now,
+                    requester_user_id="",
                 )
                 aid = apr_row["approval_id"]
                 tx.on_after_commit(
@@ -6047,7 +6246,11 @@ class PlatformService:
         if replayed is not None:
             return replayed
 
-        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+        with self._distributed_lock(
+            [f"shipment:{ctx.tenant_id}:{shipment_id}"],
+            refresh_tables=["shipments", "tracking_events", "proof_of_delivery", "customer_orders", "order_status_history"],
+            row_locks=[("shipments", shipment_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -6217,7 +6420,11 @@ class PlatformService:
         if replayed is not None:
             return replayed
 
-        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+        with self._distributed_lock(
+            [f"shipment:{ctx.tenant_id}:{shipment_id}"],
+            refresh_tables=["shipments", "tracking_events", "proof_of_delivery", "customer_orders", "order_status_history"],
+            row_locks=[("shipments", shipment_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -6308,6 +6515,48 @@ class PlatformService:
 
             return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
 
+    def _recompute_order_fulfilment_summary(
+        self,
+        order_id: str,
+        tenant_id: str,
+        *,
+        override_shipment: Optional[CsvRow] = None,
+    ) -> Dict[str, Any]:
+        ordered_qty = sum(
+            _num(it.get("quantity"))
+            for it in self.store.order_items_by_order_id.get(order_id, [])
+            if it.get("tenant_id") == tenant_id
+        )
+        delivered_qty = 0.0
+        active_non_delivered_qty = 0.0
+        for shp in self.store.shipments_by_order_id.get(order_id, []):
+            if shp.get("tenant_id") != tenant_id:
+                continue
+            eff_shp = override_shipment if (override_shipment and override_shipment.get("shipment_id") == shp.get("shipment_id")) else shp
+            st = str(eff_shp.get("status") or "").strip().lower()
+            if st in {"cancelled", "rejected", "failed_delivery"}:
+                continue
+            pkg_qty = sum(
+                _num(p.get("quantity"))
+                for p in self.store.packages_by_shipment_id.get(eff_shp["shipment_id"], [])
+            )
+            if st == "delivered":
+                delivered_qty += pkg_qty
+            else:
+                active_non_delivered_qty += pkg_qty
+
+        allocated_shippable_qty = delivered_qty + active_non_delivered_qty
+        remaining_unfulfilled_qty = max(0.0, ordered_qty - delivered_qty)
+        remaining_to_ship_qty = max(0.0, ordered_qty - allocated_shippable_qty)
+        return {
+            "orderId": order_id,
+            "orderedQty": round(ordered_qty, 4),
+            "shippedQty": round(allocated_shippable_qty, 4),
+            "deliveredQty": round(delivered_qty, 4),
+            "remainingUnfulfilledQty": round(remaining_unfulfilled_qty, 4),
+            "remainingToShipQty": round(remaining_to_ship_qty, 4),
+        }
+
     def mark_delivery_failed(
         self,
         shipment_id: str,
@@ -6335,7 +6584,24 @@ class PlatformService:
         if replayed is not None:
             return replayed
 
-        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+        order_id = str(shp.get("order_id") or "")
+        lock_keys = [f"shipment:{ctx.tenant_id}:{shipment_id}"]
+        if order_id:
+            lock_keys.append(f"order:{ctx.tenant_id}:{order_id}")
+        with self._distributed_lock(
+            lock_keys,
+            refresh_tables=[
+                "shipments",
+                "shipment_packages",
+                "tracking_events",
+                "proof_of_delivery",
+                "customer_orders",
+                "customer_order_items",
+                "order_fulfilment_schedules",
+                "order_status_history",
+            ],
+            row_locks=[("shipments", shipment_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -6378,6 +6644,57 @@ class PlatformService:
                 }
                 tx.upsert("tracking_events", evt_row, None)
 
+                order_id_live = str(live_shp.get("order_id") or "")
+                fulfilment_summary: Optional[Dict[str, Any]] = None
+                updated_schedules: List[CsvRow] = []
+                updated_order: Optional[CsvRow] = None
+                new_hist_row: Optional[CsvRow] = None
+                if order_id_live:
+                    fulfilment_summary = {
+                        **self._recompute_order_fulfilment_summary(
+                            order_id_live, ctx.tenant_id, override_shipment=next_shp
+                        ),
+                    }
+                    fulfilment_summary["retryEligible"] = fulfilment_summary["remainingToShipQty"] > 1e-6
+
+                    pkg_sched_ids = {
+                        str(p.get("schedule_id") or "").strip()
+                        for p in self.store.packages_by_shipment_id.get(shipment_id, [])
+                        if str(p.get("schedule_id") or "").strip()
+                    }
+                    for sc in self.store.fulfilment_schedules_by_order_id.get(order_id_live, []):
+                        if sc.get("schedule_id") in pkg_sched_ids and str(sc.get("status") or "").lower() not in ("delivered", "fulfilled"):
+                            next_sc: CsvRow = {**sc, "status": "pending", "updated_at": now}
+                            tx.upsert("order_fulfilment_schedules", next_sc, sc)
+                            updated_schedules.append(next_sc)
+
+                    ord_row = self.store.orders_by_id.get(order_id_live)
+                    if ord_row:
+                        cur_ord_st = str(ord_row.get("status") or "").strip().lower()
+                        next_ord_st = cur_ord_st
+                        if fulfilment_summary["deliveredQty"] > 1e-6 and fulfilment_summary["remainingUnfulfilledQty"] > 1e-6:
+                            next_ord_st = "partially_delivered"
+                        elif cur_ord_st in ("dispatched", "in_transit"):
+                            next_ord_st = "confirmed"
+                        if next_ord_st != cur_ord_st:
+                            updated_order = {**ord_row, "status": next_ord_st, "updated_at": now}
+                            tx.upsert("customer_orders", updated_order, ord_row)
+                            tx.bump_version(f"order:{order_id_live}")
+                        hist_id = f"OSH-{self._next_seq_number('order_status_history', 'history_id', 'OSH-'):06d}"
+                        new_hist_row = {
+                            "history_id": hist_id,
+                            "order_id": order_id_live,
+                            "status": next_ord_st,
+                            "changed_at": now,
+                            "changed_by": ctx.user_id,
+                            "reason": f"Shipment {shipment_id} delivery failed: {reason}",
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": ord_row.get("plant_id", ""),
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                        tx.upsert("order_status_history", new_hist_row, None)
+
                 def _after() -> None:
                     self.store.shipments_by_id[shipment_id] = (
                         self.store.get_live_row("shipments", shipment_id) or next_shp
@@ -6387,16 +6704,35 @@ class PlatformService:
                         shipment_id,
                         self.store.get_live_row("tracking_events", evt_id) or evt_row,
                     )
+                    if updated_order is not None:
+                        self.store.orders_by_id[order_id_live] = (
+                            self.store.get_live_row("customer_orders", order_id_live) or updated_order
+                        )
+                    if new_hist_row is not None:
+                        self.store.push_group(
+                            self.store.order_status_history_by_order_id,
+                            order_id_live,
+                            self.store.get_live_row("order_status_history", new_hist_row["history_id"]) or new_hist_row,
+                        )
+                    if updated_schedules:
+                        sched_list = self.store.fulfilment_schedules_by_order_id.get(order_id_live, [])
+                        by_sid = {s["schedule_id"]: s for s in updated_schedules}
+                        for idx, existing_sc in enumerate(sched_list):
+                            sid = existing_sc.get("schedule_id", "")
+                            if sid in by_sid:
+                                sched_list[idx] = self.store.get_live_row("order_fulfilment_schedules", sid) or by_sid[sid]
 
                 tx.on_after_commit(_after)
 
-                result = {
+                result: Dict[str, Any] = {
                     "shipmentId": shipment_id,
                     "status": "failed_delivery",
                     "reason": reason,
                     "eventId": evt_id,
                     "recordedAt": now,
                 }
+                if fulfilment_summary is not None:
+                    result["orderFulfilment"] = fulfilment_summary
                 if idempotency_key:
                     tx.save_idempotency(
                         raw_key=idempotency_key,
@@ -6426,13 +6762,40 @@ class PlatformService:
         if not reason:
             raise HttpError(400, "INVALID_CANCELLATION_REASON", "reason is required to cancel shipment.")
 
-        request_hash = json.dumps({"shipmentId": shipment_id, "reason": reason}, sort_keys=True)
+        release_reservations = bool(payload.get("releaseReservations", False))
+        request_hash = json.dumps(
+            {"shipmentId": shipment_id, "reason": reason, "releaseReservations": release_reservations},
+            sort_keys=True,
+        )
         operation = "CANCEL_SHIPMENT"
         replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
         if replayed is not None:
             return replayed
 
-        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+        order_id = str(shp.get("order_id") or "")
+        lock_keys = [f"shipment:{ctx.tenant_id}:{shipment_id}"]
+        if order_id:
+            lock_keys.append(f"order:{ctx.tenant_id}:{order_id}")
+        if release_reservations:
+            lock_keys.append(f"stock-tenant:{ctx.tenant_id}")
+
+        with self._distributed_lock(
+            lock_keys,
+            refresh_tables=[
+                "shipments",
+                "shipment_packages",
+                "tracking_events",
+                "proof_of_delivery",
+                "customer_orders",
+                "customer_order_items",
+                "order_fulfilment_schedules",
+                "order_status_history",
+                "stock_reservations",
+                "inventory_stock",
+                "approval_requests",
+            ],
+            row_locks=[("shipments", shipment_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -6470,6 +6833,95 @@ class PlatformService:
                         tx.upsert("approval_requests", next_apr, apr)
                         updated_approvals.append((apr["approval_id"], next_apr))
 
+                order_id_live = str(live_shp.get("order_id") or "")
+                fulfilment_summary: Optional[Dict[str, Any]] = None
+                updated_schedules: List[CsvRow] = []
+                updated_order: Optional[CsvRow] = None
+                new_hist_row: Optional[CsvRow] = None
+                released_reservations_count = 0
+                released_hard_qty = 0.0
+
+                if order_id_live:
+                    fulfilment_summary = self._recompute_order_fulfilment_summary(
+                        order_id_live, ctx.tenant_id, override_shipment=next_shp
+                    )
+
+                    pkg_sched_ids = {
+                        str(p.get("schedule_id") or "").strip()
+                        for p in self.store.packages_by_shipment_id.get(shipment_id, [])
+                        if str(p.get("schedule_id") or "").strip()
+                    }
+                    for sc in self.store.fulfilment_schedules_by_order_id.get(order_id_live, []):
+                        if sc.get("schedule_id") in pkg_sched_ids and str(sc.get("status") or "").lower() not in ("delivered", "fulfilled"):
+                            next_sc: CsvRow = {**sc, "status": "pending", "updated_at": now}
+                            tx.upsert("order_fulfilment_schedules", next_sc, sc)
+                            updated_schedules.append(next_sc)
+
+                    ord_row = self.store.orders_by_id.get(order_id_live)
+                    if ord_row:
+                        cur_ord_st = str(ord_row.get("status") or "").strip().lower()
+                        next_ord_st = cur_ord_st
+                        if fulfilment_summary["deliveredQty"] > 1e-6 and fulfilment_summary["remainingUnfulfilledQty"] > 1e-6:
+                            next_ord_st = "partially_delivered"
+                        elif fulfilment_summary["shippedQty"] <= 1e-6 and cur_ord_st in ("dispatched", "in_transit"):
+                            next_ord_st = "confirmed"
+                        if next_ord_st != cur_ord_st:
+                            updated_order = {**ord_row, "status": next_ord_st, "updated_at": now}
+                            tx.upsert("customer_orders", updated_order, ord_row)
+                            tx.bump_version(f"order:{order_id_live}")
+
+                        hist_id = f"OSH-{self._next_seq_number('order_status_history', 'history_id', 'OSH-'):06d}"
+                        new_hist_row = {
+                            "history_id": hist_id,
+                            "order_id": order_id_live,
+                            "status": next_ord_st,
+                            "changed_at": now,
+                            "changed_by": ctx.user_id,
+                            "reason": f"Shipment {shipment_id} cancelled: {reason}",
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": ord_row.get("plant_id", ""),
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                        tx.upsert("order_status_history", new_hist_row, None)
+
+                    if (
+                        release_reservations
+                        and fulfilment_summary["deliveredQty"] <= 1e-6
+                        and fulfilment_summary["shippedQty"] <= 1e-6
+                    ):
+                        stock_by_id = {
+                            s["stock_id"]: s
+                            for s in self.store.get_table("inventory_stock")
+                            if s.get("tenant_id") == ctx.tenant_id
+                        }
+                        for rsv in self.store.get_table("stock_reservations"):
+                            if rsv.get("order_id") != order_id_live or rsv.get("tenant_id") != ctx.tenant_id:
+                                continue
+                            rtype = str(rsv.get("reservation_type") or "").strip().lower()
+                            if rtype in ("released", "cancelled"):
+                                continue
+                            rqty = _num(rsv.get("quantity"))
+                            if rtype == "hard" and rqty > 0:
+                                st_row = stock_by_id.get(rsv.get("stock_id", ""))
+                                if st_row:
+                                    cur_resv = _num(st_row.get("reserved"))
+                                    dec_qty = min(cur_resv, rqty)
+                                    next_st = {
+                                        **st_row,
+                                        "reserved": self._fmt_qty(max(0.0, cur_resv - dec_qty)),
+                                        "updated_at": now,
+                                    }
+                                    tx.upsert("inventory_stock", next_st, st_row)
+                                    stock_by_id[st_row["stock_id"]] = next_st
+                                    released_hard_qty += dec_qty
+                            next_rsv = {**rsv, "reservation_type": "released", "updated_at": now}
+                            tx.upsert("stock_reservations", next_rsv, rsv)
+                            released_reservations_count += 1
+
+                    fulfilment_summary["releasedReservationsCount"] = released_reservations_count
+                    fulfilment_summary["releasedHardQty"] = round(released_hard_qty, 4)
+
                 def _after() -> None:
                     self.store.shipments_by_id[shipment_id] = (
                         self.store.get_live_row("shipments", shipment_id) or next_shp
@@ -6481,15 +6933,34 @@ class PlatformService:
                         for idx, existing_a in enumerate(subj_list):
                             if existing_a.get("approval_id") == aid:
                                 subj_list[idx] = live_apr
+                    if updated_order is not None:
+                        self.store.orders_by_id[order_id_live] = (
+                            self.store.get_live_row("customer_orders", order_id_live) or updated_order
+                        )
+                    if new_hist_row is not None:
+                        self.store.push_group(
+                            self.store.order_status_history_by_order_id,
+                            order_id_live,
+                            self.store.get_live_row("order_status_history", new_hist_row["history_id"]) or new_hist_row,
+                        )
+                    if updated_schedules:
+                        sched_list = self.store.fulfilment_schedules_by_order_id.get(order_id_live, [])
+                        by_sid = {s["schedule_id"]: s for s in updated_schedules}
+                        for idx, existing_sc in enumerate(sched_list):
+                            sid = existing_sc.get("schedule_id", "")
+                            if sid in by_sid:
+                                sched_list[idx] = self.store.get_live_row("order_fulfilment_schedules", sid) or by_sid[sid]
 
                 tx.on_after_commit(_after)
 
-                result = {
+                result: Dict[str, Any] = {
                     "shipmentId": shipment_id,
                     "status": "cancelled",
                     "reason": reason,
                     "cancelledAt": now,
                 }
+                if fulfilment_summary is not None:
+                    result["orderFulfilment"] = fulfilment_summary
                 if idempotency_key:
                     tx.save_idempotency(
                         raw_key=idempotency_key,
@@ -6569,7 +7040,11 @@ class PlatformService:
                 f"Document {document_id} has doc_type '{doc.get('doc_type')}', expected 'pod'.",
             )
 
-        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+        with self._distributed_lock(
+            [f"shipment:{ctx.tenant_id}:{shipment_id}"],
+            refresh_tables=["shipments", "tracking_events", "proof_of_delivery", "customer_orders", "order_status_history"],
+            row_locks=[("shipments", shipment_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, shipment_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed
@@ -6697,7 +7172,11 @@ class PlatformService:
             return replayed
 
         shipment_id = str(pod.get("shipment_id") or "")
-        with self._entity_lock(f"shipment:{ctx.tenant_id}:{shipment_id}"):
+        with self._distributed_lock(
+            [f"shipment:{ctx.tenant_id}:{shipment_id}"],
+            refresh_tables=["shipments", "proof_of_delivery", "customer_orders", "order_status_history"],
+            row_locks=[("shipments", shipment_id)],
+        ):
             replayed = self._lookup_idempotent_replay(ctx, operation, pod_id, idempotency_key, request_hash)
             if replayed is not None:
                 return replayed

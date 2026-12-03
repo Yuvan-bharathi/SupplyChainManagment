@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import os
 import threading
@@ -7,7 +8,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, TypeVar
 
 from app.data.csv_parser import CsvRow, parse_csv_text
 from app.data.persistence_store import (
@@ -368,6 +369,53 @@ class RelationalDataStore:
 
     def get_version(self, entity_key: str) -> int:
         return self.versions.get(entity_key, 1)
+
+    def refresh_tables(self, table_names: Sequence[str]) -> None:
+        """
+        Refreshes specified tables and governance state from PostgreSQL persistence
+        inside an active locked transaction so multi-worker reads see committed writes.
+        No-op for single-process SQLite persistence.
+        """
+        loader = getattr(self.persistence, "load_tables_state", None)
+        if loader is None:
+            return
+        with self._write_lock:
+            refreshed, versions, idempotency = loader(table_names)
+            for tbl, rows in refreshed.items():
+                self.tables[tbl] = rows
+                meta = self.table_meta.get(tbl)
+                if meta is not None:
+                    self.table_meta[tbl] = TableMetaRecord(
+                        name=meta.name,
+                        row_count=len(rows),
+                        columns=meta.columns,
+                    )
+            self.versions.update(versions)
+            self.idempotency_store.update(idempotency)
+            self._build_indexes()
+
+    @contextmanager
+    def distributed_transaction(
+        self,
+        lock_keys: Sequence[str],
+        *,
+        refresh_tables: Sequence[str] = (),
+        row_locks: Sequence[Tuple[str, str]] = (),
+    ) -> Iterator[None]:
+        """
+        For PostgreSQL persistence, opens a database transaction holding deterministic
+        advisory locks and SELECT ... FOR UPDATE row locks, then refreshes the target
+        tables before yielding. No-op wrapper for SQLite persistence.
+        """
+        dist_fn = getattr(self.persistence, "distributed_transaction", None)
+        if dist_fn is None:
+            yield
+            return
+        with self._write_lock:
+            with dist_fn(lock_keys, row_locks=row_locks):
+                if refresh_tables:
+                    self.refresh_tables(refresh_tables)
+                yield
 
     def run_transaction(
         self,

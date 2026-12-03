@@ -81,10 +81,104 @@ export const AnalyticsOverviewSchema = z.object({
   }),
   logistics: z.object({
     totalShipments: z.number(),
+    pendingBooking: z.number().optional(),
+    booked: z.number().optional(),
     inTransit: z.number(),
     delivered: z.number(),
+    failedDelivery: z.number().optional(),
+    podDisputed: z.number().optional(),
+    cancelled: z.number().optional(),
+    rejected: z.number().optional(),
     podsVerified: z.number(),
     podsDisputed: z.number(),
+    podsPending: z.number().optional(),
+  }),
+  procurement: z
+    .object({
+      totalPos: z.number(),
+      openPos: z.number(),
+      totalPoValueInr: z.number(),
+      totalGrns: z.number(),
+    })
+    .optional(),
+  budgets: z
+    .object({
+      totalBudgetInr: z.number(),
+      totalSpentInr: z.number(),
+      totalBalanceInr: z.number(),
+      utilizationPct: z.number(),
+    })
+    .optional(),
+  cycleCounts: z
+    .object({
+      totalCounts: z.number(),
+      varianceCount: z.number(),
+      unadjustedVarianceCount: z.number(),
+      netVarianceQty: z.number(),
+    })
+    .optional(),
+});
+
+export const ReconciliationReportSchema = z.object({
+  plantId: z.string(),
+  generatedAt: z.string(),
+  healthy: z.boolean(),
+  summary: z.record(z.string(), z.number()),
+  inventoryLedger: z.object({
+    reconciledCount: z.number(),
+    varianceCount: z.number(),
+    unverifiableCount: z.number(),
+    variances: z.array(z.any()),
+    unverifiable: z.array(z.any()),
+  }),
+  inTransit: z.object({
+    reconciledCount: z.number(),
+    varianceCount: z.number(),
+    unverifiableCount: z.number(),
+    totalStockInTransitQty: z.number(),
+    totalExpectedTransferInTransitQty: z.number(),
+    variances: z.array(z.any()),
+    unverifiable: z.array(z.any()),
+  }),
+  reservations: z.object({
+    matchedCount: z.number(),
+    mismatchCount: z.number(),
+    totalHardReservedQty: z.number(),
+    totalSoftReservedQty: z.number(),
+    softReservationCount: z.number(),
+    mismatches: z.array(z.any()),
+  }),
+  inboundPoGrn: z.object({
+    totalPoLines: z.number(),
+    fullyReceivedLines: z.number(),
+    fullyAcceptedLines: z.number(),
+    openLines: z.number(),
+    overReceivedCount: z.number(),
+    totals: z.object({
+      orderedQty: z.number(),
+      receivedQty: z.number(),
+      acceptedQty: z.number(),
+      rejectedQty: z.number(),
+      quarantinedQty: z.number(),
+      outstandingQty: z.number(),
+      overReceivedQty: z.number(),
+    }),
+  }),
+  outboundOrderShipment: z.object({
+    overShippedCount: z.number(),
+    underShippedCount: z.number(),
+    fullyShippedItemsCount: z.number(),
+    partiallyShippedItemsCount: z.number(),
+    partialDeliveriesCount: z.number(),
+    cancelledShipmentsCount: z.number(),
+    rejectedShipmentsCount: z.number(),
+    deliveredWithoutVerifiedPod: z.array(z.string()),
+    disputedPodsCount: z.number(),
+    disputedPods: z.array(z.any()),
+  }),
+  cycleCountsAndBudgets: z.object({
+    unadjustedCycleCountCount: z.number(),
+    budgetBalanceMismatchCount: z.number(),
   }),
 });
 

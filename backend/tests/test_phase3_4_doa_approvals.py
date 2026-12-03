@@ -310,3 +310,239 @@ def test_delegation_rejection_shipment_bypass_closed_and_sla_escalation(
     with pytest.raises(HttpError) as e_ten:
         service.decide_approval("APR-000181", {"decision": "APPROVE", "reason": "x", "expectedVersion": esc["version"]}, _ctx("USR-999", "Order Commitment Approver", tenant_id="T999"))
     assert e_ten.value.status_code == 403
+
+
+def test_stage2_doa_hardening_restart_sod_escalation_boundaries_award_and_credit_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    db_file = tmp_path / "stage2_doa.sqlite"
+    store = RelationalDataStore(db_path=db_file)
+    store.load_all()
+    service = PlatformService(store)
+
+    buyer_ctx = _ctx("USR-015", "Buyer / Procurement User")
+    proc_mgr_ctx = _ctx("USR-003", "Buyer / Procurement User")
+    plant_head_ctx = _ctx("USR-001", "Supply Chain Manager")
+    fin_ctx = _ctx("USR-005", "Finance Approver / User")
+
+    # 1. Threshold boundaries: below, exact, above
+    assert len(service.resolve_doa_steps(tenant_id="T001", plant_id="P01", subject_type="purchase_order", amount=19_999_999)) == 1
+    assert len(service.resolve_doa_steps(tenant_id="T001", plant_id="P01", subject_type="purchase_order", amount=20_000_000)) == 1
+    assert len(service.resolve_doa_steps(tenant_id="T001", plant_id="P01", subject_type="purchase_order", amount=20_000_001)) == 2
+    assert len(service.resolve_doa_steps(tenant_id="T001", plant_id="P01", subject_type="purchase_order", amount=50_000_000)) == 2
+    assert len(service.resolve_doa_steps(tenant_id="T001", plant_id="P01", subject_type="purchase_order", amount=50_000_001)) == 3
+
+    # 2. Duplicate / overlapping policy threshold raises AMBIGUOUS_DOA_POLICY
+    now = service._now_str()
+    actor = TransactionActor(tenant_id="T001", plant_id="P01", user_id="SEED", role="System")
+    store.run_transaction(
+        actor,
+        "SEED_DUP_POLICY",
+        lambda tx: (
+            tx.upsert(
+                "policy_rules",
+                {
+                    "rule_id": "POL-DUP-1",
+                    "action": "po_approval",
+                    "limit_amount": "10000000",
+                    "approver_role": "procurement_manager",
+                    "active": "True",
+                    "tenant_id": "T001",
+                    "plant_id": "P99",
+                    "created_at": now,
+                    "updated_at": now,
+                },
+                None,
+            ),
+            tx.upsert(
+                "policy_rules",
+                {
+                    "rule_id": "POL-DUP-2",
+                    "action": "po_approval",
+                    "limit_amount": "10000000",
+                    "approver_role": "plant_head",
+                    "active": "True",
+                    "tenant_id": "T001",
+                    "plant_id": "P99",
+                    "created_at": now,
+                    "updated_at": now,
+                },
+                None,
+            ),
+        ),
+    )
+    with pytest.raises(HttpError) as e_dup:
+        service.resolve_doa_steps(tenant_id="T001", plant_id="P99", subject_type="purchase_order", amount=5_000_000)
+    assert e_dup.value.status_code == 409
+    assert e_dup.value.code == "AMBIGUOUS_DOA_POLICY"
+
+    # 3. Persistent requester_user_id: SoD survives process restart
+    po_id, apr_id = _create_po_approval(store, service, amount=35_000_000, requester_ctx=buyer_ctx)
+    assert store.approvals_by_id[apr_id]["requester_user_id"] == "USR-015"
+    # Make approval overdue so we can test escalation too
+    overdue_apr = {**store.approvals_by_id[apr_id], "due_at": "2025-01-01 00:00:00"}
+    store.run_transaction(
+        actor,
+        "MAKE_OVERDUE",
+        lambda tx: (
+            tx.upsert("approval_requests", overdue_apr, store.approvals_by_id[apr_id]),
+            tx.on_after_commit(lambda: store.approvals_by_id.__setitem__(apr_id, overdue_apr)),
+        ),
+    )
+    store.close()
+
+    # Simulate fresh process restart with empty _approval_requesters
+    store2 = RelationalDataStore(db_path=db_file)
+    store2.load_all()
+    service2 = PlatformService(store2)
+    assert service2._approval_requesters == {}
+
+    with pytest.raises(HttpError) as e_sod_restart:
+        service2.approve_purchase_order(po_id, buyer_ctx)
+    assert e_sod_restart.value.status_code == 403
+    assert e_sod_restart.value.code == "SEPARATION_OF_DUTIES_VIOLATION"
+
+    # 4. Idempotent escalation at L1, then legitimate escalation at L2
+    esc1 = service2.escalate_overdue_approval(apr_id, plant_head_ctx)
+    assert esc1["idempotentReplay"] is False
+    assert esc1["escalationLevel"] == "L1"
+    v_after_esc1 = esc1["version"]
+
+    esc1_repeat = service2.escalate_overdue_approval(apr_id, plant_head_ctx)
+    assert esc1_repeat["idempotentReplay"] is True
+    assert esc1_repeat["escalatedAt"] == esc1["escalatedAt"]
+    assert esc1_repeat["version"] == v_after_esc1
+
+    # Approve L1 -> advances to L2, then L2 can be escalated once and repeat is idempotent
+    l1_res = service2.approve_purchase_order(po_id, proc_mgr_ctx)
+    assert l1_res["approvalLevel"] == "L2"
+
+    esc2 = service2.escalate_overdue_approval(apr_id, plant_head_ctx)
+    assert esc2["idempotentReplay"] is False
+    assert esc2["escalationLevel"] == "L2"
+
+    esc2_repeat = service2.escalate_overdue_approval(apr_id, plant_head_ctx)
+    assert esc2_repeat["idempotentReplay"] is True
+    assert esc2_repeat["version"] == esc2["version"]
+
+    # 5. Award-decision approval creation & persisted requester (isolated synthetic RFQ + quote in P01)
+    rfq_row = {
+        "rfq_id": "RFQ-STAGE2-1",
+        "material_id": "MAT-0001",
+        "quantity": "1000",
+        "due_date": "2026-04-15",
+        "status": "open",
+        "tenant_id": "T001",
+        "plant_id": "P01",
+        "created_at": now,
+        "updated_at": now,
+    }
+    quo_row = {
+        "quote_id": "QUO-STAGE2-1",
+        "rfq_id": "RFQ-STAGE2-1",
+        "supplier_id": "SUP-0001",
+        "unit_price": "500",
+        "landed_cost": "500",
+        "currency_code": "INR",
+        "lead_time_days": "5",
+        "status": "submitted",
+        "tenant_id": "T001",
+        "plant_id": "P01",
+        "created_at": now,
+        "updated_at": now,
+    }
+    store2.run_transaction(
+        actor,
+        "SEED_STAGE2_RFQ",
+        lambda tx: (
+            tx.upsert("rfqs", rfq_row, None),
+            tx.upsert("supplier_quotes", quo_row, None),
+            tx.on_after_commit(
+                lambda: (
+                    store2.rfqs_by_id.__setitem__("RFQ-STAGE2-1", rfq_row),
+                    store2.push_group(store2.quotes_by_rfq_id, "RFQ-STAGE2-1", quo_row),
+                )
+            ),
+        ),
+    )
+    awd = service2.create_award_decision(
+        {"rfqId": "RFQ-STAGE2-1", "quoteId": "QUO-STAGE2-1", "reason": "Stage 2 award test"},
+        buyer_ctx,
+    )
+    awd_po_apr_id = store2.po_by_id[awd["poId"]]["approval_id"]
+    assert store2.approvals_by_id[awd_po_apr_id]["requester_user_id"] == "USR-015"
+
+    # 6. Credit-hold approval & enforcement
+    ord_hold = {
+        "order_id": "SO-STAGE2-HOLD",
+        "customer_id": "CUS-0006",
+        "customer_po_no": "PO-HOLD-1",
+        "source_document_id": "",
+        "requested_date": "2026-04-01",
+        "promised_date": "",
+        "feasibility_status": "credit_hold",
+        "total_amount": "500000",
+        "currency_code": "INR",
+        "status": "on_hold",
+        "ship_to": "Chennai",
+        "priority": "normal",
+        "payment_terms": "Net 30",
+        "tenant_id": "T001",
+        "plant_id": "P01",
+        "created_at": now,
+        "updated_at": now,
+    }
+    store2.run_transaction(
+        actor,
+        "SEED_CREDIT_HOLD",
+        lambda tx: (
+            tx.upsert("customer_orders", ord_hold, None),
+            tx.on_after_commit(lambda: store2.orders_by_id.__setitem__("SO-STAGE2-HOLD", ord_hold)),
+        ),
+    )
+    # Blocked from shipment while on credit_hold
+    with pytest.raises(HttpError) as e_ch_ship:
+        service2.create_shipment(
+            {
+                "orderId": "SO-STAGE2-HOLD",
+                "carrierId": "CAR-001",
+                "packages": [{"orderItemId": "ITM-ANY", "quantity": 1}],
+            },
+            _ctx("USR-008", "Logistics Manager"),
+        )
+    assert e_ch_ship.value.status_code == 409
+    assert e_ch_ship.value.code == "ORDER_NOT_READY_FOR_SHIPMENT"
+
+    # Stage & approve credit_hold via centralized approval -> releases order to confirmed
+    def _stage_ch(tx):
+        apr_row, step_rows = service2._stage_centralized_approval(
+            tx,
+            subject_type="credit_hold",
+            subject_id="SO-STAGE2-HOLD",
+            amount=500000.0,
+            plant_id="P01",
+            ctx=buyer_ctx,
+            task_id="SO-STAGE2-HOLD",
+            now=now,
+        )
+        aid = apr_row["approval_id"]
+        tx.on_after_commit(
+            lambda: (
+                store2.approvals_by_id.__setitem__(aid, apr_row),
+                store2.push_group(store2.approvals_by_subject_id, "SO-STAGE2-HOLD", apr_row),
+                store2.approval_steps_by_approval_id.__setitem__(aid, step_rows),
+            )
+        )
+        return aid
+
+    ch_apr_id = store2.run_transaction(actor, "STAGE_CREDIT_HOLD", _stage_ch)
+    ch_res = service2.decide_approval(
+        ch_apr_id,
+        {"decision": "APPROVE", "reason": "Credit cleared", "expectedVersion": 1},
+        fin_ctx,
+    )
+    assert ch_res["status"] == "APPROVED"
+    assert store2.orders_by_id["SO-STAGE2-HOLD"]["status"] == "confirmed"
+
+    store2.close()

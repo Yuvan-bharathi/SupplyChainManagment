@@ -6,17 +6,26 @@ import type {
   ApprovalDelegationDto,
   ApprovalDto,
   AuditTelemetryDto,
+  CancelShipmentRequest,
+  CreateShipmentRequest,
   DashboardDto,
   DatasetHealthDto,
+  DispatchShipmentRequest,
+  FailDeliveryRequest,
   InboundReceiptDto,
   IntegrationHealthDto,
   InventorySummaryDto,
   OrderDetailDto,
   OrderSummaryDto,
   PaginatedResponse,
+  ReconciliationReportDto,
+  RecordTrackingEventRequest,
+  ResolvePodDisputeRequest,
   RfqDto,
+  ShipmentDetailDto,
   ShipmentDto,
   ShortageDto,
+  SubmitPodRequest,
   WorkflowExceptionDto,
 } from './types';
 
@@ -163,10 +172,55 @@ export const logisticsApi = {
     }),
 
   getShipment: (shipmentId: string) =>
-    apiClient.get<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}`),
+    apiClient.get<ShipmentDetailDto>(`/logistics/shipments/${encodeURIComponent(shipmentId)}`),
+
+  createShipment: (payload: CreateShipmentRequest, idempotencyKey?: string) =>
+    apiClient.post<any>('/logistics/shipments', payload, idempotencyKey || `shp-create-${Date.now()}`),
 
   approveBooking: (shipmentId: string) =>
     apiClient.post<any>(`/logistics/shipments/${encodeURIComponent(shipmentId)}/approve-booking`),
+
+  dispatchShipment: (shipmentId: string, payload: DispatchShipmentRequest, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/logistics/shipments/${encodeURIComponent(shipmentId)}/dispatch`,
+      payload,
+      idempotencyKey || `shp-dispatch-${shipmentId}-${Date.now()}`
+    ),
+
+  recordTrackingEvent: (shipmentId: string, payload: RecordTrackingEventRequest, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/logistics/shipments/${encodeURIComponent(shipmentId)}/tracking-events`,
+      payload,
+      idempotencyKey || `shp-trk-${shipmentId}-${Date.now()}`
+    ),
+
+  failDelivery: (shipmentId: string, payload: FailDeliveryRequest, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/logistics/shipments/${encodeURIComponent(shipmentId)}/fail-delivery`,
+      payload,
+      idempotencyKey || `shp-fail-${shipmentId}-${Date.now()}`
+    ),
+
+  cancelShipment: (shipmentId: string, payload: CancelShipmentRequest, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/logistics/shipments/${encodeURIComponent(shipmentId)}/cancel`,
+      payload,
+      idempotencyKey || `shp-cancel-${shipmentId}-${Date.now()}`
+    ),
+
+  submitPod: (shipmentId: string, payload: SubmitPodRequest, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/logistics/shipments/${encodeURIComponent(shipmentId)}/pod`,
+      payload,
+      idempotencyKey || `shp-pod-${shipmentId}-${Date.now()}`
+    ),
+
+  resolvePodDispute: (podId: string, payload: ResolvePodDisputeRequest, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/logistics/pod/${encodeURIComponent(podId)}/resolve-dispute`,
+      payload,
+      idempotencyKey || `pod-resolve-${podId}-${Date.now()}`
+    ),
 
   getPod: (podId: string) =>
     apiClient.get<any>(`/logistics/pod/${encodeURIComponent(podId)}`),
@@ -194,6 +248,8 @@ export const exceptionsApi = {
 
 export const analyticsApi = {
   getOverview: (plantId?: string) => apiClient.get<AnalyticsOverviewDto>('/analytics/overview', { plant_id: plantId }),
+  getReconciliation: (plantId?: string) =>
+    apiClient.get<ReconciliationReportDto>('/analytics/reconciliation', { plant_id: plantId }),
 };
 
 export const suppliersApi = {

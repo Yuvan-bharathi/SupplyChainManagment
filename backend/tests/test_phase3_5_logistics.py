@@ -576,8 +576,8 @@ def test_tenant_plant_isolation_and_api_routes_compatibility(
     _seed_logistics_fixtures(store, service, plant_id="P01")
     app = create_app(store)
     with TestClient(app) as client:
-        headers_log_mgr = {"X-Dev-Role": "Logistics Manager", "X-Tenant-Id": "T001", "X-Plant-Id": "P01"}
-        headers_log_lead = {"X-Dev-Role": "Logistics Lead", "X-Tenant-Id": "T001", "X-Plant-Id": "P01"}
+        headers_log_mgr = {"X-Dev-Role": "Logistics Manager", "X-Dev-User-Id": "USR-005", "X-Tenant-Id": "T001", "X-Plant-Id": "P01"}
+        headers_log_lead = {"X-Dev-Role": "Logistics Lead", "X-Dev-User-Id": "USR-017", "X-Tenant-Id": "T001", "X-Plant-Id": "P01"}
         headers_other_tenant = {"X-Dev-Role": "Logistics Manager", "X-Tenant-Id": "T002", "X-Plant-Id": "P01"}
 
         # Create via API

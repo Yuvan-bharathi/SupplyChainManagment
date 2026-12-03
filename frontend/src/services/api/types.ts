@@ -433,6 +433,110 @@ export interface ShipmentDto {
   podStatus: 'PENDING' | 'VERIFIED' | 'DISPUTED';
 }
 
+export interface ShipmentDetailDto {
+  id: string;
+  orderId: string;
+  plantId: string;
+  carrierName: string;
+  vehicleNo: string;
+  dispatchDate: string;
+  eta: string;
+  status: string;
+  truckBookingApproved?: boolean;
+  eWayBillNumber: string;
+  packages: Array<{
+    package_id: string;
+    shipment_id: string;
+    product_id: string;
+    quantity: string;
+    weight: string;
+    order_item_id: string;
+    schedule_id: string;
+  }>;
+  trackingEvents: Array<{
+    event_id: string;
+    shipment_id: string;
+    location: string;
+    status: string;
+    event_time: string;
+    source: string;
+    provider: string;
+    received_at: string;
+    dedupe_key: string;
+  }>;
+  pod: {
+    podId: string;
+    deliveredAt: string;
+    signedBy: string;
+    receiverDesignation: string;
+    receiverOrganisation: string;
+    discrepancyStatus: string;
+  } | null;
+}
+
+export interface CreateShipmentRequest {
+  orderId: string;
+  carrierId: string;
+  packages: Array<{
+    orderItemId: string;
+    quantity: number;
+    weight?: number;
+    scheduleId?: string;
+    productId?: string;
+  }>;
+  eta?: string;
+  vehicleNo?: string;
+  lrNumber?: string;
+  trackingNumber?: string;
+  ewayBill?: {
+    ewbNo: string;
+    irn?: string;
+    validUntil?: string;
+  };
+}
+
+export interface DispatchShipmentRequest {
+  vehicleNo: string;
+  dispatchDate?: string;
+  lrNumber?: string;
+  eta?: string;
+  location?: string;
+}
+
+export interface RecordTrackingEventRequest {
+  location: string;
+  status: 'picked_up' | 'in_transit' | 'out_for_delivery' | 'arrived' | 'delayed' | 'exception';
+  source: string;
+  provider: string;
+  eventTime: string;
+  receivedAt?: string;
+  dedupeKey?: string;
+}
+
+export interface FailDeliveryRequest {
+  reason: string;
+  location?: string;
+  eventTime?: string;
+}
+
+export interface CancelShipmentRequest {
+  reason: string;
+}
+
+export interface SubmitPodRequest {
+  documentId: string;
+  signedBy: string;
+  receiverDesignation: string;
+  receiverOrganisation: string;
+  deliveredAt: string;
+  discrepancyStatus: 'none' | 'damaged' | 'shortage' | 'wrong_item' | 'refused' | 'disputed';
+}
+
+export interface ResolvePodDisputeRequest {
+  outcome: 'CLEARED' | 'CONFIRMED_DISCREPANCY' | 'REJECTED';
+  reason: string;
+}
+
 export interface AgentOperationsDto {
   agents: Array<{
     id: string;
@@ -512,10 +616,35 @@ export interface AnalyticsOverviewDto {
   };
   logistics: {
     totalShipments: number;
+    pendingBooking?: number;
+    booked?: number;
     inTransit: number;
     delivered: number;
+    failedDelivery?: number;
+    podDisputed?: number;
+    cancelled?: number;
+    rejected?: number;
     podsVerified: number;
     podsDisputed: number;
+    podsPending?: number;
+  };
+  procurement?: {
+    totalPos: number;
+    openPos: number;
+    totalPoValueInr: number;
+    totalGrns: number;
+  };
+  budgets?: {
+    totalBudgetInr: number;
+    totalSpentInr: number;
+    totalBalanceInr: number;
+    utilizationPct: number;
+  };
+  cycleCounts?: {
+    totalCounts: number;
+    varianceCount: number;
+    unadjustedVarianceCount: number;
+    netVarianceQty: number;
   };
   agents: {
     totalLlmCalls: number;
@@ -523,6 +652,138 @@ export interface AnalyticsOverviewDto {
     totalCostInr: number;
     avgLatencyMs: number;
     groundingPassedPct: number;
+  };
+}
+
+export interface ReconciliationReportDto {
+  plantId: string;
+  generatedAt: string;
+  healthy: boolean;
+  summary: {
+    inventoryLedgerReconciled: number;
+    inventoryLedgerVariances: number;
+    inventoryLedgerUnverifiable: number;
+    inTransitReconciled: number;
+    inTransitVariances: number;
+    inTransitUnverifiable: number;
+    reservationMismatches: number;
+    poOverReceivedLines: number;
+    orderOverShippedItems: number;
+    orderUnderShippedItems: number;
+    orderFullyShippedItems: number;
+    orderPartiallyShippedItems: number;
+    partialDeliveriesCount: number;
+    cancelledShipmentsCount: number;
+    rejectedShipmentsCount: number;
+    deliveredWithoutVerifiedPod: number;
+    disputedPods: number;
+    unadjustedCycleCounts: number;
+    budgetBalanceMismatches: number;
+  };
+  inventoryLedger: {
+    reconciledCount: number;
+    varianceCount: number;
+    unverifiableCount: number;
+    variances: Array<{
+      plantId: string;
+      materialId: string;
+      locationId: string;
+      status: string;
+      stockQty: number;
+      ledgerNetQty: number;
+      varianceQty: number;
+    }>;
+    unverifiable: Array<{
+      plantId: string;
+      materialId: string;
+      locationId: string;
+      status: string;
+      stockQty: number;
+      ledgerNetQty: number;
+      unsupportedMovementTypes: string[];
+    }>;
+  };
+  inTransit: {
+    reconciledCount: number;
+    varianceCount: number;
+    unverifiableCount: number;
+    totalStockInTransitQty: number;
+    totalExpectedTransferInTransitQty: number;
+    variances: Array<{
+      plantId: string;
+      materialId: string;
+      status: string;
+      stockInTransitQty: number;
+      expectedTransferInTransitQty: number;
+      varianceQty: number;
+    }>;
+    unverifiable: Array<{
+      plantId: string;
+      materialId: string;
+      status: string;
+      stockInTransitQty: number;
+      expectedTransferInTransitQty: number;
+      reason: string;
+    }>;
+  };
+  reservations: {
+    matchedCount: number;
+    mismatchCount: number;
+    totalHardReservedQty: number;
+    totalSoftReservedQty: number;
+    softReservationCount: number;
+    mismatches: Array<{
+      stockId: string;
+      plantId: string;
+      materialId: string;
+      stockReservedQty: number;
+      reservationsSumQty: number;
+      hardReservationsSumQty?: number;
+      softReservationsSumQty?: number;
+      varianceQty: number;
+    }>;
+  };
+  inboundPoGrn: {
+    totalPoLines: number;
+    fullyReceivedLines: number;
+    fullyAcceptedLines: number;
+    openLines: number;
+    overReceivedCount: number;
+    totals: {
+      orderedQty: number;
+      receivedQty: number;
+      acceptedQty: number;
+      rejectedQty: number;
+      quarantinedQty: number;
+      outstandingQty: number;
+      overReceivedQty: number;
+    };
+    overReceived: Array<Record<string, unknown>>;
+    lines: Array<Record<string, unknown>>;
+  };
+  outboundOrderShipment: {
+    overShippedCount: number;
+    underShippedCount: number;
+    fullyShippedItemsCount: number;
+    partiallyShippedItemsCount: number;
+    partialDeliveriesCount: number;
+    cancelledShipmentsCount: number;
+    rejectedShipmentsCount: number;
+    overShipped: Array<Record<string, unknown>>;
+    underShipped: Array<Record<string, unknown>>;
+    deliveredWithoutVerifiedPod: string[];
+    disputedPodsCount: number;
+    disputedPods: Array<{
+      podId: string;
+      shipmentId: string;
+      discrepancyStatus: string;
+    }>;
+  };
+  cycleCountsAndBudgets: {
+    unadjustedCycleCountCount: number;
+    unadjustedCycleCounts: Array<Record<string, unknown>>;
+    budgetBalanceMismatchCount: number;
+    budgetBalanceMismatches: Array<Record<string, unknown>>;
   };
 }
 

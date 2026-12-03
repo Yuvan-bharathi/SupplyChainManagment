@@ -317,7 +317,11 @@ def resolve_request_context(
     store: RelationalDataStore,
     identity_verifier: Optional[IdentityVerifier] = None,
 ) -> RequestContext:
-    is_prod = os.environ.get("NODE_ENV") == "production" or os.environ.get("APP_ENV") == "production"
+    is_prod = (
+        os.environ.get("NODE_ENV") == "production"
+        or os.environ.get("APP_ENV") == "production"
+        or os.environ.get("SCM_ENV") == "production"
+    )
     headers = request.headers
 
     if is_prod:

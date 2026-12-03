@@ -32,13 +32,25 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        active_verifier = identity_verifier
+        is_prod = (
+            os.environ.get("NODE_ENV") == "production"
+            or os.environ.get("APP_ENV") == "production"
+            or os.environ.get("SCM_ENV") == "production"
+        )
+        database_url = os.environ.get("DATABASE_URL", "").strip()
+        if owns_store and is_prod:
+            if not database_url:
+                raise RuntimeError("DATABASE_URL is required when running in production.")
+            if active_verifier is None and not is_auth0_configured():
+                raise RuntimeError("Auth0 configuration is required when running in production.")
+
         active_store = store if store is not None else RelationalDataStore()
         if owns_store or not active_store.table_meta:
             active_store.load_all()
         app.state.store = active_store
         app.state.service = PlatformService(active_store)
-        active_verifier = identity_verifier
-        database_url = os.environ.get("DATABASE_URL", "").strip()
+        external_store: Optional[PostgresExternalIdentityStore] = None
         if database_url:
             external_store = PostgresExternalIdentityStore(dsn=database_url)
             app.state.external_identity_store = external_store
@@ -46,6 +58,8 @@ def create_app(
                 active_verifier = Auth0IdentityVerifier(external_store, active_store)
         app.state.identity_verifier = active_verifier
         yield
+        if external_store is not None and hasattr(external_store, "close"):
+            external_store.close()
         if owns_store:
             active_store.close()
 
@@ -55,30 +69,44 @@ def create_app(
         lifespan=lifespan,
     )
 
-    allowed_origins: List[str] = [
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-    ]
+    is_prod_env = (
+        os.environ.get("NODE_ENV") == "production"
+        or os.environ.get("APP_ENV") == "production"
+        or os.environ.get("SCM_ENV") == "production"
+    )
+    allowed_origins: List[str] = (
+        []
+        if is_prod_env
+        else [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+        ]
+    )
     frontend_url = os.environ.get("FRONTEND_APP_URL", "").strip().rstrip("/")
     if frontend_url and frontend_url not in allowed_origins:
         allowed_origins.append(frontend_url)
+    app_base_url = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
+    if app_base_url and app_base_url not in allowed_origins:
+        allowed_origins.append(app_base_url)
+
+    allow_headers = [
+        "Content-Type",
+        "Authorization",
+        "X-Tenant-Id",
+        "X-Plant-Id",
+        "Idempotency-Key",
+    ]
+    if not is_prod_env:
+        allow_headers.extend(["X-Dev-User-Id", "X-Dev-Role"])
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=[
-            "Content-Type",
-            "Authorization",
-            "X-Tenant-Id",
-            "X-Plant-Id",
-            "X-Dev-User-Id",
-            "X-Dev-Role",
-            "Idempotency-Key",
-        ],
+        allow_headers=allow_headers,
     )
 
     @app.exception_handler(HttpError)
