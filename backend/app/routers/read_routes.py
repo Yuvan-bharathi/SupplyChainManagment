@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from app.data.data_store import RelationalDataStore
 from app.middleware.context import (
+    HttpError,
     RequestContext,
     assert_permission,
     resolve_query_plant_scope,
@@ -63,6 +64,37 @@ router = APIRouter(prefix="/api/v1")
 @router.get("/system/dataset-health")
 def get_health(request: Request):
     return {"ok": True, "data": _get_service(request).get_health()}
+
+
+@router.get("/ready")
+def get_readiness(request: Request):
+    store = getattr(request.app.state, "store", None)
+    if store is None or not getattr(store, "table_meta", None):
+        raise HttpError(503, "NOT_READY", "Datastore is not initialized.")
+    persistence = getattr(store, "persistence", None)
+    backend = "sqlite"
+    if hasattr(persistence, "_get_conn"):
+        backend = "postgresql"
+        try:
+            conn = persistence._get_conn()
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1;")
+                cur.fetchone()
+        except Exception as exc:
+            raise HttpError(503, "DB_NOT_READY", "PostgreSQL readiness check failed.") from exc
+    elif hasattr(persistence, "db"):
+        try:
+            persistence.db.execute("SELECT 1;").fetchone()
+        except Exception as exc:
+            raise HttpError(503, "DB_NOT_READY", "SQLite readiness check failed.") from exc
+    return {
+        "ok": True,
+        "data": {
+            "status": "ready",
+            "persistenceBackend": backend,
+            "tablesLoaded": len(store.table_meta),
+        },
+    }
 
 
 # Identity & Workspace
@@ -413,6 +445,12 @@ def get_exceptions(
 def get_analytics_overview(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "analytics.view")
     return {"ok": True, "data": deps.service.get_analytics_overview(deps.plant_id, deps.ctx)}
+
+
+@router.get("/analytics/reconciliation")
+def get_analytics_reconciliation(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "analytics.view")
+    return {"ok": True, "data": deps.service.get_reconciliation_report(deps.plant_id, deps.ctx)}
 
 
 @router.get("/suppliers")

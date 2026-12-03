@@ -96,14 +96,20 @@ async def advance_order_flow(order_id: str, request: Request, deps: ScopedDeps =
 async def create_transfer(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "inventory.transfer.propose")
     body = await _read_json_body(request)
-    created = deps.service.create_transfer_proposal(body, deps.ctx)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_transfer_proposal(body, deps.ctx, idempotency_key=idem_key)
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
 @router.post("/inventory/transfers/{transfer_id}/request-execution")
-def request_transfer_execution(transfer_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+def request_transfer_execution(
+    transfer_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
     assert_permission(deps.ctx, "inventory.transfer.execution.request")
-    updated = deps.service.request_transfer_execution(transfer_id, deps.ctx)
+    idem_key = request.headers.get("idempotency-key")
+    updated = deps.service.request_transfer_execution(transfer_id, deps.ctx, idempotency_key=idem_key)
     return {"ok": True, "data": updated}
 
 
@@ -113,6 +119,75 @@ async def perform_inventory_workflow_action(request: Request, deps: ScopedDeps =
     body = await _read_json_body(request)
     result = deps.service.perform_inventory_workflow_action(body, deps.ctx)
     return {"ok": True, "data": result}
+
+
+@router.post("/inventory/transfers/{transfer_id}/approve")
+async def approve_transfer(
+    transfer_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "approval.decide")
+    raw = await request.body()
+    reason = ""
+    if raw.strip():
+        body = await _read_json_body(request)
+        reason = str(body.get("reason") or "")
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.approve_transfer(transfer_id, reason, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/inventory/transfers/{transfer_id}/reject")
+async def reject_transfer(
+    transfer_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "approval.decide")
+    body = await _read_json_body(request)
+    reason = str(body.get("reason") or "")
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.reject_transfer(transfer_id, reason, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/inventory/transfers/{transfer_id}/dispatch")
+def dispatch_transfer(
+    transfer_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "inventory.transfer.execution.request")
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.dispatch_transfer(transfer_id, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/inventory/transfers/{transfer_id}/receive")
+async def receive_transfer(
+    transfer_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "grn.record")
+    raw = await request.body()
+    body = await _read_json_body(request) if raw.strip() else {}
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.receive_transfer(transfer_id, body, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/inventory/transfers/{transfer_id}/cancel")
+async def cancel_transfer(
+    transfer_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "inventory.transfer.propose")
+    raw = await request.body()
+    reason = ""
+    if raw.strip():
+        body = await _read_json_body(request)
+        reason = str(body.get("reason") or "")
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.cancel_transfer(transfer_id, reason, deps.ctx, idempotency_key=idem_key)}
 
 
 # Procurement
@@ -168,6 +243,17 @@ async def decide_approval(
     return {"ok": True, "data": result}
 
 
+@router.post("/approvals/{approval_id}/escalate")
+def escalate_approval(
+    approval_id: str,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "approval.decide")
+    with _acquire_entity_lock(f"approval:{deps.ctx.tenant_id}:{approval_id}"):
+        result = deps.service.escalate_overdue_approval(approval_id, deps.ctx)
+    return {"ok": True, "data": result}
+
+
 @router.post("/approvals/delegations", status_code=201)
 async def create_delegation(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "approval.delegate")
@@ -187,20 +273,27 @@ def revoke_delegation(delegation_id: str, deps: ScopedDeps = Depends(get_scoped_
 async def record_receipt(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "grn.record")
     body = await _read_json_body(request)
-    created = deps.service.record_receipt(body, deps.ctx)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.record_receipt(body, deps.ctx, idempotency_key=idem_key)
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
 @router.post("/inbound/receipts/{grn_id}/qms-release")
-def release_quarantine(
+async def release_quarantine(
     grn_id: str,
     request: Request,
     deps: ScopedDeps = Depends(get_scoped_deps),
 ):
     assert_permission(deps.ctx, "quality_handoff.request")
     idem_key = request.headers.get("idempotency-key")
+    raw_body = await request.body()
+    released_qty = None
+    if raw_body.strip():
+        body = await _read_json_body(request)
+        if "releasedQty" in body and body["releasedQty"] is not None:
+            released_qty = body["releasedQty"]
     with _acquire_entity_lock(f"qms:{deps.ctx.tenant_id}:{grn_id}"):
-        result = deps.service.release_quarantine(grn_id, deps.ctx, idem_key)
+        result = deps.service.release_quarantine(grn_id, deps.ctx, idem_key, released_qty=released_qty)
     return {"ok": True, "data": result}
 
 
@@ -213,15 +306,12 @@ async def advance_work_order(pwo_id: str, request: Request, deps: ScopedDeps = D
 
 
 # Logistics
-@router.post("/logistics/shipments", status_code=201)
+@router.post("/logistics/shipments")
 async def create_shipment(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
-    if not any(
-        p in deps.ctx.permissions
-        for p in ("system.all", "shipment.create.request", "shipment.booking.approve", "order.validate")
-    ):
-        raise HttpError(403, "PERMISSION_DENIED", "Permission denied for creating shipments.")
+    assert_permission(deps.ctx, "shipment.create.request")
     body = await _read_json_body(request)
-    created = deps.service.create_shipment(body, deps.ctx)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_shipment(body, deps.ctx, idempotency_key=idem_key)
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
@@ -244,6 +334,82 @@ async def record_shipment_delivery(
         raise HttpError(403, "PERMISSION_DENIED", "Permission denied for recording delivery POD.")
     body = await _read_json_body(request)
     return {"ok": True, "data": deps.service.record_shipment_delivery(shipment_id, body, deps.ctx)}
+
+
+@router.post("/logistics/shipments/{shipment_id}/dispatch")
+async def dispatch_shipment(
+    shipment_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "shipment.track")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.dispatch_shipment(shipment_id, body, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/logistics/shipments/{shipment_id}/tracking-events")
+async def record_tracking_event(
+    shipment_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "shipment.track")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    result = deps.service.record_tracking_event(shipment_id, body, deps.ctx, idempotency_key=idem_key)
+    status_code = 200 if result.get("deduplicated") else 201
+    return JSONResponse(status_code=status_code, content={"ok": True, "data": result})
+
+
+@router.post("/logistics/shipments/{shipment_id}/fail-delivery")
+async def mark_delivery_failed(
+    shipment_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "shipment.track")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.mark_delivery_failed(shipment_id, body, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/logistics/shipments/{shipment_id}/cancel")
+async def cancel_shipment(
+    shipment_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "shipment.create.request")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.cancel_shipment(shipment_id, body, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/logistics/shipments/{shipment_id}/pod")
+async def submit_pod(
+    shipment_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "pod.review")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.submit_pod(shipment_id, body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/logistics/pod/{pod_id}/resolve-dispute")
+async def resolve_pod_dispute(
+    pod_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    if "pod.review" not in deps.ctx.permissions and "exception.resolve" not in deps.ctx.permissions:
+        assert_permission(deps.ctx, "pod.review")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.resolve_pod_dispute(pod_id, body, deps.ctx, idempotency_key=idem_key)}
 
 
 # Exceptions & Agent Operations
