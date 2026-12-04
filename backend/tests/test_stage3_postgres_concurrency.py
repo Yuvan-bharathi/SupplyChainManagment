@@ -304,8 +304,8 @@ def test_auxiliary_mutations_use_distributed_locks_and_preserve_concurrent_integ
     try:
         # 1. Concurrent create_rfq produces distinct RFQ IDs
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f1 = pool.submit(svc.create_rfq, {"materialId": "MAT-001", "quantity": 50, "deadline": "2026-12-30", "plantId": "P01"}, ctx)
-            f2 = pool.submit(svc.create_rfq, {"materialId": "MAT-001", "quantity": 60, "deadline": "2026-12-30", "plantId": "P01"}, ctx)
+            f1 = pool.submit(svc.create_rfq, {"materialId": "MAT-0001", "quantity": 50, "deadline": "2026-12-30", "plantId": "P01"}, ctx)
+            f2 = pool.submit(svc.create_rfq, {"materialId": "MAT-0001", "quantity": 60, "deadline": "2026-12-30", "plantId": "P01"}, ctx)
             rfq1, rfq2 = f1.result(), f2.result()
         assert rfq1["id"] != rfq2["id"]
 

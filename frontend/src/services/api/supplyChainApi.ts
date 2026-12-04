@@ -22,6 +22,15 @@ import type {
   RecordTrackingEventRequest,
   ResolvePodDisputeRequest,
   RfqDto,
+  ProcurementHistoryDto,
+  RecordDto,
+  AuditActionDto,
+  ApprovalEvidenceDto,
+  AwardListItemDto,
+  PurchaseOrderDetailDto,
+  QuoteAttachmentDto,
+  SourcingMaterialDto,
+  SpreadsheetPreviewDto,
   ShipmentDetailDto,
   ShipmentDto,
   ShortageDto,
@@ -134,17 +143,39 @@ export const inventoryApi = {
 
 export const procurementApi = {
   listRfqs: (params?: { plantId?: string; page?: number; limit?: number }) =>
-    apiClient.get<PaginatedResponse<RfqDto>>('/procurement/rfqs', {
+    apiClient.get<PaginatedResponse<RfqDto> & { attachmentStorageAvailable: boolean }>('/procurement/rfqs', {
       plant_id: params?.plantId,
       page: params?.page,
       limit: params?.limit,
     }),
 
+  getRfq: (rfqId: string) =>
+    apiClient.get<RfqDto & { attachmentStorageAvailable: boolean }>(`/procurement/rfqs/${encodeURIComponent(rfqId)}`),
+
   createRfq: (payload: { materialId: string; quantity: number; deadline: string; plantId?: string }) =>
-    apiClient.post<any>('/procurement/rfqs', payload),
+    apiClient.post<{ id: string; rfqNumber: string; invitedSupplierCount: number }>('/procurement/rfqs', payload),
+
+  listMaterials: (plantId?: string) =>
+    apiClient.get<SourcingMaterialDto[]>('/procurement/materials', { plant_id: plantId }),
 
   createAward: (payload: { rfqId: string; quoteId: string; reason: string }) =>
-    apiClient.post<any>('/procurement/awards', payload),
+    apiClient.post<{ awardId: string; poId: string }>('/procurement/awards', payload),
+
+  listAwards: (params?: { plantId?: string; page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<AwardListItemDto>>('/procurement/awards', {
+      plant_id: params?.plantId,
+      page: params?.page,
+      limit: params?.limit,
+    }),
+
+  getHistory: (params: { plantId?: string; dateFrom?: string; dateTo?: string; materialId?: string; supplierId?: string }) =>
+    apiClient.get<ProcurementHistoryDto>('/procurement/history', {
+      plant_id: params.plantId,
+      date_from: params.dateFrom,
+      date_to: params.dateTo,
+      material_id: params.materialId,
+      supplier_id: params.supplierId,
+    }),
 
   listPurchaseOrders: (params?: { plantId?: string; page?: number; limit?: number }) =>
     apiClient.get<PaginatedResponse<any>>('/procurement/purchase-orders', {
@@ -153,11 +184,28 @@ export const procurementApi = {
       limit: params?.limit,
     }),
 
+  getPurchaseOrder: (poId: string) =>
+    apiClient.get<PurchaseOrderDetailDto>(`/procurement/purchase-orders/${encodeURIComponent(poId)}`),
+
   approvePurchaseOrder: (poId: string) =>
     apiClient.post<any>(`/procurement/purchase-orders/${encodeURIComponent(poId)}/approve`),
+
+  listQuoteAttachments: (quoteId: string) =>
+    apiClient.get<{ storageAvailable: boolean; items: QuoteAttachmentDto[] }>(
+      `/procurement/quotes/${encodeURIComponent(quoteId)}/attachments`
+    ),
+
+  getAttachmentFile: (attachmentId: string) =>
+    apiClient.getBlob(`/procurement/attachments/${encodeURIComponent(attachmentId)}/content`),
+
+  previewAttachment: (attachmentId: string) =>
+    apiClient.get<SpreadsheetPreviewDto>(`/procurement/attachments/${encodeURIComponent(attachmentId)}/preview`),
 };
 
 export const approvalsApi = {
+  getEvidence: (approvalId: string) =>
+    apiClient.get<ApprovalEvidenceDto>(`/approvals/${encodeURIComponent(approvalId)}/evidence`),
+
   list: (scope: 'assigned' | 'department', params?: { plantId?: string; status?: string; page?: number; limit?: number }) =>
     apiClient.get<PaginatedResponse<ApprovalDto>>(`/approvals/${scope}`, {
       plant_id: params?.plantId,
@@ -306,6 +354,13 @@ export const auditApi = {
       page: params?.page,
       limit: params?.limit,
     }),
+};
+
+export const recordsApi = {
+  /** `path` is built by the caller from fixed route prefixes and an encoded id. */
+  get: (path: string) => apiClient.get<RecordDto>(path),
+  listActions: (params?: { page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<AuditActionDto>>('/audit/actions', { page: params?.page, limit: params?.limit }),
 };
 
 export const adminApi = {

@@ -6,6 +6,7 @@ import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram
 import { agentOpsApi } from '@/services/api/supplyChainApi';
 import type { AgentOperationsDto, AgentPipelineDto, IntegrationHealthDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { RecordLink } from '@/components/navigation/RecordLink';
 import { useRouter } from '@/core/router/RouterContext';
 import { formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
@@ -44,7 +45,7 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
     setRetryMsg(null);
     try {
       const r = await agentOpsApi.retryRun(taskId);
-      setRetryMsg(`Technical retry completed for task ${r.taskId} (workflow ${r.workflowId}).`);
+      setRetryMsg(`Retry request recorded for task ${r.taskId}. No orchestrator is connected, so the task has not been re-run.`);
     } catch (err: unknown) {
       setRetryMsg(formatMutationError(err, 'Unable to trigger technical retry.'));
     }
@@ -67,9 +68,6 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
           <Button variant={tab === 'integrations' ? 'primary' : 'outline'} size="sm" icon={<Plug className="w-3.5 h-3.5" />} onClick={() => setTab('integrations')}>
             Integrations & DLQ ({integrations?.dlqCount ?? 0})
           </Button>
-          <Badge variant="green" dot>
-            All Systems Nominal
-          </Badge>
         </div>
       </div>
 
@@ -91,10 +89,10 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
                 <div key={c.id} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-[var(--brand-purple)]">{c.name}</span>
-                    <Badge variant="green" size="sm" dot>{c.status}</Badge>
+                    <Badge variant="neutral" size="sm">{c.status.replace(/_/g, ' ')}</Badge>
                   </div>
                   <div className="text-[11px] font-mono text-[var(--text-muted)]">
-                    Protocol: {c.protocol} • {c.messagesCount.toLocaleString()} msgs • Err: {c.errorRatePct}%
+                    Protocol: {c.protocol} • {c.messagesCount.toLocaleString()} msgs • Err: {c.errorRatePct === null ? '—' : `${c.errorRatePct}%`}
                   </div>
                 </div>
               ))}
@@ -104,16 +102,6 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
           <Card className="flex flex-col gap-3">
             <div className="flex items-center justify-between border-b border-[var(--border-line)] pb-2.5">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">Recent Exceptions & Technical Retry Queue</h2>
-              {(currentUser.permissions.includes('system.all') || currentUser.permissions.includes('agent.retry.technical')) && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  icon={<RotateCcw className="w-3.5 h-3.5" />}
-                  onClick={() => handleRetryTask('TSK-000001')}
-                >
-                  Retry Latest Task
-                </Button>
-              )}
             </div>
             <div className="flex flex-col gap-2 text-xs">
               {(ops?.recentExceptions || []).slice(0, 8).map((ex) => (
@@ -121,7 +109,7 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
                   <div>
                     <span className="font-mono font-bold text-[var(--brand-purple)]">{ex.exception_id}</span>
                     <span className="ml-2 font-semibold">{ex.exception_type}</span>
-                    <span className="ml-2 text-[var(--text-muted)]">({ex.task_id})</span>
+                    <RecordLink to="/app/agent-operations/tasks" id={ex.task_id} className="ml-2" />
                   </div>
                   {(currentUser.permissions.includes('system.all') || currentUser.permissions.includes('agent.retry.technical')) && (
                     <Button variant="outline" size="sm" onClick={() => handleRetryTask(ex.task_id)}>
@@ -159,13 +147,13 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
                     Domain: {agent.domain}
                   </span>
                   <span className="text-[var(--text-secondary)] line-clamp-2">
-                    Latest Task: <strong>{agent.currentTask}</strong>
+                    Latest Task: <strong>{agent.currentTask ?? '—'}</strong>
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border-line)] text-xs text-[var(--text-secondary)] font-mono">
                   <div>Tasks: <strong>{agent.tasksCompleted.toLocaleString()}</strong></div>
-                  <div>Avg Latency: <strong>{agent.avgLatencyMs}ms</strong></div>
+                  <div>Avg Latency: <strong>{agent.avgLatencyMs === null ? '—' : `${agent.avgLatencyMs}ms`}</strong></div>
                 </div>
               </Card>
             ))}

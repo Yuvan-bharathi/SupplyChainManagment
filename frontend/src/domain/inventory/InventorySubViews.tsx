@@ -6,6 +6,7 @@ import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { inventoryApi } from '@/services/api/supplyChainApi';
 import type { ShortageDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { RecordLink } from '@/components/navigation/RecordLink';
 import { useRouter } from '@/core/router/RouterContext';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
@@ -213,10 +214,10 @@ export const InventorySubViews: React.FC<{
             <h2 className="text-sm font-bold border-b border-[var(--border-line)] pb-2.5">Active Transfer Proposals ({transfers.length})</h2>
             <div className="flex flex-col gap-2.5 text-xs">
               {transfers.map((tr, idx) => (
-                <div key={tr.transfer_id || tr.proposal_id || tr.proposalId || `tr-${idx}`} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3">
+                <div key={tr.transfer_id || `tr-${idx}`} className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="font-mono font-bold text-[var(--brand-purple)]">
-                      {tr.proposal_id || tr.proposalId} • {tr.material_id || tr.materialId}
+                      <RecordLink to="/app/inventory/transfers" id={tr.transfer_id} /> • {tr.material_id || tr.materialId}
                     </div>
                     <div className="text-[var(--text-secondary)]">
                       {tr.from_plant || tr.fromPlant} → {tr.to_plant || tr.toPlant} • Qty: <strong>{tr.quantity}</strong>
@@ -225,7 +226,7 @@ export const InventorySubViews: React.FC<{
                   <div className="flex items-center gap-2">
                     <Badge variant={tr.status === 'proposed' ? 'orange' : 'green'} size="sm">{String(tr.status).toUpperCase()}</Badge>
                     {canRequestExec && tr.status === 'proposed' && (
-                      <Button variant="outline" size="sm" onClick={() => handleRequestExecution(tr.proposal_id || tr.proposalId)}>
+                      <Button variant="outline" size="sm" onClick={() => handleRequestExecution(tr.transfer_id)}>
                         Request Execution
                       </Button>
                     )}

@@ -6,6 +6,7 @@ import { DecisionActionBar } from '@/components/decision/DecisionActionBar';
 import { delegationsApi } from '@/services/api/supplyChainApi';
 import type { ApprovalDto, ApprovalDelegationDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { useRouter } from '@/core/router/RouterContext';
 import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { fetchApprovalsViewData, executeApprovalDecision } from '@/domain/criticalViewActions';
@@ -21,13 +22,14 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
   initialScope = 'department',
 }) => {
   const { currentUser, currentPlant } = useAuth();
+  const { navigate } = useRouter();
   const [approvals, setApprovals] = useState<ApprovalDto[]>([]);
   const [delegations, setDelegations] = useState<ApprovalDelegationDto[]>([]);
   const [scope, setScope] = useState<'assigned' | 'department' | 'delegations'>(initialScope);
-  const [delUser, setDelUser] = useState('USR-01');
-  const [delFrom, setDelFrom] = useState('2026-12-01');
-  const [delTo, setDelTo] = useState('2026-12-15');
-  const [delReason, setDelReason] = useState('Planned PTO coverage');
+  const [delUser, setDelUser] = useState('');
+  const [delFrom, setDelFrom] = useState('');
+  const [delTo, setDelTo] = useState('');
+  const [delReason, setDelReason] = useState('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
@@ -252,6 +254,14 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
                   <strong>Decision Notes:</strong> {item.reason}
                 </div>
               )}
+
+              <button
+                type="button"
+                onClick={() => navigate(`/app/approvals/${encodeURIComponent(item.id)}`)}
+                className="self-start text-xs font-semibold text-[var(--brand-purple)] hover:underline cursor-pointer"
+              >
+                View details & evidence
+              </button>
 
               {item.status === 'ACTIONABLE' && (
                 <div className="pt-2 border-t border-[var(--border-line)]">

@@ -1,3 +1,4 @@
+import { RecordLink } from '@/components/navigation/RecordLink';
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
@@ -13,9 +14,9 @@ interface SupplierRow {
   email: string;
   country: string;
   risk_tier: string;
-  onTimePct: number;
-  fillRate: number;
-  rejectRate: number;
+  onTimePct: number | null;
+  fillRate: number | null;
+  rejectRate: number | null;
 }
 
 export const SuppliersView: React.FC = () => {
@@ -45,7 +46,7 @@ export const SuppliersView: React.FC = () => {
       key: 'supplier_id',
       header: 'Supplier ID',
       sortable: true,
-      render: (r) => <span className="font-mono font-bold text-[var(--brand-purple)]">{r.supplier_id}</span>,
+      render: (r) => <RecordLink to="/app/suppliers" id={r.supplier_id} />,
     },
     {
       key: 'name',
@@ -82,21 +83,21 @@ export const SuppliersView: React.FC = () => {
       key: 'onTimePct',
       header: 'OTIF %',
       sortable: true,
-      render: (r) => <span className="font-mono font-semibold text-emerald-700">{r.onTimePct}%</span>,
+      render: (r) => <span className="font-mono font-semibold text-emerald-700">{r.onTimePct === null ? '—' : `${r.onTimePct}%`}</span>,
     },
     {
       key: 'fillRate',
       header: 'Fill Rate',
       sortable: true,
-      render: (r) => <span className="font-mono">{r.fillRate}%</span>,
+      render: (r) => <span className="font-mono">{r.fillRate === null ? '—' : `${r.fillRate}%`}</span>,
     },
     {
       key: 'rejectRate',
       header: 'Defect Rate',
       sortable: true,
       render: (r) => (
-        <span className={`font-mono ${r.rejectRate > 2 ? 'text-rose-700 font-bold' : 'text-[var(--text-secondary)]'}`}>
-          {r.rejectRate}%
+        <span className={`font-mono ${(r.rejectRate ?? 0) > 2 ? 'text-rose-700 font-bold' : 'text-[var(--text-secondary)]'}`}>
+          {r.rejectRate === null ? '—' : `${r.rejectRate}%`}
         </span>
       ),
     },

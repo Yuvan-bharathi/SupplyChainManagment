@@ -12,12 +12,15 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 from app.data.csv_parser import CsvRow
 from app.data.data_store import RelationalDataStore, StoreTransaction, TransactionActor
 from app.data.persistence_store import build_scoped_idempotency_key
+from app.services.procurement import ProcurementReads
+from app.services.record_details import RecordDetails
 from app.domain.availability import (
     AvailabilityPolicyOptions,
     InventoryBucketsInput,
     calculate_current_net_available,
 )
 from app.middleware.context import (
+    ROLE_PERMISSION_MAP,
     HttpError,
     RequestContext,
     assert_entity_scope,
@@ -68,7 +71,8 @@ class PlatformService:
         self.store = store
         self._locks_guard = threading.Lock()
         self._entity_locks: Dict[str, threading.RLock] = {}
-        self._rfq_material_hints: Dict[str, Tuple[str, float]] = {}
+        self.procurement = ProcurementReads(self)
+        self.records = RecordDetails(self)
         self._approval_requesters: Dict[str, str] = {}
 
     @contextmanager
@@ -183,6 +187,29 @@ class PlatformService:
         scoped = self._filter_scope(self.store.get_table("asns"), plant_id, ctx)
         return list(reversed(scoped[-50:]))
 
+    @staticmethod
+    def _average(values: Iterator[Any]) -> Optional[float]:
+        known = [v for v in values if v is not None]
+        return round(sum(known) / len(known), 1) if known else None
+
+    def _delivery_dates(self, ctx: Optional[RequestContext]) -> Dict[str, str]:
+        """order_id -> date of the latest proof of delivery across the order's shipments."""
+        tenant_id = ctx.tenant_id if ctx else None
+        order_by_shipment = {
+            s.get("shipment_id"): s.get("order_id")
+            for s in self.store.get_table("shipments")
+            if not tenant_id or s.get("tenant_id") == tenant_id
+        }
+        dates: Dict[str, str] = {}
+        for pod in self.store.get_table("proof_of_delivery"):
+            if tenant_id and pod.get("tenant_id") != tenant_id:
+                continue
+            order_id = order_by_shipment.get(pod.get("shipment_id"))
+            day = (pod.get("delivered_at") or "")[:10]
+            if order_id and day:
+                dates[order_id] = max(day, dates.get(order_id, ""))
+        return dates
+
     def get_dashboard(self, plant_id: Optional[str], ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
         orders = self._filter_scope(self.store.get_table("customer_orders"), plant_id, ctx)
         active_orders = [
@@ -219,15 +246,14 @@ class PlatformService:
         approvals = self._filter_scope(self.store.get_table("approval_requests"), plant_id, ctx)
         pending_approvals = [a for a in approvals if a.get("status") == "pending"]
 
-        fulfilled_orders = [
-            o for o in orders if o.get("promised_date") and o.get("status") in ("delivered", "closed")
+        delivered_on = self._delivery_dates(ctx)
+        measured = [
+            o
+            for o in orders
+            if o.get("promised_date") and o.get("status") in ("delivered", "closed") and o["order_id"] in delivered_on
         ]
-        on_time_count = sum(
-            1 for o in fulfilled_orders if (o.get("promised_date") or "") <= (o.get("requested_date") or "")
-        )
-        otd_pct = (
-            round((on_time_count / len(fulfilled_orders)) * 100.0, 1) if fulfilled_orders else 0.0
-        )
+        on_time_count = sum(1 for o in measured if delivered_on[o["order_id"]] <= o["promised_date"][:10])
+        otd_pct = round((on_time_count / len(measured)) * 100.0, 1) if measured else None
 
         work_centers = self._filter_scope(self.store.get_table("work_centers"), plant_id, ctx)
         cal_rows = self._filter_scope(self.store.get_table("capacity_calendar"), plant_id, ctx)
@@ -1058,111 +1084,7 @@ class PlatformService:
         limit: int = 25,
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
-        rows = self._filter_scope(self.store.get_table("rfqs"), plant_id, ctx)
-        sorted_rows = list(reversed(rows))
-        total = len(sorted_rows)
-        offset = (page - 1) * limit
-        slice_rows = sorted_rows[offset : offset + limit]
-
-        pos = self.store.get_table("purchase_orders")
-        items: List[Dict[str, Any]] = []
-        for rfq in slice_rows:
-            quotes = []
-            for q in self.store.quotes_by_rfq_id.get(rfq["rfq_id"], []):
-                if ctx and ctx.tenant_id and q.get("tenant_id") and q.get("tenant_id") != ctx.tenant_id:
-                    continue
-                sup = self._in_tenant(self.store.suppliers_by_id.get(q.get("supplier_id", "")), ctx)
-                scores = [
-                    sc
-                    for sc in self.store.scorecards_by_supplier_id.get(q.get("supplier_id", ""), [])
-                    if not ctx or not ctx.tenant_id or not sc.get("tenant_id") or sc.get("tenant_id") == ctx.tenant_id
-                ]
-                latest_score = scores[-1] if scores else None
-                risk_tier = sup.get("risk_tier") if sup else ""
-                quotes.append(
-                    {
-                        "quoteId": q["quote_id"],
-                        "supplierId": q.get("supplier_id", ""),
-                        "supplierName": (sup.get("name") if sup else None) or q.get("supplier_id", ""),
-                        "supplierCountry": (sup.get("country") if sup else None) or "IN",
-                        "unitPriceInr": _num_out(q.get("price")),
-                        "leadTimeDays": _num_out(q.get("lead_time")),
-                        "freightInr": _num_out(q.get("freight")),
-                        "landedCostInr": _num_out(q.get("landed_cost")),
-                        "qualityRating": round(100 - _num(latest_score.get("reject_rate"))) if latest_score else 96,
-                        "esgScore": 92 if risk_tier == "A" else (84 if risk_tier == "B" else 76),
-                        "isRecommended": _bool(q.get("is_selected")),
-                    }
-                )
-
-            awards = self.store.awards_by_rfq_id.get(rfq["rfq_id"], [])
-            award = next(
-                (a for a in awards if not ctx or not ctx.tenant_id or a.get("tenant_id") == ctx.tenant_id),
-                None,
-            )
-            po = next(
-                (
-                    p
-                    for p in pos
-                    if p.get("rfq_id") == rfq["rfq_id"]
-                    and (not ctx or not ctx.tenant_id or p.get("tenant_id") == ctx.tenant_id)
-                ),
-                None,
-            )
-            po_lines = self.store.po_lines_by_po_id.get(po["po_id"], []) if po else []
-            mat_id = po_lines[0].get("material_id", "MAT-0001") if po_lines else "MAT-0001"
-            mat = self.store.materials_by_id.get(mat_id)
-            decided_user = self.store.users_by_id.get(award.get("decided_by", "")) if award else None
-
-            target_qty = (
-                _num_out(award.get("awarded_quantity"))
-                if award
-                else (sum(_num(l.get("quantity")) for l in po_lines) or 1000)
-            )
-            if isinstance(target_qty, float) and target_qty.is_integer():
-                target_qty = int(target_qty)
-
-            items.append(
-                {
-                    "id": rfq["rfq_id"],
-                    "rfqNumber": rfq["rfq_id"],
-                    "proposalId": rfq.get("proposal_id", ""),
-                    "plantId": rfq.get("plant_id", ""),
-                    "materialId": mat_id,
-                    "materialName": (mat.get("name") if mat else None) or "Electronic Assembly Component",
-                    "targetQuantity": target_qty,
-                    "requiredDate": rfq.get("deadline", ""),
-                    "status": (rfq.get("status") or "").upper(),
-                    "quotes": quotes,
-                    "awardDecision": (
-                        {
-                            "awardId": award["award_id"],
-                            "quoteId": award.get("quote_id", ""),
-                            "recommendedBy": award.get("recommended_by", ""),
-                            "decidedBy": (
-                                f"{decided_user['name']} ({decided_user['role']})"
-                                if decided_user
-                                else award.get("decided_by", "")
-                            ),
-                            "reason": award.get("reason", ""),
-                            "decidedAt": award.get("decided_at", ""),
-                        }
-                        if award
-                        else None
-                    ),
-                    "linkedPoId": po["po_id"] if po else None,
-                }
-            )
-
-        return {
-            "items": items,
-            "pagination": {
-                "total": total,
-                "page": page,
-                "limit": limit,
-                "totalPages": max(1, math.ceil(total / limit)),
-            },
-        }
+        return self.procurement.list_rfqs(plant_id=plant_id, page=page, limit=limit, ctx=ctx)
 
     def get_purchase_orders(
         self,
@@ -1539,7 +1461,7 @@ class PlatformService:
             avg_latency = (
                 round(sum(_num(c.get("latency_ms")) for c in ag_calls) / len(ag_calls))
                 if ag_calls
-                else 250
+                else None
             )
             latest_task = ag_tasks[-1] if ag_tasks else None
             is_active = _bool(ag.get("is_active"))
@@ -1555,7 +1477,7 @@ class PlatformService:
                     "currentTask": (
                         latest_task.get("llm_reasoning_summary")
                         if latest_task and latest_task.get("llm_reasoning_summary")
-                        else f"Monitoring {ag.get('domain', '')} domain queue"
+                        else None
                     ),
                 }
             )
@@ -1602,7 +1524,7 @@ class PlatformService:
             avg_lat = (
                 round(sum(_num(c.get("latency_ms")) for c in ag_calls) / len(ag_calls))
                 if ag_calls
-                else 180
+                else None
             )
             return {
                 "agentId": agent_id,
@@ -1687,15 +1609,15 @@ class PlatformService:
                 {
                     "id": c["call_id"],
                     "taskId": c.get("task_id", ""),
-                    "workflowId": c.get("task_id", ""),
+                    "workflowId": (self.store.get_live_row("workflow_tasks", c.get("task_id", "")) or {}).get("workflow_id") or None,
                     "agentId": c.get("agent_id", ""),
                     "agentName": (agent.get("name") if agent else None) or c.get("agent_id", ""),
-                    "toolName": (tools[0].get("tool_name") if tools else None) or c.get("prompt_version", ""),
+                    "toolName": tools[0].get("tool_name") if tools else None,
                     "model": f"{c.get('provider', '')}/{c.get('model', '')}",
                     "tokensUsed": int(tokens_used) if float(tokens_used).is_integer() else tokens_used,
-                    "costInr": round(_num(c.get("cost_usd")) * 84.0, 2),
+                    "costInr": round(_num(c.get("cost_usd")) * self._currency_rate_to_inr("USD", c.get("tenant_id")), 2),
                     "latencyMs": _num_out(c.get("latency_ms")),
-                    "groundingScore": 1.0 if (grd and _bool(grd.get("passed"))) else 0.85,
+                    "groundingPassed": _bool(grd.get("passed")) if grd else None,
                     "timestamp": c.get("created_at", ""),
                 }
             )
@@ -1720,9 +1642,9 @@ class PlatformService:
             out.append(
                 {
                     **s,
-                    "onTimePct": _num_out(latest.get("on_time_pct")) if latest else 95,
-                    "fillRate": _num_out(latest.get("fill_rate")) if latest else 98,
-                    "rejectRate": _num_out(latest.get("reject_rate")) if latest else 0.5,
+                    "onTimePct": _num_out(latest.get("on_time_pct")) if latest else None,
+                    "fillRate": _num_out(latest.get("fill_rate")) if latest else None,
+                    "rejectRate": _num_out(latest.get("reject_rate")) if latest else None,
                 }
             )
         return out
@@ -1751,6 +1673,10 @@ class PlatformService:
             "users": self._filter_scope(self.store.get_table("users_and_roles"), None, ctx),
             "policies": self._filter_scope(self.store.get_table("policy_rules"), None, ctx),
             "slaPolicies": self._filter_scope(self.store.get_table("sla_policies"), None, ctx),
+            "roles": [
+                {"role": role, "permissions": sorted(permissions)}
+                for role, permissions in sorted(ROLE_PERMISSION_MAP.items())
+            ],
         }
 
     def get_exceptions(
@@ -1814,41 +1740,41 @@ class PlatformService:
                     "id": "CONN-EMAIL",
                     "name": "Email Intake Gateway",
                     "protocol": "IMAP/SMTP",
-                    "status": "HEALTHY",
+                    "status": "NOT_MONITORED",
                     "messagesCount": sum(1 for m in inbound if m.get("channel") == "email"),
-                    "errorRatePct": 0.2,
+                    "errorRatePct": None,
                 },
                 {
                     "id": "CONN-PORTAL",
                     "name": "B2B Customer Portal Webhook",
                     "protocol": "HTTPS/REST",
-                    "status": "HEALTHY",
+                    "status": "NOT_MONITORED",
                     "messagesCount": sum(1 for m in inbound if m.get("channel") == "portal"),
-                    "errorRatePct": 0.0,
+                    "errorRatePct": None,
                 },
                 {
                     "id": "CONN-EDI",
                     "name": "ANSI X12 / EDIFACT Broker",
                     "protocol": "AS2/EDI",
-                    "status": "HEALTHY",
+                    "status": "NOT_MONITORED",
                     "messagesCount": sum(1 for m in inbound if m.get("channel") == "EDI"),
-                    "errorRatePct": 0.4,
+                    "errorRatePct": None,
                 },
                 {
                     "id": "CONN-ERP",
                     "name": "Enterprise ERP OData Sync",
                     "protocol": "RFC/REST",
-                    "status": "HEALTHY",
+                    "status": "NOT_MONITORED",
                     "messagesCount": sum(1 for m in inbound if m.get("channel") == "ERP"),
-                    "errorRatePct": 0.1,
+                    "errorRatePct": None,
                 },
                 {
                     "id": "CONN-OUT",
                     "name": "Outbound Dispatch Notifier",
                     "protocol": "SMTP/Webhook",
-                    "status": "HEALTHY",
+                    "status": "NOT_MONITORED",
                     "messagesCount": len(outbound),
-                    "errorRatePct": 0.0,
+                    "errorRatePct": None,
                 },
             ],
             "dlqCount": len(failed_tools) + len(open_exceptions),
@@ -1990,12 +1916,8 @@ class PlatformService:
             },
             "suppliers": {
                 "total": len(suppliers),
-                "avgOtifPct": round(
-                    sum(x["onTimePct"] for x in suppliers) / max(1, len(suppliers)), 1
-                ),
-                "avgFillRatePct": round(
-                    sum(x["fillRate"] for x in suppliers) / max(1, len(suppliers)), 1
-                ),
+                "avgOtifPct": self._average(x["onTimePct"] for x in suppliers),
+                "avgFillRatePct": self._average(x["fillRate"] for x in suppliers),
                 "highRiskCount": sum(
                     1 for s in suppliers if str(s.get("risk_tier", "")).lower() == "high"
                 ),
@@ -5297,14 +5219,11 @@ class PlatformService:
         now = self._now_str()
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            next_task: CsvRow = {**task, "status": "completed", "updated_at": now}
-            tx.upsert("workflow_tasks", next_task, task)
-
             evt_id = f"EVT-RETRY-{int(time.time() * 1000)}"
             evt: CsvRow = {
                 "event_id": evt_id,
                 "workflow_id": task.get("workflow_id", ""),
-                "event_type": "technical_retry_completed",
+                "event_type": "technical_retry_requested",
                 "payload": json.dumps({"task_id": task["task_id"], "retried_by": ctx.user_id}),
                 "created_at": now,
                 "tenant_id": ctx.tenant_id,
@@ -5325,7 +5244,8 @@ class PlatformService:
             return {
                 "taskId": task["task_id"],
                 "workflowId": task.get("workflow_id", ""),
-                "status": next_task["status"],
+                "status": "retry_requested",
+                "taskStatus": task.get("status", ""),
                 "retriedBy": ctx.user_id,
                 "retriedAt": now,
             }
@@ -5408,79 +5328,94 @@ class PlatformService:
         assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
         with self._distributed_lock(
             [f"rfq-create:{ctx.tenant_id}:{plant_id}:{material_id}"],
-            refresh_tables=["rfqs", "rfq_suppliers", "supplier_quotes", "suppliers"],
+            refresh_tables=[
+                "rfqs",
+                "rfq_suppliers",
+                "suppliers",
+                "supplier_materials",
+                "materials",
+                "replenishment_proposals",
+            ],
         ):
             return self._create_rfq_locked(payload, plant_id, ctx)
 
     def _create_rfq_locked(self, payload: Dict[str, Any], plant_id: str, ctx: RequestContext) -> Dict[str, Any]:
-        material_id = payload.get("materialId")
+        material_id = str(payload.get("materialId"))
         quantity = payload.get("quantity")
-        deadline = payload.get("deadline")
+        deadline = str(payload.get("deadline"))
         now = self._now_str()
+
+        material = self._in_tenant(self.store.materials_by_id.get(material_id), ctx)
+        if not material:
+            raise HttpError(404, "MATERIAL_NOT_FOUND", f"Material {material_id} not found.")
+        supplier_ids = sorted(
+            {
+                row.get("supplier_id", "")
+                for row in self.store.get_table("supplier_materials")
+                if row.get("tenant_id") == ctx.tenant_id
+                and row.get("material_id") == material_id
+                and _bool(row.get("approved"))
+                and (row.get("plant_id") or plant_id) == plant_id
+            }
+            - {""}
+        )
+        if not supplier_ids:
+            raise HttpError(422, "NO_APPROVED_SUPPLIER", f"No approved supplier for material {material_id}.")
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
             rfq_id = f"RFQ-{self._next_seq_number('rfqs', 'rfq_id', 'RFQ-'):06d}"
+            proposal_id = f"PRP-{self._next_seq_number('replenishment_proposals', 'proposal_id', 'PRP-'):06d}"
+            scope = {"tenant_id": ctx.tenant_id, "plant_id": plant_id, "created_at": now, "updated_at": now}
+            proposal_row: CsvRow = {
+                "proposal_id": proposal_id,
+                "material_id": material_id,
+                "qty_needed": self._fmt_qty(float(quantity)),
+                "rationale": f"Manual RFQ raised by {ctx.user_id}",
+                "status": "converted_to_rfq",
+                "run_id": "",
+                **scope,
+            }
+            tx.upsert("replenishment_proposals", proposal_row, None)
             rfq_row: CsvRow = {
                 "rfq_id": rfq_id,
-                "proposal_id": f"PRP-{int(time.time() * 1000)}",
-                "deadline": str(deadline),
+                "proposal_id": proposal_id,
+                "deadline": deadline,
                 "status": "open",
-                "tenant_id": ctx.tenant_id,
-                "plant_id": plant_id,
-                "created_at": now,
-                "updated_at": now,
+                **scope,
             }
             tx.upsert("rfqs", rfq_row, None)
-            self._rfq_material_hints[rfq_id] = (str(material_id), float(quantity))
 
-            suppliers = [
-                s for s in self.store.get_table("suppliers") if s.get("tenant_id") == ctx.tenant_id
-            ][:2]
-            next_qt_num = self._next_seq_number("supplier_quotes", "quote_id", "QT-")
-            quote_rows: List[CsvRow] = []
-            for idx, sup in enumerate(suppliers):
-                unit_price = 585 if idx == 0 else 610
-                freight = 3.5 if idx == 0 else 2.0
-                qt_id = f"QT-{next_qt_num + idx:06d}"
-                q_row: CsvRow = {
-                    "quote_id": qt_id,
+            next_invite = self._next_seq_number("rfq_suppliers", "rfq_supplier_id", "RFS-")
+            invite_rows: List[CsvRow] = []
+            for idx, supplier_id in enumerate(supplier_ids):
+                # No outbound email integration exists, so the invitation is not marked as sent.
+                invite_row: CsvRow = {
+                    "rfq_supplier_id": f"RFS-{next_invite + idx:06d}",
                     "rfq_id": rfq_id,
-                    "supplier_id": sup["supplier_id"],
-                    "price": str(unit_price),
-                    "currency_code": "INR",
-                    "lead_time": str(5 if idx == 0 else 4),
-                    "freight": str(freight),
-                    "duty_tax": "0.0",
-                    "landed_cost": str(unit_price + freight),
-                    "payment_terms": "Net 30",
-                    "valid_until": str(deadline),
-                    "is_selected": "False",
-                    "tenant_id": ctx.tenant_id,
-                    "plant_id": plant_id,
-                    "created_at": now,
-                    "updated_at": now,
+                    "supplier_id": supplier_id,
+                    "sent_at": "",
+                    "response_status": "pending",
+                    **scope,
                 }
-                tx.upsert("supplier_quotes", q_row, None)
-                quote_rows.append(q_row)
+                tx.upsert("rfq_suppliers", invite_row, None)
+                invite_rows.append(invite_row)
 
             def _after() -> None:
                 self.store.rfqs_by_id[rfq_id] = self.store.get_live_row("rfqs", rfq_id) or rfq_row
-                self.store.quotes_by_rfq_id[rfq_id] = [
-                    self.store.get_live_row("supplier_quotes", q["quote_id"]) or q for q in quote_rows
-                ]
+                self.store.rfq_suppliers_by_rfq_id[rfq_id] = invite_rows
 
             tx.on_after_commit(_after)
-            mat = self.store.materials_by_id.get(str(material_id))
             return {
                 "id": rfq_id,
                 "rfqNumber": rfq_id,
+                "proposalId": proposal_id,
                 "plantId": plant_id,
-                "materialId": str(material_id),
-                "materialName": (mat.get("name") if mat else None) or str(material_id),
+                "materialId": material_id,
+                "materialName": material.get("name") or material_id,
                 "targetQuantity": quantity,
-                "requiredDate": str(deadline),
+                "requiredDate": deadline,
                 "status": "OPEN",
-                "quotesCount": len(quote_rows),
+                "invitedSupplierCount": len(invite_rows),
             }
 
         return self.store.run_transaction(self._actor(ctx), "CREATE_RFQ", _tx_fn)
@@ -5494,7 +5429,9 @@ class PlatformService:
                 "rfq_suppliers",
                 "supplier_quotes",
                 "award_decisions",
+                "replenishment_proposals",
                 "purchase_orders",
+                "purchase_order_lines",
                 "po_lines",
                 "approval_requests",
                 "approval_steps",
@@ -5523,11 +5460,27 @@ class PlatformService:
 
         if rfq.get("status") == "awarded":
             raise HttpError(409, "RFQ_ALREADY_AWARDED", f"RFQ {rfq_id} has already been awarded.")
+        if rfq.get("status") != "open":
+            raise HttpError(409, "RFQ_NOT_OPEN", f"RFQ {rfq_id} is not open for award.")
 
         quotes = self.store.quotes_by_rfq_id.get(rfq_id, [])
         quote = next((q for q in quotes if q.get("quote_id") == quote_id), None)
         if not quote:
             raise HttpError(404, "QUOTE_NOT_FOUND", f"Quote {quote_id} not found for RFQ {rfq_id}.")
+
+        requirement = self.procurement.requirement_for(rfq, ctx)
+        po_material_id = (requirement or {}).get("material_id") or ""
+        po_line_qty = _num((requirement or {}).get("qty_needed"))
+        if not po_material_id or po_line_qty <= 0:
+            raise HttpError(
+                409,
+                "RFQ_REQUIREMENT_MISSING",
+                f"RFQ {rfq_id} has no replenishment proposal with a material and quantity.",
+            )
+        unit_price = _num(quote.get("price"))
+        landed_unit_inr = _num(quote.get("landed_cost"))
+        if unit_price <= 0 or landed_unit_inr <= 0:
+            raise HttpError(409, "QUOTE_INCOMPLETE", f"Quote {quote_id} has no price or landed cost.")
 
         now = self._now_str()
 
@@ -5551,7 +5504,7 @@ class PlatformService:
                 "recommended_by": "A-RFQ",
                 "recommended_at": now,
                 "decided_at": now,
-                "awarded_quantity": "1000.0",
+                "awarded_quantity": self._fmt_qty(po_line_qty),
                 "tenant_id": ctx.tenant_id,
                 "plant_id": rfq.get("plant_id", ""),
                 "created_at": now,
@@ -5562,17 +5515,16 @@ class PlatformService:
             next_rfq: CsvRow = {**rfq, "status": "awarded", "updated_at": now}
             tx.upsert("rfqs", next_rfq, rfq)
 
-            hint = self._rfq_material_hints.get(rfq_id)
-            po_material_id = hint[0] if hint else "MAT-0001"
-            po_line_qty = hint[1] if hint else _num(award_row.get("awarded_quantity"), 1000.0)
-            po_total_cost = _num(quote.get("landed_cost")) * 1000.0
+            # PO is priced in the quote currency; the approval limit is checked on landed INR value.
+            po_total_cost = round(unit_price * po_line_qty, 2)
+            approval_amount_inr = round(landed_unit_inr * po_line_qty, 2)
             po_id = f"PO-{self._next_seq_number('purchase_orders', 'po_id', 'PO-'):06d}"
 
             po_apr_row, po_step_rows = self._stage_centralized_approval(
                 tx,
                 subject_type="purchase_order",
                 subject_id=po_id,
-                amount=po_total_cost,
+                amount=approval_amount_inr,
                 plant_id=rfq.get("plant_id", ""),
                 ctx=ctx,
                 task_id=award_id,
@@ -5603,7 +5555,7 @@ class PlatformService:
                 "po_id": po_id,
                 "material_id": po_material_id,
                 "quantity": self._fmt_qty(po_line_qty),
-                "unit_price": str(_num(quote.get("landed_cost"))),
+                "unit_price": str(unit_price),
                 "promised_date": str(quote.get("valid_until") or now[:10]),
                 "tenant_id": ctx.tenant_id,
                 "plant_id": rfq.get("plant_id", ""),
@@ -5697,7 +5649,8 @@ class PlatformService:
                     tx,
                     subject_type="purchase_order",
                     subject_id=po_id,
-                    amount=_num(po.get("total_cost")),
+                    amount=_num(po.get("total_cost"))
+                    * self._currency_rate_to_inr(str(po.get("currency_code") or "INR"), ctx.tenant_id),
                     plant_id=po.get("plant_id", ""),
                     ctx=ctx,
                     task_id=po.get("rfq_id") or po_id,

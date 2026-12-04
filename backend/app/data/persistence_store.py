@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.data import attachment_store
+
 
 StoredRow = Dict[str, str]
 
@@ -195,6 +197,7 @@ class PersistenceStore:
             """
         )
 
+        self.db.execute(attachment_store.SQLITE_DDL)
         self._migrate_legacy_idempotency_if_needed()
         self._create_scoped_idempotency_tables()
         self._migrate_legacy_user_plants_if_needed()

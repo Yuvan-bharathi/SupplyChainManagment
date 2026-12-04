@@ -37,7 +37,7 @@ export const AgentPipelineMetricSchema = z.object({
   name: z.string(),
   domain: z.string(),
   tasksCount: z.number(),
-  avgLatencyMs: z.number(),
+  avgLatencyMs: z.number().nullable(),
   isActive: z.boolean(),
 });
 

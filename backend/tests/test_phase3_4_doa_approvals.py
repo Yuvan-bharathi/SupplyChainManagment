@@ -429,9 +429,8 @@ def test_stage2_doa_hardening_restart_sod_escalation_boundaries_award_and_credit
     # 5. Award-decision approval creation & persisted requester (isolated synthetic RFQ + quote in P01)
     rfq_row = {
         "rfq_id": "RFQ-STAGE2-1",
-        "material_id": "MAT-0001",
-        "quantity": "1000",
-        "due_date": "2026-04-15",
+        "proposal_id": "PRP-STAGE2-1",
+        "deadline": "2026-04-15",
         "status": "open",
         "tenant_id": "T001",
         "plant_id": "P01",
@@ -442,7 +441,7 @@ def test_stage2_doa_hardening_restart_sod_escalation_boundaries_award_and_credit
         "quote_id": "QUO-STAGE2-1",
         "rfq_id": "RFQ-STAGE2-1",
         "supplier_id": "SUP-0001",
-        "unit_price": "500",
+        "price": "500",
         "landed_cost": "500",
         "currency_code": "INR",
         "lead_time_days": "5",
@@ -452,10 +451,21 @@ def test_stage2_doa_hardening_restart_sod_escalation_boundaries_award_and_credit
         "created_at": now,
         "updated_at": now,
     }
+    proposal_row = {
+        "proposal_id": "PRP-STAGE2-1",
+        "material_id": "MAT-0001",
+        "qty_needed": "1000",
+        "status": "converted_to_rfq",
+        "tenant_id": "T001",
+        "plant_id": "P01",
+        "created_at": now,
+        "updated_at": now,
+    }
     store2.run_transaction(
         actor,
         "SEED_STAGE2_RFQ",
         lambda tx: (
+            tx.upsert("replenishment_proposals", proposal_row, None),
             tx.upsert("rfqs", rfq_row, None),
             tx.upsert("supplier_quotes", quo_row, None),
             tx.on_after_commit(

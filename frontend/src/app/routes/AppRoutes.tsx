@@ -14,7 +14,11 @@ import { OrdersView } from '@/domain/orders/OrdersView';
 import { OrderDetailView } from '@/domain/orders/OrderDetailView';
 import { InventoryView } from '@/domain/inventory/InventoryView';
 import { InventorySubViews } from '@/domain/inventory/InventorySubViews';
+import { RecordDetailView } from '@/domain/records/RecordDetailView';
 import { ProcurementView } from '@/domain/procurement/ProcurementView';
+import { RfqDetailView } from '@/domain/procurement/RfqDetailView';
+import { PurchaseOrderDetailView } from '@/domain/procurement/PurchaseOrderDetailView';
+import { ApprovalEvidenceView } from '@/domain/approvals/ApprovalEvidenceView';
 import { ApprovalsView } from '@/domain/approvals/ApprovalsView';
 import { ExceptionsView } from '@/domain/exceptions/ExceptionsView';
 import { InboundView } from '@/domain/inbound/InboundView';
@@ -77,6 +81,10 @@ export const AppRoutes: React.FC = () => {
   }
 
   // 6. Matched Canonical Views
+  const id = (value: string) => encodeURIComponent(value);
+  const detail = (apiPath: string, backTo: string, backLabel: string) => (
+    <RecordDetailView key={apiPath} apiPath={apiPath} backTo={backTo} backLabel={backLabel} />
+  );
   switch (matchedRoute?.path) {
     case '/app/dashboard':
       return <CommandCentreView onNavigate={navigate} />;
@@ -109,8 +117,10 @@ export const AppRoutes: React.FC = () => {
       return <InventorySubViews mode="shortages" />;
 
     case '/app/inventory/transfers':
-    case '/app/inventory/transfers/:transferId':
       return <InventorySubViews mode="transfers" />;
+
+    case '/app/inventory/transfers/:transferId':
+      return detail(`/inventory/transfers/${id(params.transferId)}`, '/app/inventory/transfers', 'All transfers');
 
     case '/app/inventory/ledger':
       return <InventorySubViews mode="ledger" />;
@@ -120,20 +130,28 @@ export const AppRoutes: React.FC = () => {
 
     case '/app/procurement':
     case '/app/procurement/rfqs':
+      return <ProcurementView initialTab="rfqs" />;
+
     case '/app/procurement/rfqs/:rfqId':
     case '/app/procurement/rfqs/:rfqId/compare':
+      return <RfqDetailView key={params.rfqId} rfqId={params.rfqId} />;
+
     case '/app/procurement/awards':
-      return <ProcurementView initialTab="rfqs" />;
+      return <ProcurementView key="awards" initialTab="awards" />;
 
     case '/app/procurement/rfqs/new':
       return <ProcurementView initialTab="rfqs" initialCreateRfq />;
 
     case '/app/procurement/purchase-orders':
+      return <ProcurementView key="purchase_orders" initialTab="purchase_orders" />;
+
     case '/app/procurement/purchase-orders/:poId':
-      return <ProcurementView initialTab="purchase_orders" />;
+      return <PurchaseOrderDetailView key={params.poId} poId={params.poId} />;
+
+    case '/app/approvals/:approvalId':
+      return <ApprovalEvidenceView key={params.approvalId} approvalId={params.approvalId} />;
 
     case '/app/approvals':
-    case '/app/approvals/:approvalId':
     case '/app/approvals/department':
       return <ApprovalsView initialScope="department" />;
 
@@ -149,12 +167,16 @@ export const AppRoutes: React.FC = () => {
 
     case '/app/inbound':
     case '/app/inbound/receipts':
+      return <InboundView key="receipts" initialTab="receipts" />;
+
     case '/app/inbound/receipts/:receiptId':
-      return <InboundView initialTab="receipts" />;
+      return detail(`/inbound/receipts/${id(params.receiptId)}`, '/app/inbound/receipts', 'All receipts');
 
     case '/app/inbound/asns':
+      return <InboundView key="asns" initialTab="asns" />;
+
     case '/app/inbound/asns/:asnId':
-      return <InboundView initialTab="asns" />;
+      return detail(`/inbound/asns/${id(params.asnId)}`, '/app/inbound/asns', 'All shipment notices');
 
     case '/app/logistics':
     case '/app/logistics/shipments':
@@ -167,9 +189,13 @@ export const AppRoutes: React.FC = () => {
       return <LogisticsView focusPodId={params.podId} />;
 
     case '/app/agent-operations':
-    case '/app/agent-operations/runs/:runId':
-    case '/app/agent-operations/tasks/:taskId':
       return <AgentOpsView initialTab="overview" />;
+
+    case '/app/agent-operations/runs/:runId':
+      return detail(`/agent-operations/tasks/${id(params.runId)}`, '/app/agent-operations', 'Agent operations');
+
+    case '/app/agent-operations/tasks/:taskId':
+      return detail(`/agent-operations/tasks/${id(params.taskId)}`, '/app/agent-operations', 'Agent operations');
 
     case '/app/agent-operations/integrations':
       return <AgentOpsView initialTab="integrations" />;
@@ -178,26 +204,42 @@ export const AppRoutes: React.FC = () => {
       return <AnalyticsView />;
 
     case '/app/audit':
-    case '/app/audit/events/:eventId':
-    case '/app/audit/workflows/:workflowId':
     case '/app/admin/audit':
       return <AuditView />;
 
+    case '/app/audit/events/:eventId':
+      return detail(`/audit/events/${id(params.eventId)}`, '/app/audit', 'Audit trail');
+
+    case '/app/audit/workflows/:workflowId':
+      return detail(`/audit/workflows/${id(params.workflowId)}`, '/app/audit', 'Audit trail');
+
     case '/app/suppliers':
-    case '/app/suppliers/:supplierId':
-    case '/app/suppliers/:supplierId/performance':
       return <SuppliersView />;
+
+    case '/app/suppliers/:supplierId':
+      return detail(`/suppliers/${id(params.supplierId)}`, '/app/suppliers', 'All suppliers');
+
+    case '/app/suppliers/:supplierId/performance':
+      return detail(`/suppliers/${id(params.supplierId)}/performance`, '/app/suppliers', 'All suppliers');
 
     case '/app/production':
     case '/app/production/readiness':
       return <ProductionView />;
 
     case '/app/admin':
+      return <AdminView key="all" />;
+
     case '/app/admin/tenants':
+      return <AdminView key="tenants" section="tenants" />;
+
     case '/app/admin/users':
+      return <AdminView key="users" section="users" />;
+
     case '/app/admin/roles':
+      return <AdminView key="roles" section="roles" />;
+
     case '/app/admin/policies':
-      return <AdminView />;
+      return <AdminView key="policies" section="policies" />;
 
     case '/app/profile':
       return <WorkspaceProfileView mode="profile" />;

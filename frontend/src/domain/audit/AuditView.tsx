@@ -6,6 +6,8 @@ import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { auditApi } from '@/services/api/supplyChainApi';
 import type { AuditTelemetryDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { RecordLink } from '@/components/navigation/RecordLink';
+import { RecordedActions } from './RecordedActions';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
@@ -16,6 +18,7 @@ import {
 
 export const AuditView: React.FC = () => {
   const { currentPlant } = useAuth();
+  const [tab, setTab] = useState<'actions' | 'telemetry'>('actions');
   const [telemetry, setTelemetry] = useState<AuditTelemetryDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
@@ -41,19 +44,7 @@ export const AuditView: React.FC = () => {
           setTotalCount(res.pagination.total);
         }
       } catch (err) {
-        if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_DEMO_MOCK === 'true') {
-          const { mockRepository } = await import('@/services/mock/MockRepository');
-          const fallback = await mockRepository.getTelemetry();
-          if (!active) return;
-          setTelemetry(
-            fallback.map((t) => ({
-              ...t,
-              taskId: t.workflowId,
-            }))
-          );
-          setTotalPages(1);
-          setTotalCount(fallback.length);
-        } else if (active) {
+        if (active) {
           setTelemetry([]);
           setTotalPages(1);
           setTotalCount(0);
@@ -75,8 +66,9 @@ export const AuditView: React.FC = () => {
       sortable: true,
       render: (row) => (
         <div className="flex flex-col">
-          <span className="font-mono text-xs font-bold text-[var(--brand-purple)]">{row.id}</span>
-          <span className="font-mono text-[10px] text-[var(--text-muted)]">{row.taskId}</span>
+          <RecordLink to="/app/audit/events" id={row.id} className="text-xs" />
+          <span className="text-[10px]"><RecordLink to="/app/agent-operations/tasks" id={row.taskId} /></span>
+          {row.workflowId && <span className="text-[10px]"><RecordLink to="/app/audit/workflows" id={row.workflowId} /></span>}
         </div>
       ),
     },
@@ -87,7 +79,7 @@ export const AuditView: React.FC = () => {
       render: (row) => (
         <div className="flex flex-col">
           <span className="font-semibold text-xs text-[var(--text-primary)]">{row.agentName}</span>
-          <span className="font-mono text-[11px] text-[var(--brand-blue)]">tool: {row.toolName}</span>
+          <span className="font-mono text-[11px] text-[var(--brand-blue)]">tool: {row.toolName ?? '—'}</span>
         </div>
       ),
     },
@@ -98,16 +90,13 @@ export const AuditView: React.FC = () => {
       render: (row) => <span className="font-mono text-[11px] text-[var(--text-secondary)]">{row.model}</span>,
     },
     {
-      key: 'groundingScore',
+      key: 'groundingPassed',
       header: 'Grounding Score',
       sortable: true,
       render: (row) => (
-        <div className="flex items-center gap-1.5">
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-          <span className="font-bold text-xs text-emerald-700">
-            {(row.groundingScore * 100).toFixed(0)}% Verified
-          </span>
-        </div>
+        <Badge variant={row.groundingPassed === null ? 'neutral' : row.groundingPassed ? 'green' : 'red'} size="sm">
+          {row.groundingPassed === null ? 'Not checked' : row.groundingPassed ? 'Passed' : 'Failed'}
+        </Badge>
       ),
     },
     {
@@ -141,15 +130,23 @@ export const AuditView: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Audit Trail & AI Model Telemetry</h1>
           <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-            {totalCount.toLocaleString()} immutable LLM calls & grounding checks in Plant {currentPlant}
+            {totalCount.toLocaleString()} LLM calls & grounding checks in Plant {currentPlant}
           </p>
         </div>
-        <Badge variant="green" dot>
-          Strict Grounding Verification Active
-        </Badge>
       </div>
 
-      {loadError ? (
+      <div className="flex gap-2">
+        <Button size="sm" variant={tab === 'actions' ? 'primary' : 'outline'} onClick={() => setTab('actions')}>
+          Recorded actions
+        </Button>
+        <Button size="sm" variant={tab === 'telemetry' ? 'primary' : 'outline'} onClick={() => setTab('telemetry')}>
+          Model calls
+        </Button>
+      </div>
+
+      {tab === 'actions' ? (
+        <RecordedActions />
+      ) : loadError ? (
         <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
       ) : (
         <Card className="flex flex-col gap-4">

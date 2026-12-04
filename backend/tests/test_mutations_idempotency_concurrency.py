@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app.data.data_store import RelationalDataStore, TransactionActor
 from app.main import create_app
+from tests.rfq_helpers import receive_quotes
 
 
 def _seed_pending_approval(store: RelationalDataStore, approval_id: str, plant_id: str = "P01", tenant_id: str = "T001") -> None:
@@ -107,6 +108,7 @@ def test_all_mutation_endpoints_and_business_rules(tmp_path: Path) -> None:
         )
         assert rfq_res.status_code == 201
         rfq_id = rfq_res.json()["data"]["id"]
+        receive_quotes(client.app.state.store, rfq_id)
         rfq_list = client.get("/api/v1/procurement/rfqs?plant_id=P01&limit=5", headers=p01_buy).json()["data"]["items"]
         quote_id = next(r for r in rfq_list if r["id"] == rfq_id)["quotes"][0]["quoteId"]
 
@@ -188,7 +190,7 @@ def test_all_mutation_endpoints_and_business_rules(tmp_path: Path) -> None:
             headers={"X-Plant-Id": "P02", "X-Dev-Role": "Platform Support / Operations"},
         )
         assert retry_res.status_code == 200
-        assert retry_res.json()["data"]["status"] == "completed"
+        assert retry_res.json()["data"]["status"] == "retry_requested"
 
         # 8. Admin invite -> assign role -> policy patch
         inv_res = client.post(
@@ -549,6 +551,7 @@ def test_mutation_restart_persistence_and_ts_contract_parity(tmp_path: Path) -> 
             headers=p01_admin,
             json={"materialId": "MAT-0001", "quantity": 400, "deadline": "2026-12-31"},
         ).json()["data"]["id"]
+        receive_quotes(client_a.app.state.store, rfq_id)
         quote_id = next(
             r
             for r in client_a.get("/api/v1/procurement/rfqs?plant_id=P01&limit=5", headers=p01_admin).json()["data"]["items"]

@@ -28,7 +28,7 @@ export interface DashboardDto {
     revenueAtRiskInr: number;
     pendingApprovalsCount: number;
     totalApprovalsCount: number;
-    onTimeDeliveryPct: number;
+    onTimeDeliveryPct: number | null;
     openPurchaseOrdersCount: number;
     inTransitShipmentsCount: number;
     rfqsCount: number;
@@ -295,7 +295,7 @@ export interface AgentPipelineMetricDto {
   name: string;
   domain: string;
   tasksCount: number;
-  avgLatencyMs: number;
+  avgLatencyMs: number | null;
   isActive: boolean;
 }
 
@@ -372,38 +372,185 @@ export interface ShortageDto {
   createdAt: string;
 }
 
+export interface QuoteDto {
+  quoteId: string;
+  supplierId: string;
+  supplierName: string;
+  supplierCountry: string | null;
+  riskTier: string | null;
+  unitPrice: number | null;
+  currencyCode: string | null;
+  freightInr: number | null;
+  dutyTaxInr: number | null;
+  landedCostInr: number | null;
+  leadTimeDays: number | null;
+  paymentTerms: string | null;
+  validUntil: string | null;
+  qualityRating: number | null;
+  isRecommended: boolean;
+  /** null when attachment storage is not set up */
+  attachmentCount: number | null;
+}
+
+export interface InvitedSupplierDto {
+  supplierId: string;
+  supplierName: string;
+  responseStatus: string | null;
+  sentAt: string | null;
+}
+
 export interface RfqDto {
   id: string;
   rfqNumber: string;
   proposalId: string;
   plantId: string;
-  materialId: string;
-  materialName: string;
-  targetQuantity: number;
+  materialId: string | null;
+  materialName: string | null;
+  unitOfMeasure: string | null;
+  targetQuantity: number | null;
   requiredDate: string;
   status: string;
-  quotes: Array<{
-    quoteId: string;
-    supplierId: string;
-    supplierName: string;
-    supplierCountry: string;
-    unitPriceInr: number;
-    leadTimeDays: number;
-    freightInr: number;
-    landedCostInr: number;
-    qualityRating: number;
-    esgScore: number;
-    isRecommended: boolean;
-  }>;
+  invitedSuppliers: InvitedSupplierDto[];
+  quotes: QuoteDto[];
   awardDecision: {
     awardId: string;
     quoteId: string;
     recommendedBy: string;
-    decidedBy: string;
+    decidedBy: string | null;
     reason: string;
     decidedAt: string;
   } | null;
   linkedPoId: string | null;
+  recommendationApprovalId: string | null;
+}
+
+export interface QuoteAttachmentDto {
+  attachmentId: string;
+  quoteId: string;
+  fileName: string;
+  kind: 'pdf' | 'excel' | 'other';
+  previewable: boolean;
+  sizeBytes: number;
+  receivedAt: string | null;
+  sourceMessageId: string | null;
+}
+
+export interface SpreadsheetPreviewDto {
+  fileName: string;
+  sheets: Array<{ name: string; rows: string[][]; truncated: boolean }>;
+  moreSheets: boolean;
+}
+
+export interface SourcingMaterialDto {
+  materialId: string;
+  name: string;
+  unitOfMeasure: string | null;
+  approvedSupplierCount: number;
+}
+
+export interface AwardListItemDto {
+  awardId: string;
+  rfqId: string;
+  quoteId: string;
+  supplierName: string | null;
+  reason: string;
+  awardedQuantity: number | null;
+  decidedBy: string | null;
+  decidedAt: string;
+  poId: string | null;
+  recommendationApprovalId: string | null;
+}
+
+export interface ApprovalSummaryDto {
+  approvalId: string;
+  subjectType: string;
+  subjectReference: string;
+  status: string;
+  approvalLevel: string;
+  amountInr: number | null;
+  assignedTo: string | null;
+  decisionReason: string | null;
+  requestedAt: string | null;
+  respondedAt: string | null;
+  dueAt: string | null;
+  version: number;
+  steps: Array<{
+    sequence: number | null;
+    approvalLevel: string;
+    approverRole: string;
+    approver: string | null;
+    status: string;
+    decidedAt: string | null;
+  }>;
+}
+
+export interface PurchaseOrderDetailDto {
+  poId: string;
+  rfqId: string | null;
+  supplierId: string;
+  supplierName: string;
+  budgetId: string | null;
+  totalCost: number | null;
+  currencyCode: string | null;
+  status: string;
+  plantId: string;
+  createdAt: string | null;
+  lines: Array<{
+    poLineId: string;
+    materialId: string;
+    materialName: string | null;
+    quantity: number | null;
+    unitPrice: number | null;
+    promisedDate: string | null;
+  }>;
+  approval: ApprovalSummaryDto | null;
+}
+
+export interface EvidenceQuoteDto extends QuoteDto {
+  aboveLowestPct: number | null;
+  isLowestCost: boolean;
+  isFastest: boolean;
+  scorecard: {
+    period: string;
+    onTimePct: number | null;
+    fillRate: number | null;
+    rejectRate: number | null;
+  } | null;
+  riskAssessment: { level: string; reason: string; assessedAt: string } | null;
+}
+
+export interface ApprovalEvidenceDto {
+  approval: ApprovalSummaryDto;
+  restricted?: boolean;
+  recommendation: {
+    awardId: string;
+    rfqId: string;
+    recommendedQuoteId: string;
+    recommendedSupplierName: string | null;
+    reason: string | null;
+    recommendedBy: string | null;
+    recommendedAt: string | null;
+    decidedBy: string | null;
+    decidedAt: string | null;
+    requirement: {
+      materialId: string;
+      materialName: string | null;
+      quantity: number | null;
+      unitOfMeasure: string | null;
+      rationale: string | null;
+      deadline: string | null;
+    } | null;
+    agentRun: {
+      taskId: string;
+      status: string;
+      summary: string | null;
+      confidence: number | null;
+      numbersChecked: number | null;
+      ungroundedCount: number | null;
+    } | null;
+    quotes: EvidenceQuoteDto[];
+    invitedSuppliers: InvitedSupplierDto[];
+  } | null;
 }
 
 export interface ApprovalDto {
@@ -570,9 +717,9 @@ export interface AgentOperationsDto {
     domain: string;
     isActive: boolean;
     tasksCompleted: number;
-    avgLatencyMs: number;
+    avgLatencyMs: number | null;
     status: string;
-    currentTask: string;
+    currentTask: string | null;
   }>;
   exceptionsCount: number;
   openExceptionsCount: number;
@@ -582,15 +729,15 @@ export interface AgentOperationsDto {
 export interface AuditTelemetryDto {
   id: string;
   taskId: string;
-  workflowId: string;
+  workflowId: string | null;
   agentId: string;
   agentName: string;
-  toolName: string;
+  toolName: string | null;
   model: string;
   tokensUsed: number;
   costInr: number;
   latencyMs: number;
-  groundingScore: number;
+  groundingPassed: boolean | null;
   timestamp: string;
 }
 
@@ -820,8 +967,63 @@ export interface IntegrationHealthDto {
     protocol: string;
     status: string;
     messagesCount: number;
-    errorRatePct: number;
+    errorRatePct: number | null;
   }>;
   dlqCount: number;
   failedTools: Array<Record<string, string>>;
+}
+
+export type RecordCell = string | number | null | { text: string; href: string };
+
+export interface RecordDto {
+  kind: string;
+  id: string;
+  title: string;
+  status: string | null;
+  fields: Array<{ label: string; value: string | number | null; href?: string }>;
+  sections: Array<{ title: string; columns: string[]; rows: RecordCell[][]; emptyText: string }>;
+}
+
+export interface AuditActionDto {
+  id: string;
+  action: string;
+  tableName: string;
+  recordId: string;
+  actorUserId: string;
+  actorRole: string;
+  plantId: string | null;
+  createdAt: string;
+}
+
+export interface RfqHistoryRowDto {
+  rfqId: string;
+  createdOn: string | null;
+  plantId: string;
+  materialId: string | null;
+  materialName: string | null;
+  quantity: number | null;
+  status: string;
+  invitedCount: number;
+  quoteCount: number;
+  awardedSupplier: string | null;
+  awardApproval: string | null;
+  daysToAward: number | null;
+  poId: string | null;
+}
+
+export interface ProcurementHistoryDto {
+  summary: {
+    totalRfqs: number;
+    byStatus: Record<string, number>;
+    awardApprovals: Record<string, number>;
+    poApprovals: Record<string, number>;
+    invitations: number;
+    responses: Record<string, number>;
+    responseRatePct: number | null;
+    avgDaysToAward: number | null;
+  };
+  rows: RfqHistoryRowDto[];
+  truncated: boolean;
+  materials: Array<{ id: string; name: string }>;
+  suppliers: Array<{ id: string; name: string }>;
 }

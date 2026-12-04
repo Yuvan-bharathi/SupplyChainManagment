@@ -116,12 +116,12 @@ export const AgentPipelineDiagram: React.FC<AgentPipelineDiagramProps> = ({
         ? [
             { label: 'Channel', value: orderTrace?.inboundMessages?.[0]?.channel || 'ERP/EDI' },
             { label: 'Sender', value: orderTrace?.inboundMessages?.[0]?.sender || 'Customer' },
-            { label: 'Task Confidence', value: task ? `${(task.confidence * 100).toFixed(1)}%` : '97.4%' },
+            { label: 'Task Confidence', value: task ? `${(task.confidence * 100).toFixed(1)}%` : '—' },
           ]
         : [
             { label: 'Messages Ingested', value: String(pipeline?.intake.messagesIngested ?? 0) },
             { label: 'Documents Extracted', value: String(pipeline?.intake.documentsExtracted ?? 0) },
-            { label: 'Avg Intake Latency', value: `${pipeline?.intake.avgLatencyMs ?? 180} ms` },
+            { label: 'Avg Intake Latency', value: pipeline?.intake.avgLatencyMs != null ? `${pipeline.intake.avgLatencyMs} ms` : '—' },
           ],
       notes:
         task?.reasoningSummary ||
@@ -146,7 +146,7 @@ export const AgentPipelineDiagram: React.FC<AgentPipelineDiagramProps> = ({
         : [
             { label: 'Total Workflows', value: String(pipeline?.orchestrator.workflowsTotal ?? 0) },
             { label: 'Active Workflows', value: String(pipeline?.orchestrator.workflowsActive ?? 0) },
-            { label: 'Avg Latency', value: `${pipeline?.orchestrator.avgLatencyMs ?? 200} ms` },
+            { label: 'Avg Latency', value: pipeline?.orchestrator.avgLatencyMs != null ? `${pipeline.orchestrator.avgLatencyMs} ms` : '—' },
           ],
       notes: 'Coordinates specialist agents across shared_context while enforcing Decision Baseline v1.2.1 human boundaries.',
     });
@@ -170,7 +170,7 @@ export const AgentPipelineDiagram: React.FC<AgentPipelineDiagramProps> = ({
           ]
         : [
             { label: 'Tasks Executed', value: String(m?.tasksCount ?? 0) },
-            { label: 'Avg Latency', value: `${m?.avgLatencyMs ?? 180} ms` },
+            { label: 'Avg Latency', value: m?.avgLatencyMs != null ? `${m.avgLatencyMs} ms` : '—' },
             { label: 'Agent Status', value: m?.isActive ? 'ACTIVE' : 'INACTIVE' },
           ],
       notes:

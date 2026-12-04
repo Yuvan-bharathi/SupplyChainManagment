@@ -312,7 +312,7 @@ def test_phase3_6_analytics_truthfulness_reconciliation_and_rbac(
 
     # 1. Dashboard zero-data truthfulness (no hardcoded 98.4 / 82 / 64)
     dash = service.get_dashboard("P36", scm_ctx)
-    assert dash["kpis"]["onTimeDeliveryPct"] == 0.0
+    assert dash["kpis"]["onTimeDeliveryPct"] is None  # no proof of delivery, so nothing to measure
     assert dash["plantCapacity"] == []
 
     # 2. Analytics overview uses real shortage exposure, currency table, and Phase 3.5 logistics states

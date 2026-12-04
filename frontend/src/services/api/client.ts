@@ -96,6 +96,25 @@ class HttpApiClient {
     return (json?.data ?? json) as T;
   }
 
+  /** Fetches a binary file with the same session cookie and context headers as JSON calls. */
+  public async getBlob(path: string): Promise<Blob> {
+    const url = new URL(`${this.baseUrl}${path}`, window.location.origin);
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: this.buildHeaders(),
+    });
+    if (!response.ok) {
+      const json = await response.json().catch(() => null);
+      throw new ApiError(
+        response.status,
+        json?.error?.code || 'HTTP_ERROR',
+        json?.error?.message || `API request failed with status ${response.status}`
+      );
+    }
+    return response.blob();
+  }
+
   public get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
     return this.request<T>('GET', path, { query });
   }

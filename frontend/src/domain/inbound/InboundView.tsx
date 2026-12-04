@@ -7,6 +7,7 @@ import { QmsDispositionBadge } from '@/components/status/StatusBadge';
 import { inboundApi } from '@/services/api/supplyChainApi';
 import type { InboundReceiptDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
+import { RecordLink } from '@/components/navigation/RecordLink';
 import { formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { fetchInboundViewData, executeQmsRelease } from '@/domain/criticalViewActions';
@@ -102,7 +103,7 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
       header: 'GRN Number',
       sortable: true,
       render: (row) => (
-        <span className="font-bold text-[var(--brand-purple)]">{row.grnNumber}</span>
+        <RecordLink to="/app/inbound/receipts" id={row.grnNumber} />
       ),
     },
     {
@@ -114,7 +115,7 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
     {
       key: 'asnNumber',
       header: 'ASN #',
-      render: (row) => <span className="font-mono text-[11px] text-[var(--text-secondary)]">{row.asnNumber}</span>,
+      render: (row) => <RecordLink to="/app/inbound/asns" id={row.asnNumber} />,
     },
     {
       key: 'supplierName',
@@ -266,7 +267,7 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
               <tbody className="divide-y divide-[var(--border-line)]">
                 {asns.map((a) => (
                   <tr key={a.asn_id}>
-                    <td className="px-4 py-3 font-mono font-bold text-[var(--brand-purple)]">{a.asn_id}</td>
+                    <td className="px-4 py-3"><RecordLink to="/app/inbound/asns" id={a.asn_id} /></td>
                     <td className="px-4 py-3 font-mono">{a.po_id}</td>
                     <td className="px-4 py-3 font-mono">{a.supplier_id}</td>
                     <td className="px-4 py-3 font-mono">{a.ship_date}</td>

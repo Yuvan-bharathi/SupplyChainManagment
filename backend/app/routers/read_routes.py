@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import quote as url_quote
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 
 from app.data.data_store import RelationalDataStore
 from app.middleware.context import (
@@ -14,6 +16,21 @@ from app.middleware.context import (
     resolve_request_context,
 )
 from app.services.platform_service import PlatformService
+from app.services.record_details import (
+    ASN_TABLES,
+    EVENT_TABLES,
+    RECEIPT_TABLES,
+    SUPPLIER_TABLES,
+    TASK_TABLES,
+    TRANSFER_TABLES,
+    WORKFLOW_TABLES,
+)
+from app.services.procurement import (
+    EVIDENCE_TABLES,
+    MATERIAL_TABLES,
+    PO_TABLES,
+    RFQ_TABLES,
+)
 
 
 @dataclass
@@ -93,19 +110,26 @@ _ROUTE_TABLE_DEPS: Dict[str, tuple[str, ...]] = {
     "/api/v1/inventory/shortages": ("shortage_alerts", "shortage_impacts", "materials", "customer_orders"),
     "/api/v1/inventory/ledger": ("inventory_movements", "materials"),
     "/api/v1/inventory/transfers": ("transfer_proposals", "materials"),
-    "/api/v1/procurement/rfqs": (
-        "rfqs",
-        "rfq_suppliers",
-        "supplier_quotes",
-        "award_decisions",
-        "purchase_orders",
-        "purchase_order_lines",
-        "suppliers",
-        "supplier_scorecards",
-        "materials",
-        "users_and_roles",
-    ),
+    "/api/v1/procurement/rfqs": RFQ_TABLES + ("supplier_materials",),
+    "/api/v1/procurement/rfqs/{rfq_id}": RFQ_TABLES,
+    "/api/v1/procurement/awards": RFQ_TABLES,
+    "/api/v1/procurement/history": RFQ_TABLES,
+    "/api/v1/procurement/materials": MATERIAL_TABLES,
+    "/api/v1/procurement/quotes/{quote_id}/attachments": ("supplier_quotes",),
+    "/api/v1/procurement/attachments/{attachment_id}/content": ("users_and_roles",),
+    "/api/v1/procurement/attachments/{attachment_id}/preview": ("users_and_roles",),
     "/api/v1/procurement/purchase-orders": ("purchase_orders", "purchase_order_lines", "suppliers", "approval_requests"),
+    "/api/v1/procurement/purchase-orders/{po_id}": PO_TABLES,
+    "/api/v1/approvals/{approval_id}/evidence": EVIDENCE_TABLES,
+    "/api/v1/inventory/transfers/{transfer_id}": TRANSFER_TABLES,
+    "/api/v1/suppliers/{supplier_id}": SUPPLIER_TABLES,
+    "/api/v1/suppliers/{supplier_id}/performance": SUPPLIER_TABLES,
+    "/api/v1/inbound/asns/{asn_id}": ASN_TABLES,
+    "/api/v1/inbound/receipts/{grn_id}": RECEIPT_TABLES,
+    "/api/v1/agent-operations/tasks/{task_id}": TASK_TABLES,
+    "/api/v1/audit/actions": ("users_and_roles",),
+    "/api/v1/audit/events/{event_id}": EVENT_TABLES,
+    "/api/v1/audit/workflows/{workflow_id}": WORKFLOW_TABLES,
     "/api/v1/approvals/assigned": ("approval_requests", "approval_steps", "sla_policies", "users_and_roles"),
     "/api/v1/approvals/department": ("approval_requests", "approval_steps", "sla_policies", "users_and_roles"),
     "/api/v1/approvals/delegations": ("approval_delegations", "users_and_roles"),
@@ -393,6 +417,150 @@ def get_purchase_orders(deps: ScopedDeps = Depends(get_scoped_deps)):
             ctx=deps.ctx,
         ),
     }
+
+
+@router.get("/procurement/rfqs/{rfq_id}")
+def get_rfq(rfq_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {"ok": True, "data": deps.service.procurement.get_rfq(rfq_id, deps.ctx)}
+
+
+@router.get("/procurement/awards")
+def get_awards(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {
+        "ok": True,
+        "data": deps.service.procurement.list_awards(
+            plant_id=deps.plant_id, page=deps.page, limit=deps.limit, ctx=deps.ctx
+        ),
+    }
+
+
+@router.get("/procurement/history")
+def get_procurement_history(
+    deps: ScopedDeps = Depends(get_scoped_deps),
+    date_from: str = Query(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
+    date_to: str = Query(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
+    material_id: str = Query(default=""),
+    supplier_id: str = Query(default=""),
+):
+    assert_permission(deps.ctx, "rfq.view")
+    return {
+        "ok": True,
+        "data": deps.service.procurement.history(
+            plant_id=deps.plant_id,
+            ctx=deps.ctx,
+            date_from=date_from,
+            date_to=date_to,
+            material_id=material_id,
+            supplier_id=supplier_id,
+        ),
+    }
+
+
+@router.get("/procurement/materials")
+def get_sourcing_materials(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {
+        "ok": True,
+        "data": deps.service.procurement.list_sourcing_materials(plant_id=deps.plant_id, ctx=deps.ctx),
+    }
+
+
+@router.get("/procurement/purchase-orders/{po_id}")
+def get_purchase_order(po_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "purchase_order.draft.view")
+    return {"ok": True, "data": deps.service.procurement.get_purchase_order(po_id, deps.ctx)}
+
+
+@router.get("/procurement/quotes/{quote_id}/attachments")
+def get_quote_attachments(quote_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {"ok": True, "data": deps.service.procurement.list_quote_attachments(quote_id, deps.ctx)}
+
+
+@router.get("/procurement/attachments/{attachment_id}/content")
+def get_attachment_content(attachment_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    file_name, content_type, content = deps.service.procurement.get_attachment_file(attachment_id, deps.ctx)
+    disposition = "inline" if content_type == "application/pdf" else "attachment"
+    return Response(
+        content=content,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{url_quote(file_name, safe='')}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get("/procurement/attachments/{attachment_id}/preview")
+def get_attachment_preview(attachment_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {"ok": True, "data": deps.service.procurement.preview_spreadsheet(attachment_id, deps.ctx)}
+
+
+@router.get("/approvals/{approval_id}/evidence")
+def get_approval_evidence(approval_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "approval.assigned.view")
+    return {"ok": True, "data": deps.service.procurement.get_approval_evidence(approval_id, deps.ctx)}
+
+
+# Record details
+@router.get("/inventory/transfers/{transfer_id}")
+def get_transfer_detail(transfer_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.view")
+    return {"ok": True, "data": deps.service.records.transfer(transfer_id, deps.ctx)}
+
+
+@router.get("/suppliers/{supplier_id}")
+def get_supplier_detail(supplier_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "supplier.view")
+    return {"ok": True, "data": deps.service.records.supplier(supplier_id, deps.ctx)}
+
+
+@router.get("/suppliers/{supplier_id}/performance")
+def get_supplier_performance(supplier_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "supplier.performance.view")
+    return {"ok": True, "data": deps.service.records.supplier(supplier_id, deps.ctx, performance_only=True)}
+
+
+@router.get("/inbound/asns/{asn_id}")
+def get_asn_detail(asn_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "asn.view")
+    return {"ok": True, "data": deps.service.records.asn(asn_id, deps.ctx)}
+
+
+@router.get("/inbound/receipts/{grn_id}")
+def get_receipt_detail(grn_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.view")
+    return {"ok": True, "data": deps.service.records.receipt(grn_id, deps.ctx)}
+
+
+@router.get("/agent-operations/tasks/{task_id}")
+def get_agent_task_detail(task_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    if "agent_run.view" not in deps.ctx.permissions:
+        assert_permission(deps.ctx, "agent_task.view")
+    return {"ok": True, "data": deps.service.records.task(task_id, deps.ctx)}
+
+
+@router.get("/audit/actions")
+def get_audit_actions(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "audit.view")
+    return {"ok": True, "data": deps.service.records.list_actions(page=deps.page, limit=deps.limit, ctx=deps.ctx)}
+
+
+@router.get("/audit/events/{event_id}")
+def get_audit_event_detail(event_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "audit.view")
+    return {"ok": True, "data": deps.service.records.audit_event(event_id, deps.ctx)}
+
+
+@router.get("/audit/workflows/{workflow_id}")
+def get_audit_workflow_detail(workflow_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "audit.view")
+    return {"ok": True, "data": deps.service.records.workflow(workflow_id, deps.ctx)}
 
 
 # Approvals & Delegations

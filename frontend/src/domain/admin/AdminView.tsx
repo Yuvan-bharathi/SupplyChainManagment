@@ -3,12 +3,18 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { adminApi } from '@/services/api/supplyChainApi';
+import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { Settings, Shield, Users, Building2, CheckCircle2, UserPlus } from 'lucide-react';
 
-export const AdminView: React.FC = () => {
+export type AdminSection = 'tenants' | 'users' | 'roles' | 'policies';
+
+export const AdminView: React.FC<{ section?: AdminSection }> = ({ section }) => {
+  const { currentPlant } = useAuth();
+  const show = (name: AdminSection) => !section || section === name;
   const [data, setData] = useState<{
+    roles?: Array<{ role: string; permissions: string[] }>;
     tenants: Array<Record<string, string>>;
     plants: Array<Record<string, string>>;
     users: Array<Record<string, string>>;
@@ -44,7 +50,7 @@ export const AdminView: React.FC = () => {
     e.preventDefault();
     setMsg(null);
     try {
-      await adminApi.inviteUser({ name: invName, email: invEmail, role: invRole, plantId: 'P01' });
+      await adminApi.inviteUser({ name: invName, email: invEmail, role: invRole, plantId: currentPlant });
       setMsg(`Invited user ${invName} as ${invRole}.`);
       setInvName('');
       setInvEmail('');
@@ -125,6 +131,7 @@ export const AdminView: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {show('tenants') && (
         <Card depth={1} className="flex flex-col gap-3">
           <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
             <Building2 className="w-4 h-4 text-[var(--brand-purple)]" />
@@ -148,7 +155,9 @@ export const AdminView: React.FC = () => {
             ))}
           </div>
         </Card>
+        )}
 
+        {show('policies') && (
         <Card depth={2} className="flex flex-col gap-3">
           <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
             <Shield className="w-4 h-4 text-[var(--brand-blue)]" />
@@ -182,8 +191,26 @@ export const AdminView: React.FC = () => {
             })}
           </div>
         </Card>
+        )}
       </div>
 
+      {show('roles') && (
+        <Card className="flex flex-col gap-3">
+          <h2 className="text-sm font-bold text-[var(--text-primary)] border-b border-[var(--border-line)] pb-2.5">
+            Roles and permissions ({data.roles?.length ?? 0})
+          </h2>
+          {(data.roles ?? []).map((r) => (
+            <details key={r.role} className="text-xs border-b border-[var(--border-line)] pb-1.5">
+              <summary className="cursor-pointer font-semibold">
+                {r.role} ({r.permissions.length} permissions, {data.users.filter((u) => u.role === r.role).length} users with this role name)
+              </summary>
+              <p className="mt-1 font-mono text-[11px] text-[var(--text-secondary)] break-words">{r.permissions.join(', ')}</p>
+            </details>
+          ))}
+        </Card>
+      )}
+
+      {show('users') && (
       <Card className="flex flex-col gap-3">
         <div className="flex items-center gap-2 border-b border-[var(--border-line)] pb-2.5">
           <Users className="w-4 h-4 text-[var(--brand-purple)]" />
@@ -202,6 +229,7 @@ export const AdminView: React.FC = () => {
           ))}
         </div>
       </Card>
+      )}
     </div>
   );
 };

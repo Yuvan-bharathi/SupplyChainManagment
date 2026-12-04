@@ -11,6 +11,7 @@ from app.data.data_store import RelationalDataStore
 from app.main import create_app
 from app.middleware.context import HttpError, RequestContext
 from app.services.platform_service import PlatformService
+from tests.rfq_helpers import receive_quotes
 
 
 def _admin_ctx(tenant_id: str = "T001", plant_id: str = "P01") -> RequestContext:
@@ -49,7 +50,7 @@ def _setup_store_and_po(
         },
         ctx,
     )
-    quotes = store.quotes_by_rfq_id[rfq["id"]]
+    quotes = receive_quotes(store, rfq["id"])
     award = service.create_award_decision(
         {
             "rfqId": rfq["id"],

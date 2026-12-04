@@ -67,7 +67,7 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
             </Badge>
           )}
           <Badge variant="green" dot>
-            All {dashboard?.agentsActiveCount ?? 5} Specialist Agents Active
+            {dashboard?.agentsActiveCount ?? '—'} Agents Registered Active
           </Badge>
           <Badge variant="blue">
             Orchestrator v1.2.1
@@ -132,10 +132,10 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-2xl font-bold text-[var(--text-primary)]">
-            {kpis?.onTimeDeliveryPct ?? 98.4}%
+            {kpis?.onTimeDeliveryPct == null ? '—' : `${kpis.onTimeDeliveryPct}%`}
           </div>
           <div className="text-[11px] text-[var(--text-muted)]">
-            Promised vs. Requested SLA compliance
+            Proof of delivery on or before the promised date
           </div>
         </Card>
       </div>
