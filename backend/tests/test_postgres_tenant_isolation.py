@@ -298,6 +298,7 @@ def test_datastore_on_demand_tenant_loading_and_background_worker_context() -> N
     ds._write_lock = threading.RLock()
     ds._loaded_tenants = set()
     ds._loaded_tenant_tables = {}
+    ds._loaded_order_details = {}
     ds._loaded_users = set()
     ds.tables = {
         "customer_orders": [],
@@ -331,6 +332,8 @@ def test_datastore_on_demand_tenant_loading_and_background_worker_context() -> N
         "asn_lines_by_asn_id", "grns_by_id", "grn_lines_by_grn_id", "qc_by_grn_line_id",
         "shipments_by_id", "shipments_by_order_id", "packages_by_shipment_id",
         "tracking_by_shipment_id", "eway_by_shipment_id", "pod_by_shipment_id", "pod_by_id",
+        "rmas_by_id", "return_items_by_rma_id", "debit_notes_by_id",
+        "debit_notes_by_rma_id", "debit_note_adjustments_by_dn_id",
     ):
         setattr(ds, attr, {})
 
@@ -656,3 +659,165 @@ def test_lazy_table_loading_avoids_duplicates_and_isolates_concurrent_tenants(tm
     assert len(ds.get_tenant_table("customer_orders", "T001")) == 1
     assert len(ds.get_tenant_table("customer_orders", "T002")) == 1
     assert ds.get_tenant_row("customer_orders", "ORD-T001", "T002") is None
+
+
+def test_targeted_order_detail_fetching_and_concurrency(tmp_path: Any) -> None:
+    from app.data.persistence_store import TableMetaRecord
+    from app.middleware.context import RequestContext
+    from app.services.platform_service import PlatformService
+
+    # 1. Verify PostgresPersistenceStore.load_order_detail_state issues targeted queries only
+    pg_store, _ = _make_pg_store()
+    heavy_tables = [
+        "customer_orders", "order_status_history", "workflows", "workflow_tasks",
+        "workflow_events", "grounding_checks", "workflow_exceptions", "feasibility_plans",
+        "plan_steps", "promise_checks", "order_fulfilment_schedules", "finance_requests",
+        "shipments", "proof_of_delivery", "eway_bills", "approval_requests",
+    ]
+    for tbl in heavy_tables:
+        pg_store._table_col_types[tbl] = {"id": "text", "tenant_id": "text"}
+        pg_store._table_columns[tbl] = ["id", "tenant_id"]
+
+    class _OrderDetailCursor(_FakeCursor):
+        def __init__(self, executed: List[Tuple[str, Any]]) -> None:
+            super().__init__(executed)
+            self._last_sql = ""
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            super().execute(sql, params)
+            self._last_sql = " ".join(sql.split())
+
+        def close(self) -> None:
+            return None
+
+        def fetchall(self) -> List[Any]:
+            if 'FROM "public"."customer_orders"' in self._last_sql:
+                return [{"order_id": "ORD-1", "customer_id": "CUS-1", "plant_id": "P01", "status": "confirmed", "tenant_id": "T001"}]
+            if 'FROM "public"."workflows"' in self._last_sql:
+                return [{"workflow_id": "WF-1", "order_id": "ORD-1", "status": "completed", "tenant_id": "T001"}]
+            if 'FROM "public"."feasibility_plans"' in self._last_sql:
+                return [{"plan_id": "PLN-1", "order_id": "ORD-1", "workflow_id": "WF-1", "tenant_id": "T001"}]
+            if 'FROM "public"."shipments"' in self._last_sql:
+                return [{"shipment_id": "SHP-1", "order_id": "ORD-1", "carrier_id": "CAR-1", "status": "delivered", "tenant_id": "T001"}]
+            if 'FROM "public"."workflow_tasks"' in self._last_sql:
+                return [{"task_id": "TSK-1", "workflow_id": "WF-1", "agent_id": "AGT-1", "status": "completed", "tenant_id": "T001"}]
+            if 'FROM "public"."grounding_checks"' in self._last_sql:
+                return [{"check_id": "GRD-1", "task_id": "TSK-1", "passed": "True", "tenant_id": "T001"}]
+            if 'FROM "public"."workflow_events"' in self._last_sql:
+                return [{"event_id": "EVT-1", "workflow_id": "WF-1", "event_type": "step_done", "tenant_id": "T001"}]
+            if 'FROM "public"."plan_steps"' in self._last_sql:
+                return [{"step_id": "STP-1", "plan_id": "PLN-1", "step_name": "Assemble", "tenant_id": "T001"}]
+            if 'FROM "public"."proof_of_delivery"' in self._last_sql:
+                return [{"pod_id": "POD-1", "shipment_id": "SHP-1", "signed_by": "Alice", "tenant_id": "T001"}]
+            if 'FROM "public"."eway_bills"' in self._last_sql:
+                return [{"ewb_id": "EWB-1", "shipment_id": "SHP-1", "ewb_no": "EWB-123", "tenant_id": "T001"}]
+            if 'FROM "public"."approval_requests"' in self._last_sql:
+                return [{"approval_id": "APR-1", "subject_id": "ORD-1", "status": "approved", "tenant_id": "T001"}]
+            return []
+
+    class _OrderDetailConn(_FakeConn):
+        @contextmanager
+        def pipeline(self):
+            yield
+
+        def cursor(self, row_factory: Any = None) -> _OrderDetailCursor:
+            return _OrderDetailCursor(self.executed)
+
+    pg_store._conn = _OrderDetailConn()  # type: ignore[assignment]
+
+    with pytest.raises(PermissionError, match="Tenant context is required"):
+        pg_store.load_order_detail_state("", "ORD-1")
+    with pytest.raises(PermissionError, match="Tenant context is required"):
+        pg_store.load_order_detail_state("GLOBAL", "ORD-1")
+
+    out, _ = pg_store.load_order_detail_state("T001", "ORD-1")
+    assert len(out["grounding_checks"]) == 1
+    assert len(out["workflow_events"]) == 1
+    assert len(out["plan_steps"]) == 1
+    assert len(out["proof_of_delivery"]) == 1
+    assert len(out["eway_bills"]) == 1
+
+    sql_list = [s for s, _ in pg_store._conn.executed]  # type: ignore[attr-defined]
+    assert any("set_config('app.tenant_id'" in s for s in sql_list)
+    assert all(
+        'WHERE "order_id" = %s' in s
+        or 'WHERE "subject_id" = %s' in s
+        or 'WHERE "workflow_id" = ANY(%s)' in s
+        or 'WHERE "plan_id" = ANY(%s)' in s
+        or 'WHERE "shipment_id" = ANY(%s)' in s
+        or 'WHERE "task_id" = ANY(%s)' in s
+        or 'scm_entity_versions' in s
+        or 'scm_approval_metadata' in s
+        or 'scm_approval_escalations' in s
+        or 'set_config' in s
+        for s in sql_list
+    )
+
+    # 2. Verify RelationalDataStore.ensure_order_detail_loaded + PlatformService.get_order_detail
+    #    isolates multiple orders, deduplicates concurrent same-order loads, and does not mark
+    #    partial history tables as fully loaded.
+    ds = RelationalDataStore(db_path=tmp_path / "targeted_detail.sqlite")
+    ds.load_all()
+    for tbl in heavy_tables + ["customers", "customer_terms", "products", "boms", "bom_items", "materials", "agents", "carriers", "shortage_alerts", "shortage_impacts", "order_items", "finance_checks"]:
+        ds.tables.setdefault(tbl, [])
+        ds.table_meta.setdefault(tbl, TableMetaRecord(tbl, 0, ["id", "tenant_id"]))
+    ds._loaded_tenant_tables["T001"] = {"customers", "customer_terms", "products", "boms", "bom_items", "materials", "agents", "carriers", "shortage_alerts", "shortage_impacts", "order_items", "finance_checks"}
+    ds._loaded_tenant_tables["T002"] = set(ds._loaded_tenant_tables["T001"])
+
+    detail_calls: List[Tuple[str, str]] = []
+    call_lock = threading.Lock()
+
+    class _TargetedPersistence:
+        def load_tables_state(self, table_names: Any, *, tenant_id: str | None = None) -> Any:
+            return {t: [] for t in table_names}, {}, {}
+
+        def load_order_detail_state(self, tenant_id: str, order_id: str, *, skip_tables: Any = ()) -> Any:
+            with call_lock:
+                detail_calls.append((tenant_id, order_id))
+            return {
+                "customer_orders": [{"order_id": order_id, "customer_id": f"CUS-{tenant_id}", "plant_id": "P01", "status": f"status-{tenant_id}-{order_id}", "tenant_id": tenant_id}],
+                "order_status_history": [{"history_id": f"H-{tenant_id}-{order_id}", "order_id": order_id, "to_status": f"to-{order_id}", "changed_at": "2026-12-01", "tenant_id": tenant_id}],
+                "workflows": [{"workflow_id": f"WF-{tenant_id}-{order_id}", "order_id": order_id, "status": "completed", "tenant_id": tenant_id}],
+                "workflow_tasks": [{"task_id": f"TSK-{tenant_id}-{order_id}", "workflow_id": f"WF-{tenant_id}-{order_id}", "agent_id": "AGT-1", "status": "completed", "tenant_id": tenant_id}],
+                "workflow_events": [{"event_id": f"EVT-{tenant_id}-{order_id}", "workflow_id": f"WF-{tenant_id}-{order_id}", "event_type": "done", "timestamp": "2026-12-01", "tenant_id": tenant_id}],
+                "grounding_checks": [{"check_id": f"GRD-{tenant_id}-{order_id}", "task_id": f"TSK-{tenant_id}-{order_id}", "passed": "True", "tenant_id": tenant_id}],
+                "feasibility_plans": [{"plan_id": f"PLN-{tenant_id}-{order_id}", "order_id": order_id, "workflow_id": f"WF-{tenant_id}-{order_id}", "tenant_id": tenant_id}],
+                "plan_steps": [{"step_id": f"STP-{tenant_id}-{order_id}", "plan_id": f"PLN-{tenant_id}-{order_id}", "step_name": "Build", "tenant_id": tenant_id}],
+                "shipments": [{"shipment_id": f"SHP-{tenant_id}-{order_id}", "order_id": order_id, "carrier_id": "CAR-1", "status": "delivered", "tenant_id": tenant_id}],
+                "proof_of_delivery": [{"pod_id": f"POD-{tenant_id}-{order_id}", "shipment_id": f"SHP-{tenant_id}-{order_id}", "signed_by": f"Signer-{tenant_id}", "tenant_id": tenant_id}],
+                "eway_bills": [{"ewb_id": f"EWB-{tenant_id}-{order_id}", "shipment_id": f"SHP-{tenant_id}-{order_id}", "ewb_no": f"EWB-{order_id}", "tenant_id": tenant_id}],
+                "approval_requests": [{"approval_id": f"APR-{tenant_id}-{order_id}", "subject_id": order_id, "status": "approved", "tenant_id": tenant_id}],
+                "order_fulfilment_schedules": [{"schedule_id": f"SCH-{tenant_id}-{order_id}", "order_id": order_id, "planned_quantity": "5", "status": "planned", "tenant_id": tenant_id}],
+            }, {f"order:{order_id}": 1}
+
+    ds.persistence = _TargetedPersistence()  # type: ignore[assignment]
+    svc = PlatformService(ds)
+    ctx_t1 = RequestContext(
+        tenant_id="T001", allowed_tenants=["T001"], plant_id="P01", user_id="USR-003",
+        role="Order Manager", permissions=["system.all", "order.view"], allowed_plants=["P01"],
+    )
+    ctx_t2 = RequestContext(
+        tenant_id="T002", allowed_tenants=["T002"], plant_id="P01", user_id="USR-004",
+        role="Order Manager", permissions=["system.all", "order.view"], allowed_plants=["P01"],
+    )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        f_a1 = pool.submit(svc.get_order_detail, "ORD-COLL", None, ctx_t1)
+        f_a2 = pool.submit(svc.get_order_detail, "ORD-COLL", None, ctx_t1)
+        f_b = pool.submit(svc.get_order_detail, "ORD-2", None, ctx_t1)
+        f_t2 = pool.submit(svc.get_order_detail, "ORD-COLL", None, ctx_t2)
+        d_a1, d_a2, d_b, d_t2 = f_a1.result(), f_a2.result(), f_b.result(), f_t2.result()
+
+    # Concurrent same-(tenant, order) deduplicates to 1 fetch
+    assert detail_calls.count(("T001", "ORD-COLL")) == 1
+    assert d_a1["status"] == "status-T001-ORD-COLL" and d_a2["status"] == "status-T001-ORD-COLL"
+    assert d_b["status"] == "status-T001-ORD-2"
+    assert d_t2["status"] == "status-T002-ORD-COLL"
+    assert len(d_a1["statusHistory"]) == 1 and d_a1["statusHistory"][0]["toStatus"] == "to-ORD-COLL"
+    assert len(d_b["statusHistory"]) == 1 and d_b["statusHistory"][0]["toStatus"] == "to-ORD-2"
+    assert d_a1["workflows"][0]["tasks"][0]["groundingPassed"] is True
+    assert d_a1["shipments"][0]["signedBy"] == "Signer-T001"
+    assert d_t2["shipments"][0]["signedBy"] == "Signer-T002"
+    # Partial history tables must NOT be marked fully loaded for T001
+    assert "workflow_events" not in ds._loaded_tenant_tables["T001"]
+    assert "approval_requests" not in ds._loaded_tenant_tables["T001"]

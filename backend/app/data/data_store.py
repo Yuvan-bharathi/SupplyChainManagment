@@ -287,12 +287,20 @@ class RelationalDataStore:
         self.pod_by_shipment_id: Dict[str, CsvRow] = {}
         self.pod_by_id: Dict[str, CsvRow] = {}
 
+        # Returns / RMA & Debit Notes indexes
+        self.rmas_by_id: Dict[str, CsvRow] = {}
+        self.return_items_by_rma_id: Dict[str, List[CsvRow]] = {}
+        self.debit_notes_by_id: Dict[str, CsvRow] = {}
+        self.debit_notes_by_rma_id: Dict[str, List[CsvRow]] = {}
+        self.debit_note_adjustments_by_dn_id: Dict[str, List[CsvRow]] = {}
+
         # Concurrency versions & scoped idempotency
         self.versions: Dict[str, int] = {}
         self.idempotency_store: Dict[str, ScopedIdempotencyRecord] = {}
         self.load_duration_ms: int = 0
         self._loaded_tenants: set[str] = set()
         self._loaded_tenant_tables: Dict[str, set[str]] = {}
+        self._loaded_order_details: Dict[str, set[str]] = {}
         self._loaded_users: set[str] = set()
         self._tenant_row_ref_by_key: Dict[str, CsvRow] = {}
 
@@ -356,16 +364,44 @@ class RelationalDataStore:
                     )
                 )
 
+            ext_schemas = {
+                "return_authorizations": ("rma_id", ["rma_id", "return_type", "order_id", "shipment_id", "po_id", "grn_id", "customer_id", "supplier_id", "reason_code", "reason_notes", "status", "requested_by", "authorized_by", "tenant_id", "plant_id", "created_at", "updated_at"]),
+                "return_items": ("return_item_id", ["return_item_id", "rma_id", "order_item_id", "po_line_id", "grn_line_id", "product_id", "material_id", "lot_id", "requested_qty", "received_qty", "unit_price", "currency_code", "disposition", "qc_inspection_id", "dispatch_ref", "dispatched_at", "tenant_id", "plant_id", "created_at", "updated_at"]),
+                "debit_notes": ("debit_note_id", ["debit_note_id", "rma_id", "po_id", "grn_id", "supplier_id", "currency_code", "subtotal_amount", "tax_amount", "tax_breakdown_json", "freight_amount", "deductions_amount", "total_amount", "approval_id", "finance_request_id", "finance_handoff_ref", "status", "issued_at", "settled_at", "tenant_id", "plant_id", "created_at", "updated_at"]),
+                "debit_note_adjustments": ("adjustment_id", ["adjustment_id", "debit_note_id", "adjustment_type", "description", "rate_pct", "amount", "tenant_id", "plant_id", "created_at", "updated_at"]),
+            }
+            existing_names = {p.table_name for p in seed_payload}
+            for tbl_name, (pk_col_name, cols_list) in ext_schemas.items():
+                if tbl_name not in existing_names:
+                    self._pk_columns[tbl_name] = pk_col_name
+                    seed_payload.append(
+                        SeedTablePayload(
+                            table_name=tbl_name,
+                            pk_column=pk_col_name,
+                            columns=cols_list,
+                            rows=[],
+                        )
+                    )
+
             self.persistence.seed_initial_dataset(seed_payload, initial_versions)
 
         loaded = self.persistence.load_all_state()
         self.tables = loaded.tables
         self.table_meta = loaded.table_meta
         self._pk_columns = loaded.pk_columns
+        for tbl_name, pk_col_name in (
+            ("return_authorizations", "rma_id"),
+            ("return_items", "return_item_id"),
+            ("debit_notes", "debit_note_id"),
+            ("debit_note_adjustments", "adjustment_id"),
+        ):
+            self._pk_columns.setdefault(tbl_name, pk_col_name)
+            self.tables.setdefault(tbl_name, [])
         self.versions = loaded.versions
         self.idempotency_store = loaded.idempotency
         self._loaded_tenants.clear()
         self._loaded_tenant_tables.clear()
+        self._loaded_order_details.clear()
         self._loaded_users.clear()
 
         self._build_indexes()
@@ -478,6 +514,62 @@ class RelationalDataStore:
             loaded.update(missing)
             if self.table_meta and loaded.issuperset(self.table_meta.keys()):
                 self._loaded_tenants.add(tenant_id)
+
+    def ensure_order_detail_loaded(self, tenant_id: str, order_id: str) -> None:
+        """
+        Loads small master tables (cached per tenant) plus targeted single-order rows
+        for the 15 heavy order-detail history/workflow tables without marking those
+        partial history tables as fully loaded for the tenant.
+        """
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Tenant context is required before loading order detail (got "{tenant_id or "UNSET"}").'
+            )
+        loader = getattr(self.persistence, "load_order_detail_state", None)
+        if loader is None or not order_id:
+            return
+        master_tables = (
+            "customers",
+            "customer_terms",
+            "products",
+            "boms",
+            "bom_items",
+            "materials",
+            "agents",
+            "carriers",
+            "shortage_alerts",
+            "shortage_impacts",
+            "order_items",
+            "finance_checks",
+        )
+        self.ensure_tenant_tables_loaded(tenant_id, master_tables)
+        with self._write_lock:
+            loaded_orders = self._loaded_order_details.setdefault(tenant_id, set())
+            if order_id in loaded_orders:
+                return
+            already_full = list(self._loaded_tenant_tables.get(tenant_id, set()))
+            targeted_rows, versions = loader(tenant_id, order_id, skip_tables=already_full)
+            for tbl, rows in targeted_rows.items():
+                existing = self.tables.setdefault(tbl, [])
+                for idx, row in enumerate(rows):
+                    pk_id = self._resolve_primary_key(tbl, row, len(existing) + idx)
+                    tkey = f"{tenant_id}:{tbl}:{pk_id}"
+                    live_ref = self._tenant_row_ref_by_key.get(tkey)
+                    if live_ref is not None:
+                        live_ref.clear()
+                        live_ref.update(row)
+                    else:
+                        existing.append(row)
+                meta = self.table_meta.get(tbl)
+                if meta is not None:
+                    self.table_meta[tbl] = TableMetaRecord(
+                        name=meta.name,
+                        row_count=len(existing),
+                        columns=meta.columns,
+                    )
+            self.versions.update(versions)
+            self._build_indexes()
+            loaded_orders.add(order_id)
 
     def ensure_tenant_loaded(self, tenant_id: str) -> None:
         """
@@ -762,6 +854,18 @@ class RelationalDataStore:
         self.eway_by_shipment_id.clear()
         self.pod_by_shipment_id.clear()
         self.pod_by_id.clear()
+        self.rmas_by_id.clear()
+        self.return_items_by_rma_id.clear()
+        self.debit_notes_by_id.clear()
+        self.debit_notes_by_rma_id.clear()
+        self.debit_note_adjustments_by_dn_id.clear()
+        self.shipments_by_id.clear()
+        self.shipments_by_order_id.clear()
+        self.packages_by_shipment_id.clear()
+        self.tracking_by_shipment_id.clear()
+        self.eway_by_shipment_id.clear()
+        self.pod_by_shipment_id.clear()
+        self.pod_by_id.clear()
 
     def _build_indexes(self) -> None:
         self._clear_indexes()
@@ -931,3 +1035,18 @@ class RelationalDataStore:
         for r in self.get_table("proof_of_delivery"):
             self.pod_by_shipment_id[r["shipment_id"]] = r
             self.pod_by_id[r["pod_id"]] = r
+
+        # Returns / RMA & Debit Notes
+        for r in self.get_table("return_authorizations"):
+            rid = r["rma_id"]
+            self.rmas_by_id[rid] = r
+            self.versions.setdefault(f"rma:{rid}", 1)
+        for r in self.get_table("return_items"):
+            self.push_group(self.return_items_by_rma_id, r["rma_id"], r)
+        for r in self.get_table("debit_notes"):
+            dnid = r["debit_note_id"]
+            self.debit_notes_by_id[dnid] = r
+            self.versions.setdefault(f"debit_note:{dnid}", 1)
+            self.push_group(self.debit_notes_by_rma_id, r["rma_id"], r)
+        for r in self.get_table("debit_note_adjustments"):
+            self.push_group(self.debit_note_adjustments_by_dn_id, r["debit_note_id"], r)

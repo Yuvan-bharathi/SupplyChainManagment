@@ -457,3 +457,104 @@ async def update_policy_rule(
     assert_permission(deps.ctx, "policy.manage")
     body = await _read_json_body(request)
     return {"ok": True, "data": deps.service.update_policy_rule(rule_id, body, deps.ctx)}
+
+
+# Returns / RMA
+@router.post("/returns", status_code=201)
+async def create_return(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rma.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_return(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/returns/{rma_id}/authorize")
+async def authorize_return(
+    rma_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "rma.authorize")
+    raw_body = await request.body()
+    expected_version = None
+    if raw_body.strip():
+        body = await _read_json_body(request)
+        if "expectedVersion" in body and body["expectedVersion"] is not None:
+            expected_version = int(body["expectedVersion"])
+    return {
+        "ok": True,
+        "data": deps.service.authorize_return(rma_id, deps.ctx, expected_version=expected_version),
+    }
+
+
+@router.post("/returns/{rma_id}/receive")
+async def receive_customer_return(
+    rma_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "rma.receive")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {
+        "ok": True,
+        "data": deps.service.receive_customer_return(rma_id, body, deps.ctx, idempotency_key=idem_key),
+    }
+
+
+@router.post("/returns/{rma_id}/dispatch")
+async def dispatch_supplier_return(
+    rma_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "rma.dispatch")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {
+        "ok": True,
+        "data": deps.service.dispatch_supplier_return(rma_id, body, deps.ctx, idempotency_key=idem_key),
+    }
+
+
+# Debit Notes
+@router.post("/debit-notes", status_code=201)
+async def create_debit_note(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "debit_note.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_debit_note(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/debit-notes/{debit_note_id}/submit")
+async def submit_debit_note(
+    debit_note_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "debit_note.submit")
+    raw_body = await request.body()
+    body = await _read_json_body(request) if raw_body.strip() else {}
+    idem_key = request.headers.get("idempotency-key")
+    return {
+        "ok": True,
+        "data": deps.service.submit_debit_note(debit_note_id, body, deps.ctx, idempotency_key=idem_key),
+    }
+
+
+@router.post("/debit-notes/{debit_note_id}/finance-handoff")
+async def handoff_debit_note_to_finance(
+    debit_note_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "debit_note.handoff")
+    raw_body = await request.body()
+    body = await _read_json_body(request) if raw_body.strip() else {}
+    idem_key = request.headers.get("idempotency-key")
+    return {
+        "ok": True,
+        "data": deps.service.handoff_debit_note_to_finance(debit_note_id, body, deps.ctx, idempotency_key=idem_key),
+    }

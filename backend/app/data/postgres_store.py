@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -54,12 +55,14 @@ class PostgresPersistenceStore:
     def __init__(self, dsn: str, governance_db_path: Optional[str | Path] = None) -> None:
         self.dsn = dsn
         self.db_path = "postgresql://neon"
+        self._db_lock = threading.RLock()
+        self._in_distributed_tx = False
+        self._health_check_interval_s: float = 30.0
+        self._last_activity_at: float = 0.0
         self._conn = self._connect()
         self._table_col_types: Dict[str, Dict[str, str]] = {}
         self._table_columns: Dict[str, List[str]] = {}
         self._pk_columns: Dict[str, str] = {}
-        self._db_lock = threading.RLock()
-        self._in_distributed_tx = False
         self._gov_db: Optional[sqlite3.Connection] = None
         default_gov = Path(__file__).resolve().parents[2] / "data" / "scm_governance.sqlite"
         self._governance_db_path = str(
@@ -68,12 +71,78 @@ class PostgresPersistenceStore:
         self._ensure_governance_tables()
 
     def _connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, autocommit=False, connect_timeout=15)
+        conn = psycopg.connect(
+            self.dsn,
+            autocommit=False,
+            connect_timeout=15,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=3,
+        )
+        self._last_activity_at = time.monotonic()
+        return conn
+
+    def _discard_and_reconnect(self) -> psycopg.Connection[Any]:
+        try:
+            if not self._conn.closed:
+                self._conn.close()
+        except Exception:
+            pass
+        self._conn = self._connect()
+        return self._conn
 
     def _get_conn(self) -> psycopg.Connection[Any]:
-        if self._conn.closed:
-            self._conn = self._connect()
-        return self._conn
+        with self._db_lock:
+            if self._in_distributed_tx:
+                return self._conn
+            if self._conn.closed:
+                return self._discard_and_reconnect()
+
+            tx_status = getattr(getattr(self._conn, "info", None), "transaction_status", None)
+            if tx_status == psycopg.pq.TransactionStatus.INERROR:
+                try:
+                    self._conn.rollback()
+                except (psycopg.OperationalError, psycopg.InterfaceError):
+                    return self._discard_and_reconnect()
+
+            last_activity = getattr(self, "_last_activity_at", None)
+            interval_s = getattr(self, "_health_check_interval_s", 30.0)
+            if last_activity is not None and (time.monotonic() - last_activity) >= interval_s:
+                try:
+                    with self._conn.cursor() as cur:
+                        cur.execute("SELECT 1;")
+                    self._conn.commit()
+                    self._last_activity_at = time.monotonic()
+                except (psycopg.OperationalError, psycopg.InterfaceError):
+                    return self._discard_and_reconnect()
+
+            return self._conn
+
+    @contextmanager
+    def _read_session(self) -> Iterator[psycopg.Connection[Any]]:
+        """Acquires a healthy connection for read operations and prevents aborted tx leaks."""
+        conn = self._get_conn()
+        try:
+            yield conn
+            if not self._in_distributed_tx:
+                conn.commit()
+            self._last_activity_at = time.monotonic()
+        except (psycopg.OperationalError, psycopg.InterfaceError):
+            if not self._in_distributed_tx:
+                try:
+                    if not conn.closed:
+                        conn.close()
+                except Exception:
+                    pass
+            raise
+        except Exception:
+            if not self._in_distributed_tx and not conn.closed:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            raise
 
     def _init_sqlite_governance(self) -> None:
         if self._governance_db_path != ":memory:":
@@ -526,6 +595,7 @@ class PostgresPersistenceStore:
                                         (pk_val,),
                                     )
                     yield
+                    self._last_activity_at = time.monotonic()
                 finally:
                     self._in_distributed_tx = False
 
@@ -535,46 +605,44 @@ class PostgresPersistenceStore:
         if not clean_uid:
             return {}
         with self._db_lock:
-            conn = self._get_conn()
-            scoped: Dict[str, List[StoredRow]] = {}
-            tenant_ids: List[str] = []
-            with conn.cursor(row_factory=dict_row) as dict_cur:
-                dict_cur.execute("SELECT set_config('app.lookup_user_id', %s, true);", (clean_uid,))
-                if "users_and_roles" in self._table_columns:
-                    dict_cur.execute(
-                        'SELECT * FROM "public"."users_and_roles" WHERE "user_id" = %s;',
-                        (clean_uid,),
-                    )
-                    rows = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
-                    scoped["users_and_roles"] = rows
-                    for r in rows:
-                        tid = str(r.get("tenant_id") or "").strip()
-                        if tid and tid not in tenant_ids:
-                            tenant_ids.append(tid)
-                if "user_plants" in self._table_columns:
-                    dict_cur.execute(
-                        'SELECT * FROM "public"."user_plants" WHERE "user_id" = %s;',
-                        (clean_uid,),
-                    )
-                    rows = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
-                    scoped["user_plants"] = rows
-                    for r in rows:
-                        tid = str(r.get("tenant_id") or "").strip()
-                        if tid and tid not in tenant_ids:
-                            tenant_ids.append(tid)
-                if tenant_ids and "tenants" in self._table_columns:
-                    dict_cur.execute(
-                        'SELECT * FROM "public"."tenants" WHERE "tenant_id" = ANY(%s);',
-                        (tenant_ids,),
-                    )
-                    scoped["tenants"] = [
-                        {k: self._cell_to_str(v) for k, v in r.items()}
-                        for r in dict_cur.fetchall()
-                    ]
-                dict_cur.execute("SELECT set_config('app.lookup_user_id', %s, true);", ("",))
-            if not self._in_distributed_tx:
-                conn.commit()
-            return scoped
+            with self._read_session() as conn:
+                scoped: Dict[str, List[StoredRow]] = {}
+                tenant_ids: List[str] = []
+                with conn.cursor(row_factory=dict_row) as dict_cur:
+                    dict_cur.execute("SELECT set_config('app.lookup_user_id', %s, true);", (clean_uid,))
+                    if "users_and_roles" in self._table_columns:
+                        dict_cur.execute(
+                            'SELECT * FROM "public"."users_and_roles" WHERE "user_id" = %s;',
+                            (clean_uid,),
+                        )
+                        rows = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
+                        scoped["users_and_roles"] = rows
+                        for r in rows:
+                            tid = str(r.get("tenant_id") or "").strip()
+                            if tid and tid not in tenant_ids:
+                                tenant_ids.append(tid)
+                    if "user_plants" in self._table_columns:
+                        dict_cur.execute(
+                            'SELECT * FROM "public"."user_plants" WHERE "user_id" = %s;',
+                            (clean_uid,),
+                        )
+                        rows = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
+                        scoped["user_plants"] = rows
+                        for r in rows:
+                            tid = str(r.get("tenant_id") or "").strip()
+                            if tid and tid not in tenant_ids:
+                                tenant_ids.append(tid)
+                    if tenant_ids and "tenants" in self._table_columns:
+                        dict_cur.execute(
+                            'SELECT * FROM "public"."tenants" WHERE "tenant_id" = ANY(%s);',
+                            (tenant_ids,),
+                        )
+                        scoped["tenants"] = [
+                            {k: self._cell_to_str(v) for k, v in r.items()}
+                            for r in dict_cur.fetchall()
+                        ]
+                    dict_cur.execute("SELECT set_config('app.lookup_user_id', %s, true);", ("",))
+                return scoped
 
     def load_tables_state(
         self,
@@ -590,8 +658,7 @@ class PostgresPersistenceStore:
                     f'Tenant context is required to load tenant-scoped table "{tbl}".'
                 )
 
-        with self._db_lock:
-            conn = self._get_conn()
+        with self._db_lock, self._read_session() as conn:
             refreshed: Dict[str, List[StoredRow]] = {}
             if len(valid_tables) > 8 and hasattr(conn, "pipeline"):
                 with conn.pipeline():
@@ -661,9 +728,130 @@ class PostgresPersistenceStore:
             if "approval_requests" in refreshed:
                 self._hydrate_approval_tables(refreshed)
             versions, idempotency = self._load_governance_maps(tenant_id=tenant_id)
-            if not self._in_distributed_tx:
-                conn.commit()
             return refreshed, versions, idempotency
+
+    def load_order_detail_state(
+        self,
+        tenant_id: str,
+        order_id: str,
+        *,
+        skip_tables: Sequence[str] = (),
+    ) -> Tuple[Dict[str, List[StoredRow]], Dict[str, int]]:
+        """
+        Loads only rows related to a single order_id (and its derived workflow_id,
+        plan_id, shipment_id, task_id relationships) under transaction-local app.tenant_id.
+        """
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Tenant context is required to load order detail (got "{tenant_id or "UNSET"}").'
+            )
+        if not order_id:
+            return {}, {}
+
+        skip_set = set(skip_tables)
+        out: Dict[str, List[StoredRow]] = {}
+
+        def _exec_batch(conn: Any, batch: List[Tuple[str, str, Tuple[Any, ...]]]) -> None:
+            active = [(tbl, sql, params) for (tbl, sql, params) in batch if tbl in self._table_columns and tbl not in skip_set]
+            if not active:
+                return
+            if len(active) > 1 and hasattr(conn, "pipeline"):
+                with conn.pipeline():
+                    cursors: List[Tuple[str, Any]] = []
+                    for tbl, sql, params in active:
+                        c = conn.cursor(row_factory=dict_row)
+                        c.execute(sql, params)
+                        cursors.append((tbl, c))
+                    for tbl, c in cursors:
+                        out[tbl] = [{k: self._cell_to_str(v) for k, v in r.items()} for r in c.fetchall()]
+                        c.close()
+            else:
+                with conn.cursor(row_factory=dict_row) as dict_cur:
+                    for tbl, sql, params in active:
+                        dict_cur.execute(sql, params)
+                        out[tbl] = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
+
+        with self._db_lock, self._read_session() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT set_config('app.tenant_id', %s, true);", (tenant_id,))
+
+            # Stage A: direct order_id / subject_id tables
+            _exec_batch(
+                conn,
+                [
+                    ("customer_orders", 'SELECT * FROM "public"."customer_orders" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("order_status_history", 'SELECT * FROM "public"."order_status_history" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("workflows", 'SELECT * FROM "public"."workflows" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("feasibility_plans", 'SELECT * FROM "public"."feasibility_plans" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("promise_checks", 'SELECT * FROM "public"."promise_checks" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("order_fulfilment_schedules", 'SELECT * FROM "public"."order_fulfilment_schedules" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("finance_requests", 'SELECT * FROM "public"."finance_requests" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("shipments", 'SELECT * FROM "public"."shipments" WHERE "order_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                    ("approval_requests", 'SELECT * FROM "public"."approval_requests" WHERE "subject_id" = %s AND "tenant_id" = %s;', (order_id, tenant_id)),
+                ],
+            )
+
+            workflow_ids = [r["workflow_id"] for r in out.get("workflows", []) if r.get("workflow_id")]
+            plan_ids = [r["plan_id"] for r in out.get("feasibility_plans", []) if r.get("plan_id")]
+            shipment_ids = [r["shipment_id"] for r in out.get("shipments", []) if r.get("shipment_id")]
+
+            # Stage B: derived workflow_id, plan_id, shipment_id tables
+            stage_b: List[Tuple[str, str, Tuple[Any, ...]]] = []
+            if workflow_ids:
+                stage_b.extend([
+                    ("workflow_tasks", 'SELECT * FROM "public"."workflow_tasks" WHERE "workflow_id" = ANY(%s) AND "tenant_id" = %s;', (workflow_ids, tenant_id)),
+                    ("workflow_events", 'SELECT * FROM "public"."workflow_events" WHERE "workflow_id" = ANY(%s) AND "tenant_id" = %s;', (workflow_ids, tenant_id)),
+                    ("workflow_exceptions", 'SELECT * FROM "public"."workflow_exceptions" WHERE "workflow_id" = ANY(%s) AND "tenant_id" = %s;', (workflow_ids, tenant_id)),
+                ])
+            if plan_ids:
+                stage_b.append(
+                    ("plan_steps", 'SELECT * FROM "public"."plan_steps" WHERE "plan_id" = ANY(%s) AND "tenant_id" = %s;', (plan_ids, tenant_id))
+                )
+            if shipment_ids:
+                stage_b.extend([
+                    ("proof_of_delivery", 'SELECT * FROM "public"."proof_of_delivery" WHERE "shipment_id" = ANY(%s) AND "tenant_id" = %s;', (shipment_ids, tenant_id)),
+                    ("eway_bills", 'SELECT * FROM "public"."eway_bills" WHERE "shipment_id" = ANY(%s) AND "tenant_id" = %s;', (shipment_ids, tenant_id)),
+                ])
+            _exec_batch(conn, stage_b)
+
+            # Stage C: derived task_id table
+            task_ids = [r["task_id"] for r in out.get("workflow_tasks", []) if r.get("task_id")]
+            if task_ids:
+                _exec_batch(
+                    conn,
+                    [("grounding_checks", 'SELECT * FROM "public"."grounding_checks" WHERE "task_id" = ANY(%s) AND "tenant_id" = %s;', (task_ids, tenant_id))],
+                )
+
+            if "approval_requests" in out:
+                self._hydrate_approval_tables(out)
+
+            entity_keys = [f"order:{order_id}"] + [
+                f"approval:{r['approval_id']}" for r in out.get("approval_requests", []) if r.get("approval_id")
+            ]
+            versions: Dict[str, int] = {}
+            if self._gov_db is not None:
+                placeholders = ", ".join(["?"] * len(entity_keys))
+                for vr in self._gov_db.execute(
+                    f"SELECT entity_key, version FROM entity_versions WHERE entity_key IN ({placeholders})",
+                    entity_keys,
+                ).fetchall():
+                    versions[str(vr["entity_key"])] = int(vr["version"])
+            else:
+                with conn.cursor(row_factory=dict_row) as dict_cur:
+                    if getattr(self, "_has_version_tenant_col", False):
+                        dict_cur.execute(
+                            "SELECT entity_key, version FROM public.scm_entity_versions WHERE entity_key = ANY(%s) AND (tenant_id = %s OR tenant_id IS NULL);",
+                            (entity_keys, tenant_id),
+                        )
+                    else:
+                        dict_cur.execute(
+                            "SELECT entity_key, version FROM public.scm_entity_versions WHERE entity_key = ANY(%s);",
+                            (entity_keys,),
+                        )
+                    for vr in dict_cur.fetchall():
+                        versions[str(vr["entity_key"])] = int(vr["version"])
+
+            return out, versions
 
     def record_approval_escalation(
         self,
@@ -987,15 +1175,15 @@ class PostgresPersistenceStore:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
-        conn = self._get_conn()
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                "SELECT * FROM public.scm_mutation_audit_log ORDER BY seq_id DESC LIMIT %s;",
-                (limit,),
-            )
-            rows = [dict(r) for r in cur.fetchall()]
-        conn.commit()
-        return rows
+        with self._db_lock:
+            with self._read_session() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(
+                        "SELECT * FROM public.scm_mutation_audit_log ORDER BY seq_id DESC LIMIT %s;",
+                        (limit,),
+                    )
+                    rows = [dict(r) for r in cur.fetchall()]
+                return rows
 
     def close(self) -> None:
         if self._gov_db is not None:

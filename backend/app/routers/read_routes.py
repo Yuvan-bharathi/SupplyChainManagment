@@ -45,36 +45,6 @@ _ROUTE_TABLE_DEPS: Dict[str, tuple[str, ...]] = {
         "finance_checks",
         "shortage_impacts",
     ),
-    "/api/v1/orders/{order_id}": (
-        "customer_orders",
-        "customers",
-        "customer_terms",
-        "order_items",
-        "products",
-        "boms",
-        "bom_items",
-        "materials",
-        "finance_checks",
-        "finance_requests",
-        "feasibility_plans",
-        "plan_steps",
-        "promise_checks",
-        "order_fulfilment_schedules",
-        "order_status_history",
-        "workflows",
-        "workflow_tasks",
-        "agents",
-        "grounding_checks",
-        "workflow_events",
-        "workflow_exceptions",
-        "shortage_impacts",
-        "shortage_alerts",
-        "approval_requests",
-        "shipments",
-        "carriers",
-        "proof_of_delivery",
-        "eway_bills",
-    ),
     "/api/v1/orders/{order_id}/fulfilment": (
         "customer_orders",
         "order_items",
@@ -118,6 +88,10 @@ _ROUTE_TABLE_DEPS: Dict[str, tuple[str, ...]] = {
     "/api/v1/suppliers": ("suppliers", "supplier_scorecards"),
     "/api/v1/production/readiness": ("work_centers", "production_work_orders", "capacity_calendar", "plants"),
     "/api/v1/admin/overview": ("tenants", "plants", "users_and_roles", "policy_rules", "sla_policies"),
+    "/api/v1/returns": ("return_authorizations", "return_items"),
+    "/api/v1/returns/{rma_id}": ("return_authorizations", "return_items"),
+    "/api/v1/debit-notes": ("debit_notes", "debit_note_adjustments"),
+    "/api/v1/debit-notes/{debit_note_id}": ("debit_notes", "debit_note_adjustments"),
 }
 
 
@@ -131,11 +105,14 @@ def get_scoped_deps(
     service = _get_service(request)
     ctx = resolve_request_context(request, store)
     route_path = getattr(request.scope.get("route"), "path", "") or request.url.path
-    required_tables = _ROUTE_TABLE_DEPS.get(route_path)
-    if required_tables is not None:
-        store.ensure_tenant_tables_loaded(ctx.tenant_id, required_tables)
+    if request.method == "GET" and route_path in ("/api/v1/orders/{order_id}", "/api/v1/orders/{order_id}/workflow") and request.path_params.get("order_id"):
+        store.ensure_order_detail_loaded(ctx.tenant_id, str(request.path_params["order_id"]))
     else:
-        store.ensure_tenant_loaded(ctx.tenant_id)
+        required_tables = _ROUTE_TABLE_DEPS.get(route_path) if request.method == "GET" else None
+        if required_tables is not None:
+            store.ensure_tenant_tables_loaded(ctx.tenant_id, required_tables)
+        else:
+            store.ensure_tenant_loaded(ctx.tenant_id)
     scoped_plant = resolve_query_plant_scope(ctx, plant_id)
     clamped_page = max(1, page)
     clamped_limit = min(200, max(1, limit))
@@ -571,3 +548,57 @@ def get_audit_events(deps: ScopedDeps = Depends(get_scoped_deps)):
 def get_admin_overview(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "platform.settings.manage")
     return {"ok": True, "data": deps.service.get_admin_directory(deps.ctx)}
+
+
+# Returns / RMA
+@router.get("/returns")
+def list_returns(
+    return_type: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "rma.view")
+    return {
+        "ok": True,
+        "data": deps.service.list_returns(
+            plant_id=deps.plant_id,
+            return_type=return_type,
+            status=status,
+            page=deps.page,
+            limit=deps.limit,
+            ctx=deps.ctx,
+        ),
+    }
+
+
+@router.get("/returns/{rma_id}")
+def get_return_detail(rma_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rma.view")
+    return {"ok": True, "data": deps.service.get_return_detail(rma_id, deps.plant_id, deps.ctx)}
+
+
+# Debit Notes
+@router.get("/debit-notes")
+def list_debit_notes(
+    status: Optional[str] = Query(default=None),
+    supplier_id: Optional[str] = Query(default=None),
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "debit_note.view")
+    return {
+        "ok": True,
+        "data": deps.service.list_debit_notes(
+            plant_id=deps.plant_id,
+            status=status,
+            supplier_id=supplier_id,
+            page=deps.page,
+            limit=deps.limit,
+            ctx=deps.ctx,
+        ),
+    }
+
+
+@router.get("/debit-notes/{debit_note_id}")
+def get_debit_note_detail(debit_note_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "debit_note.view")
+    return {"ok": True, "data": deps.service.get_debit_note_detail(debit_note_id, deps.plant_id, deps.ctx)}

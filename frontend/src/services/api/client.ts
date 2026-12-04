@@ -96,6 +96,33 @@ class HttpApiClient {
     return (json?.data ?? json) as T;
   }
 
+  /**
+   * Opens a long-lived streaming response (Server-Sent Events) with the same context headers as normal
+   * calls. EventSource cannot send custom headers, so streams are read through fetch instead.
+   */
+  public async openStream(
+    path: string,
+    options: { query?: Record<string, string | undefined>; signal?: AbortSignal; lastEventId?: string } = {},
+  ): Promise<Response> {
+    const url = new URL(`${this.baseUrl}${path}`, window.location.origin);
+    for (const [k, v] of Object.entries(options.query ?? {})) {
+      if (v) url.searchParams.set(k, v);
+    }
+    const extra: Record<string, string> = { Accept: 'text/event-stream' };
+    if (options.lastEventId) extra['Last-Event-ID'] = options.lastEventId;
+    const response = await fetch(url.toString(), {
+      method: 'GET',
+      credentials: 'include',
+      headers: this.buildHeaders(extra),
+      signal: options.signal,
+    });
+    if (!response.ok || !response.body) {
+      const json = await response.json().catch(() => null);
+      throw new ApiError(response.status, json?.error?.code || 'HTTP_ERROR', json?.error?.message || `Stream failed with status ${response.status}`);
+    }
+    return response;
+  }
+
   public get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
     return this.request<T>('GET', path, { query });
   }
