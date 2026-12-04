@@ -1,0 +1,4 @@
+{"id": "sp-01", "subject": "PO 4500123 delay", "body": "Due to port congestion the delivery is delayed, new ETA 2026-12-22.", "expect": {"update_type": "delay", "new_eta": "2026-12-22", "po_number": "4500123"}}
+{"id": "sp-02", "subject": "Quotation", "body": "Please find our price offer for M-100.", "expect": {"update_type": "quote"}}
+{"id": "sp-03", "subject": "Order confirmation PO 4500456", "body": "We confirm receipt of PO 4500456 and will deliver on 2026-12-18.", "expect": {"update_type": "eta_update", "new_eta": "2026-12-18", "po_number": "4500456"}, "note": "dated confirmations carry an applicable ETA"}
+{"id": "sp-04", "subject": "Re: PO 4500457", "body": "We acknowledge receipt of your purchase order.", "expect": {"update_type": "confirmation", "new_eta": null}}
