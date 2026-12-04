@@ -69,6 +69,38 @@ export const ordersApi = {
     apiClient.get<{ orderId: string; workflows: OrderDetailDto['workflows']; statusHistory: OrderDetailDto['statusHistory'] }>(
       `/orders/${encodeURIComponent(orderId)}/workflow`
     ),
+
+  createFulfilmentProposal: (
+    orderId: string,
+    payload: {
+      splits: Array<{ orderItemId: string; quantity: number; requestedDate?: string; notes?: string }>;
+      rationale?: string;
+    },
+    idempotencyKey?: string
+  ) =>
+    apiClient.post<NonNullable<OrderDetailDto['fulfilmentProposals']>[number]>(
+      `/orders/${encodeURIComponent(orderId)}/fulfilment-proposals`,
+      payload,
+      idempotencyKey
+    ),
+
+  recordFulfilmentCustomerAcceptance: (
+    orderId: string,
+    proposalId: string,
+    payload: {
+      acceptedBy: string;
+      decision?: 'ACCEPTED' | 'REJECTED';
+      acceptedAt?: string;
+      evidenceRefs?: unknown[];
+      notes?: string;
+    },
+    idempotencyKey?: string
+  ) =>
+    apiClient.post<NonNullable<OrderDetailDto['fulfilmentProposals']>[number]>(
+      `/orders/${encodeURIComponent(orderId)}/fulfilment-proposals/${encodeURIComponent(proposalId)}/customer-acceptance`,
+      payload,
+      idempotencyKey
+    ),
 };
 
 export const inventoryApi = {

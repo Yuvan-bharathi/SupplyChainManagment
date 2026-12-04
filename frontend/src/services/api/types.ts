@@ -178,6 +178,32 @@ export interface OrderDetailDto extends OrderSummaryDto {
     approvedDate: string;
     status: string;
   }>;
+  fulfilmentProposals?: Array<{
+    proposalId: string;
+    orderId: string;
+    status: string;
+    splits: Array<{
+      orderItemId: string;
+      productId: string;
+      quantity: number;
+      requestedDate: string;
+      notes?: string;
+    }>;
+    totalProposedQty: number;
+    rationale?: string;
+    createdBy: string;
+    createdAt: string;
+    acceptance?: {
+      acceptedBy: string;
+      acceptedAt: string;
+      decision: string;
+      evidenceRefs?: unknown[];
+      notes?: string;
+      recordedBy: string;
+      recordedAt: string;
+    } | null;
+    approvalId?: string | null;
+  }>;
   statusHistory: Array<{
     historyId: string;
     fromStatus: string | null;

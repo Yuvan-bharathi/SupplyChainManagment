@@ -34,6 +34,93 @@ def _get_service(request: Request) -> PlatformService:
     return request.app.state.service
 
 
+_ROUTE_TABLE_DEPS: Dict[str, tuple[str, ...]] = {
+    "/api/v1/me": ("users_and_roles", "user_plants", "tenants"),
+    "/api/v1/workspaces": ("users_and_roles", "user_plants", "tenants"),
+    "/api/v1/me/notifications": ("notifications",),
+    "/api/v1/orders": (
+        "customer_orders",
+        "customers",
+        "order_items",
+        "finance_checks",
+        "shortage_impacts",
+    ),
+    "/api/v1/orders/{order_id}": (
+        "customer_orders",
+        "customers",
+        "customer_terms",
+        "order_items",
+        "products",
+        "boms",
+        "bom_items",
+        "materials",
+        "finance_checks",
+        "finance_requests",
+        "feasibility_plans",
+        "plan_steps",
+        "promise_checks",
+        "order_fulfilment_schedules",
+        "order_status_history",
+        "workflows",
+        "workflow_tasks",
+        "agents",
+        "grounding_checks",
+        "workflow_events",
+        "workflow_exceptions",
+        "shortage_impacts",
+        "shortage_alerts",
+        "approval_requests",
+        "shipments",
+        "carriers",
+        "proof_of_delivery",
+        "eway_bills",
+    ),
+    "/api/v1/orders/{order_id}/fulfilment": (
+        "customer_orders",
+        "order_items",
+        "order_fulfilment_schedules",
+        "order_changes",
+        "approval_requests",
+        "shipments",
+        "shipment_packages",
+    ),
+    "/api/v1/inventory/summary": (
+        "inventory_stock",
+        "materials",
+        "material_policies",
+        "stock_reservations",
+    ),
+    "/api/v1/inventory/shortages": ("shortage_alerts", "shortage_impacts", "materials", "customer_orders"),
+    "/api/v1/inventory/ledger": ("inventory_movements", "materials"),
+    "/api/v1/inventory/transfers": ("transfer_proposals", "materials"),
+    "/api/v1/procurement/rfqs": (
+        "rfqs",
+        "rfq_suppliers",
+        "supplier_quotes",
+        "award_decisions",
+        "purchase_orders",
+        "purchase_order_lines",
+        "suppliers",
+        "supplier_scorecards",
+        "materials",
+        "users_and_roles",
+    ),
+    "/api/v1/procurement/purchase-orders": ("purchase_orders", "purchase_order_lines", "suppliers", "approval_requests"),
+    "/api/v1/approvals/assigned": ("approval_requests", "approval_steps", "sla_policies", "users_and_roles"),
+    "/api/v1/approvals/department": ("approval_requests", "approval_steps", "sla_policies", "users_and_roles"),
+    "/api/v1/approvals/delegations": ("approval_delegations", "users_and_roles"),
+    "/api/v1/inbound/receipts": ("goods_receipt_notes", "grn_lines", "qc_inspections", "purchase_orders", "suppliers", "inventory_movements"),
+    "/api/v1/inbound/asns": ("asns", "asn_lines", "purchase_orders", "suppliers"),
+    "/api/v1/logistics/shipments": ("shipments", "customer_orders", "customers", "carriers", "proof_of_delivery", "eway_bills"),
+    "/api/v1/logistics/shipments/{shipment_id}": ("shipments", "carriers", "eway_bills", "proof_of_delivery", "tracking_events", "shipment_packages"),
+    "/api/v1/logistics/pod/{pod_id}": ("proof_of_delivery", "shipments"),
+    "/api/v1/exceptions": ("workflow_exceptions", "workflows"),
+    "/api/v1/suppliers": ("suppliers", "supplier_scorecards"),
+    "/api/v1/production/readiness": ("work_centers", "production_work_orders", "capacity_calendar", "plants"),
+    "/api/v1/admin/overview": ("tenants", "plants", "users_and_roles", "policy_rules", "sla_policies"),
+}
+
+
 def get_scoped_deps(
     request: Request,
     plant_id: Optional[str] = Query(default=None),
@@ -43,6 +130,12 @@ def get_scoped_deps(
     store = _get_store(request)
     service = _get_service(request)
     ctx = resolve_request_context(request, store)
+    route_path = getattr(request.scope.get("route"), "path", "") or request.url.path
+    required_tables = _ROUTE_TABLE_DEPS.get(route_path)
+    if required_tables is not None:
+        store.ensure_tenant_tables_loaded(ctx.tenant_id, required_tables)
+    else:
+        store.ensure_tenant_loaded(ctx.tenant_id)
     scoped_plant = resolve_query_plant_scope(ctx, plant_id)
     clamped_page = max(1, page)
     clamped_limit = min(200, max(1, limit))
@@ -199,6 +292,7 @@ def get_order_fulfilment(order_id: str, deps: ScopedDeps = Depends(get_scoped_de
             "orderId": detail["id"],
             "schedules": detail["fulfilmentSchedules"],
             "shipments": detail["shipments"],
+            "proposals": detail.get("fulfilmentProposals", []),
         },
     }
 

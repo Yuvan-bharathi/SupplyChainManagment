@@ -59,6 +59,10 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
   const [error, setError] = useState<ClassifiedApiError | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [splitQty, setSplitQty] = useState('');
+  const [splitDate, setSplitDate] = useState('');
+  const [splitRationale, setSplitRationale] = useState('');
+  const [acceptedByInput, setAcceptedByInput] = useState('');
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -221,6 +225,67 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
     { id: 'fulfilment', label: `Fulfilment & Shipments (${order.fulfilmentSchedules.length})`, route: `/app/orders/${order.id}/fulfilment` },
     { id: 'commitment', label: `Commitment & Approvals (${order.approvals.length})`, route: `/app/orders/${order.id}/commitment` },
   ];
+
+  const canProposeFulfilment =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('order.fulfilment.propose');
+  const canRecordAcceptance =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('order.fulfilment.acceptance.record');
+
+  const handleCreateProposal = async () => {
+    if (!order || order.items.length === 0) return;
+    const qtyNum = Number(splitQty);
+    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
+      setActionFeedback('Enter a positive split quantity.');
+      return;
+    }
+    setActionBusy(true);
+    setActionFeedback(null);
+    try {
+      const created = await ordersApi.createFulfilmentProposal(order.id, {
+        splits: [
+          {
+            orderItemId: order.items[0].itemId,
+            quantity: qtyNum,
+            requestedDate: splitDate || order.requestedDate,
+          },
+        ],
+        rationale: splitRationale || 'Partial fulfilment proposal',
+      });
+      setActionFeedback(`Proposal ${created.proposalId} created (pending customer acceptance).`);
+      setSplitQty('');
+      setSplitRationale('');
+      await loadOrder();
+    } catch (err) {
+      setActionFeedback(formatMutationError(err, 'Failed to create fulfilment proposal.'));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleRecordAcceptance = async (proposalId: string, decision: 'ACCEPTED' | 'REJECTED') => {
+    if (!order) return;
+    const actor = acceptedByInput.trim() || order.customer?.name || 'Customer Representative';
+    setActionBusy(true);
+    setActionFeedback(null);
+    try {
+      const updated = await ordersApi.recordFulfilmentCustomerAcceptance(order.id, proposalId, {
+        acceptedBy: actor,
+        decision,
+      });
+      setActionFeedback(
+        decision === 'ACCEPTED'
+          ? `Customer acceptance recorded for ${proposalId}. Approval ${updated.approvalId || ''} staged.`
+          : `Customer rejection recorded for ${proposalId}.`
+      );
+      await loadOrder();
+    } catch (err) {
+      setActionFeedback(formatMutationError(err, 'Failed to record customer acceptance.'));
+    } finally {
+      setActionBusy(false);
+    }
+  };
 
   const canValidate =
     currentUser.permissions.includes('system.all') ||
@@ -618,6 +683,76 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
                 </div>
               ))
             )}
+
+            <div className="pt-3 mt-2 border-t border-[var(--border-line)] flex flex-col gap-2">
+              <h4 className="text-xs font-bold text-[var(--text-primary)]">
+                Partial Fulfilment Proposals ({order.fulfilmentProposals?.length ?? 0})
+              </h4>
+              {(order.fulfilmentProposals ?? []).map((p) => (
+                <div key={p.proposalId} className="p-2.5 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] text-xs flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[var(--brand-purple)]">{p.proposalId}</span>
+                    <Badge variant={p.status === 'APPROVED' ? 'green' : p.status === 'CUSTOMER_REJECTED' ? 'red' : 'orange'} size="sm">
+                      {p.status}
+                    </Badge>
+                  </div>
+                  <div className="text-[var(--text-secondary)]">
+                    Proposed Qty: <strong>{p.totalProposedQty.toLocaleString()}</strong>
+                    {p.approvalId && <> &bull; Approval: <strong>{p.approvalId}</strong></>}
+                  </div>
+                  {p.acceptance && (
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Customer {p.acceptance.decision} by {p.acceptance.acceptedBy}
+                    </div>
+                  )}
+                  {p.status === 'PENDING_CUSTOMER_ACCEPTANCE' && canRecordAcceptance && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={acceptedByInput}
+                        onChange={(e) => setAcceptedByInput(e.target.value)}
+                        placeholder="Accepted by (customer contact)"
+                        className="px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface-page)] text-xs flex-1 min-w-[140px]"
+                      />
+                      <Button size="sm" variant="primary" disabled={actionBusy} onClick={() => handleRecordAcceptance(p.proposalId, 'ACCEPTED')}>
+                        Record Acceptance
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => handleRecordAcceptance(p.proposalId, 'REJECTED')}>
+                        Reject
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+              {canProposeFulfilment && order.items.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <input
+                    type="number"
+                    min="1"
+                    value={splitQty}
+                    onChange={(e) => setSplitQty(e.target.value)}
+                    placeholder="Split qty"
+                    className="px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface-page)] text-xs w-24"
+                  />
+                  <input
+                    type="date"
+                    value={splitDate}
+                    onChange={(e) => setSplitDate(e.target.value)}
+                    className="px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface-page)] text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={splitRationale}
+                    onChange={(e) => setSplitRationale(e.target.value)}
+                    placeholder="Rationale"
+                    className="px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface-page)] text-xs flex-1 min-w-[120px]"
+                  />
+                  <Button size="sm" variant="secondary" disabled={actionBusy} onClick={handleCreateProposal}>
+                    Propose Split
+                  </Button>
+                </div>
+              )}
+            </div>
           </Card>
 
           <Card className="flex flex-col gap-3">

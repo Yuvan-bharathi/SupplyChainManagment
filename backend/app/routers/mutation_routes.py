@@ -83,6 +83,39 @@ def validate_order(order_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
     return {"ok": True, "data": updated}
 
 
+@router.post("/orders/{order_id}/fulfilment-proposals", status_code=201)
+async def create_fulfilment_proposal(
+    order_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "order.fulfilment.propose")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_fulfilment_proposal(order_id, body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/orders/{order_id}/fulfilment-proposals/{proposal_id}/customer-acceptance")
+async def record_fulfilment_customer_acceptance(
+    order_id: str,
+    proposal_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "order.fulfilment.acceptance.record")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    updated = deps.service.record_fulfilment_customer_acceptance(
+        order_id,
+        proposal_id,
+        body,
+        deps.ctx,
+        idempotency_key=idem_key,
+    )
+    return {"ok": True, "data": updated}
+
+
 # Inventory Transfers
 @router.post("/inventory/transfers", status_code=201)
 async def create_transfer(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):

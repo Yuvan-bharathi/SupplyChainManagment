@@ -308,17 +308,37 @@ class PostgresPersistenceStore:
 
         self._table_columns = col_lists
         self._table_col_types = col_types
+        self._has_version_tenant_col = False
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'scm_entity_versions'
+                  AND column_name = 'tenant_id';
+                """
+            )
+            self._has_version_tenant_col = cur.fetchone() is not None
 
         with conn.cursor(row_factory=dict_row) as dict_cur:
             for tbl, cols in col_lists.items():
                 pk_col = cols[0] if cols else "id"
                 pk_columns[tbl] = pk_col
-                dict_cur.execute(f'SELECT * FROM "public"."{tbl}";')
-                raw_rows = dict_cur.fetchall()
-                converted: List[StoredRow] = [
-                    {k: self._cell_to_str(v) for k, v in r.items()}
-                    for r in raw_rows
-                ]
+                if tbl in ("currencies", "uom_conversions") and "tenant_id" in col_types.get(tbl, {}):
+                    dict_cur.execute(
+                        f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" = %s;',
+                        ("GLOBAL",),
+                    )
+                    raw_rows = dict_cur.fetchall()
+                    converted: List[StoredRow] = [
+                        {k: self._cell_to_str(v) for k, v in r.items()}
+                        for r in raw_rows
+                    ]
+                else:
+                    # Do not preload tenant-owned tables across all tenants at startup.
+                    converted = []
                 tables[tbl] = converted
                 table_meta[tbl] = TableMetaRecord(
                     name=tbl,
@@ -328,59 +348,10 @@ class PostgresPersistenceStore:
 
             self._pk_columns = pk_columns
 
+            # Governance state (versions and idempotency) is loaded per-tenant on demand
+            # via load_tables_state(..., tenant_id=...) rather than preloading all tenants.
             versions: Dict[str, int] = {}
-            if self._gov_db is not None:
-                for vr in self._gov_db.execute("SELECT entity_key, version FROM entity_versions").fetchall():
-                    versions[str(vr["entity_key"])] = int(vr["version"])
-            else:
-                dict_cur.execute("SELECT entity_key, version FROM public.scm_entity_versions;")
-                for vr in dict_cur.fetchall():
-                    versions[str(vr["entity_key"])] = int(vr["version"])
-
-            for row in tables.get("customer_orders", []):
-                oid = row.get("order_id")
-                if oid:
-                    versions.setdefault(f"order:{oid}", 1)
-            for row in tables.get("approval_requests", []):
-                aid = row.get("approval_id")
-                if aid:
-                    versions.setdefault(f"approval:{aid}", 1)
-            for row in tables.get("transfer_proposals", []):
-                tid = row.get("transfer_id")
-                if tid:
-                    versions.setdefault(f"transfer:{tid}", 1)
-
             idempotency: Dict[str, ScopedIdempotencyRecord] = {}
-            if self._gov_db is not None:
-                gov_idem_rows = self._gov_db.execute("SELECT * FROM idempotency_records").fetchall()
-                for ir in gov_idem_rows:
-                    idempotency[str(ir["scoped_key"])] = ScopedIdempotencyRecord(
-                        scoped_key=str(ir["scoped_key"]),
-                        raw_key=str(ir["raw_key"]),
-                        tenant_id=str(ir["tenant_id"]),
-                        user_id=str(ir["user_id"]),
-                        operation=str(ir["operation"]),
-                        target_id=str(ir["target_id"]),
-                        request_hash=str(ir["request_hash"]),
-                        status_code=int(ir["status_code"]),
-                        response_value=json.loads(ir["response_json"]),
-                        created_at=str(ir["created_at"]),
-                    )
-            else:
-                dict_cur.execute("SELECT * FROM public.scm_idempotency_records;")
-                for ir in dict_cur.fetchall():
-                    idempotency[str(ir["scoped_key"])] = ScopedIdempotencyRecord(
-                        scoped_key=str(ir["scoped_key"]),
-                        raw_key=str(ir["raw_key"]),
-                        tenant_id=str(ir["tenant_id"]),
-                        user_id=str(ir["user_id"]),
-                        operation=str(ir["operation"]),
-                        target_id=str(ir["target_id"]),
-                        request_hash=str(ir["request_hash"]),
-                        status_code=int(ir["status_code"]),
-                        response_value=json.loads(ir["response_json"]),
-                        created_at=str(ir["created_at"]),
-                    )
 
         # Hydrate approval metadata/escalations onto approval_requests rows if columns are absent
         self._hydrate_approval_tables(tables)
@@ -404,13 +375,20 @@ class PostgresPersistenceStore:
 
     def _load_governance_maps(
         self,
+        *,
+        tenant_id: Optional[str] = None,
     ) -> Tuple[Dict[str, int], Dict[str, ScopedIdempotencyRecord]]:
         versions: Dict[str, int] = {}
         idempotency: Dict[str, ScopedIdempotencyRecord] = {}
         if self._gov_db is not None:
             for vr in self._gov_db.execute("SELECT entity_key, version FROM entity_versions").fetchall():
                 versions[str(vr["entity_key"])] = int(vr["version"])
-            for ir in self._gov_db.execute("SELECT * FROM idempotency_records").fetchall():
+            idem_rows = (
+                self._gov_db.execute("SELECT * FROM idempotency_records WHERE tenant_id = ?", (tenant_id,)).fetchall()
+                if tenant_id
+                else self._gov_db.execute("SELECT * FROM idempotency_records").fetchall()
+            )
+            for ir in idem_rows:
                 idempotency[str(ir["scoped_key"])] = ScopedIdempotencyRecord(
                     scoped_key=str(ir["scoped_key"]),
                     raw_key=str(ir["raw_key"]),
@@ -427,10 +405,19 @@ class PostgresPersistenceStore:
 
         conn = self._get_conn()
         with conn.cursor(row_factory=dict_row) as dict_cur:
-            dict_cur.execute("SELECT entity_key, version FROM public.scm_entity_versions;")
+            if tenant_id and getattr(self, "_has_version_tenant_col", False):
+                dict_cur.execute(
+                    "SELECT entity_key, version FROM public.scm_entity_versions WHERE tenant_id = %s OR tenant_id IS NULL;",
+                    (tenant_id,),
+                )
+            else:
+                dict_cur.execute("SELECT entity_key, version FROM public.scm_entity_versions;")
             for vr in dict_cur.fetchall():
                 versions[str(vr["entity_key"])] = int(vr["version"])
-            dict_cur.execute("SELECT * FROM public.scm_idempotency_records;")
+            if tenant_id:
+                dict_cur.execute("SELECT * FROM public.scm_idempotency_records WHERE tenant_id = %s;", (tenant_id,))
+            else:
+                dict_cur.execute("SELECT * FROM public.scm_idempotency_records;")
             for ir in dict_cur.fetchall():
                 idempotency[str(ir["scoped_key"])] = ScopedIdempotencyRecord(
                     scoped_key=str(ir["scoped_key"]),
@@ -483,26 +470,36 @@ class PostgresPersistenceStore:
         self,
         lock_keys: Sequence[str],
         row_locks: Sequence[Tuple[str, str]] = (),
+        *,
+        tenant_id: Optional[str] = None,
     ) -> Iterator[None]:
         """
-        Acquires deterministic PostgreSQL transaction-scoped advisory locks and
-        SELECT ... FOR UPDATE row locks inside a single PostgreSQL transaction.
-        Reentrant within the same worker thread.
+        Acquires deterministic PostgreSQL transaction-scoped advisory locks,
+        SELECT ... FOR UPDATE row locks, and transaction-scoped app.tenant_id GUC
+        inside a single PostgreSQL transaction. Reentrant within the same worker thread.
         """
         with self._db_lock:
             conn = self._get_conn()
             if self._in_distributed_tx:
                 with conn.cursor() as cur:
+                    if tenant_id:
+                        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (tenant_id,))
                     for key in sorted(set(lock_keys)):
                         cur.execute("SELECT pg_advisory_xact_lock(%s);", (self._advisory_lock_key(key),))
                     for tbl, pk_id in sorted(set(row_locks)):
                         if tbl in self._table_col_types and pk_id:
                             pk_col = self._pk_columns.get(tbl, "id")
                             pk_val = self._coerce_param(pk_id, self._table_col_types[tbl].get(pk_col, "text"))
-                            cur.execute(
-                                f'SELECT 1 FROM "public"."{tbl}" WHERE "{pk_col}" = %s FOR UPDATE;',
-                                (pk_val,),
-                            )
+                            if tenant_id and "tenant_id" in self._table_col_types[tbl]:
+                                cur.execute(
+                                    f'SELECT 1 FROM "public"."{tbl}" WHERE "{pk_col}" = %s AND "tenant_id" = %s FOR UPDATE;',
+                                    (pk_val, tenant_id),
+                                )
+                            else:
+                                cur.execute(
+                                    f'SELECT 1 FROM "public"."{tbl}" WHERE "{pk_col}" = %s FOR UPDATE;',
+                                    (pk_val,),
+                                )
                 yield
                 return
 
@@ -510,40 +507,160 @@ class PostgresPersistenceStore:
                 self._in_distributed_tx = True
                 try:
                     with conn.cursor() as cur:
+                        if tenant_id:
+                            cur.execute("SELECT set_config('app.tenant_id', %s, true);", (tenant_id,))
                         for key in sorted(set(lock_keys)):
                             cur.execute("SELECT pg_advisory_xact_lock(%s);", (self._advisory_lock_key(key),))
                         for tbl, pk_id in sorted(set(row_locks)):
                             if tbl in self._table_col_types and pk_id:
                                 pk_col = self._pk_columns.get(tbl, "id")
                                 pk_val = self._coerce_param(pk_id, self._table_col_types[tbl].get(pk_col, "text"))
-                                cur.execute(
-                                    f'SELECT 1 FROM "public"."{tbl}" WHERE "{pk_col}" = %s FOR UPDATE;',
-                                    (pk_val,),
-                                )
+                                if tenant_id and "tenant_id" in self._table_col_types[tbl]:
+                                    cur.execute(
+                                        f'SELECT 1 FROM "public"."{tbl}" WHERE "{pk_col}" = %s AND "tenant_id" = %s FOR UPDATE;',
+                                        (pk_val, tenant_id),
+                                    )
+                                else:
+                                    cur.execute(
+                                        f'SELECT 1 FROM "public"."{tbl}" WHERE "{pk_col}" = %s FOR UPDATE;',
+                                        (pk_val,),
+                                    )
                     yield
                 finally:
                     self._in_distributed_tx = False
 
+    def load_user_scope(self, user_id: str) -> Dict[str, List[StoredRow]]:
+        """Loads only the requesting user's identity/tenant-grant rows without preloading other tenants."""
+        clean_uid = (user_id or "").strip()
+        if not clean_uid:
+            return {}
+        with self._db_lock:
+            conn = self._get_conn()
+            scoped: Dict[str, List[StoredRow]] = {}
+            tenant_ids: List[str] = []
+            with conn.cursor(row_factory=dict_row) as dict_cur:
+                dict_cur.execute("SELECT set_config('app.lookup_user_id', %s, true);", (clean_uid,))
+                if "users_and_roles" in self._table_columns:
+                    dict_cur.execute(
+                        'SELECT * FROM "public"."users_and_roles" WHERE "user_id" = %s;',
+                        (clean_uid,),
+                    )
+                    rows = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
+                    scoped["users_and_roles"] = rows
+                    for r in rows:
+                        tid = str(r.get("tenant_id") or "").strip()
+                        if tid and tid not in tenant_ids:
+                            tenant_ids.append(tid)
+                if "user_plants" in self._table_columns:
+                    dict_cur.execute(
+                        'SELECT * FROM "public"."user_plants" WHERE "user_id" = %s;',
+                        (clean_uid,),
+                    )
+                    rows = [{k: self._cell_to_str(v) for k, v in r.items()} for r in dict_cur.fetchall()]
+                    scoped["user_plants"] = rows
+                    for r in rows:
+                        tid = str(r.get("tenant_id") or "").strip()
+                        if tid and tid not in tenant_ids:
+                            tenant_ids.append(tid)
+                if tenant_ids and "tenants" in self._table_columns:
+                    dict_cur.execute(
+                        'SELECT * FROM "public"."tenants" WHERE "tenant_id" = ANY(%s);',
+                        (tenant_ids,),
+                    )
+                    scoped["tenants"] = [
+                        {k: self._cell_to_str(v) for k, v in r.items()}
+                        for r in dict_cur.fetchall()
+                    ]
+                dict_cur.execute("SELECT set_config('app.lookup_user_id', %s, true);", ("",))
+            if not self._in_distributed_tx:
+                conn.commit()
+            return scoped
+
     def load_tables_state(
         self,
         table_names: Sequence[str],
+        *,
+        tenant_id: Optional[str] = None,
     ) -> Tuple[Dict[str, List[StoredRow]], Dict[str, int], Dict[str, ScopedIdempotencyRecord]]:
+        valid_tables = [tbl for tbl in table_names if tbl in self._table_columns]
+        for tbl in valid_tables:
+            col_types = self._table_col_types.get(tbl, {})
+            if "tenant_id" in col_types and not tenant_id and tbl not in ("currencies", "uom_conversions"):
+                raise PermissionError(
+                    f'Tenant context is required to load tenant-scoped table "{tbl}".'
+                )
+
         with self._db_lock:
             conn = self._get_conn()
             refreshed: Dict[str, List[StoredRow]] = {}
-            with conn.cursor(row_factory=dict_row) as dict_cur:
-                for tbl in table_names:
-                    if tbl not in self._table_columns:
-                        continue
-                    dict_cur.execute(f'SELECT * FROM "public"."{tbl}";')
-                    raw_rows = dict_cur.fetchall()
-                    refreshed[tbl] = [
-                        {k: self._cell_to_str(v) for k, v in r.items()}
-                        for r in raw_rows
-                    ]
+            if len(valid_tables) > 8 and hasattr(conn, "pipeline"):
+                with conn.pipeline():
+                    cur_init = conn.cursor()
+                    if tenant_id:
+                        cur_init.execute("SELECT set_config('app.tenant_id', %s, true);", (tenant_id,))
+                    cur_init.close()
+                    pipelined: List[Tuple[str, Any]] = []
+                    for tbl in valid_tables:
+                        col_types = self._table_col_types.get(tbl, {})
+                        c = conn.cursor(row_factory=dict_row)
+                        if "tenant_id" in col_types:
+                            if not tenant_id:
+                                c.execute(
+                                    f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" = %s;',
+                                    ("GLOBAL",),
+                                )
+                            elif tbl in ("currencies", "uom_conversions"):
+                                c.execute(
+                                    f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" IN (%s, %s);',
+                                    (tenant_id, "GLOBAL"),
+                                )
+                            else:
+                                c.execute(
+                                    f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" = %s;',
+                                    (tenant_id,),
+                                )
+                        else:
+                            c.execute(f'SELECT * FROM "public"."{tbl}";')
+                        pipelined.append((tbl, c))
+                    for tbl, c in pipelined:
+                        raw_rows = c.fetchall()
+                        refreshed[tbl] = [
+                            {k: self._cell_to_str(v) for k, v in r.items()}
+                            for r in raw_rows
+                        ]
+                        c.close()
+            else:
+                with conn.cursor(row_factory=dict_row) as dict_cur:
+                    if tenant_id:
+                        dict_cur.execute("SELECT set_config('app.tenant_id', %s, true);", (tenant_id,))
+                    for tbl in valid_tables:
+                        col_types = self._table_col_types.get(tbl, {})
+                        if "tenant_id" in col_types:
+                            if not tenant_id:
+                                dict_cur.execute(
+                                    f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" = %s;',
+                                    ("GLOBAL",),
+                                )
+                            elif tbl in ("currencies", "uom_conversions"):
+                                dict_cur.execute(
+                                    f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" IN (%s, %s);',
+                                    (tenant_id, "GLOBAL"),
+                                )
+                            else:
+                                dict_cur.execute(
+                                    f'SELECT * FROM "public"."{tbl}" WHERE "tenant_id" = %s;',
+                                    (tenant_id,),
+                                )
+                        else:
+                            dict_cur.execute(f'SELECT * FROM "public"."{tbl}";')
+                        raw_rows = dict_cur.fetchall()
+                        refreshed[tbl] = [
+                            {k: self._cell_to_str(v) for k, v in r.items()}
+                            for r in raw_rows
+                        ]
             if "approval_requests" in refreshed:
                 self._hydrate_approval_tables(refreshed)
-            versions, idempotency = self._load_governance_maps()
+            versions, idempotency = self._load_governance_maps(tenant_id=tenant_id)
             if not self._in_distributed_tx:
                 conn.commit()
             return refreshed, versions, idempotency
@@ -610,11 +727,24 @@ class PostgresPersistenceStore:
 
             with conn.transaction():
                 with conn.cursor() as cur:
+                    if batch.tenant_id:
+                        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (batch.tenant_id,))
                     for m in batch.row_mutations:
                         tbl = m.table_name
                         valid_types = self._table_col_types.get(tbl, {})
                         if not valid_types:
                             continue
+
+                        if "tenant_id" in valid_types:
+                            row_tid = str(m.after_row.get("tenant_id") or "")
+                            if row_tid == "GLOBAL":
+                                raise PermissionError(
+                                    f'Tenant isolation violation: cannot write GLOBAL reference record in {tbl}.'
+                                )
+                            if batch.tenant_id and row_tid != batch.tenant_id:
+                                raise PermissionError(
+                                    f'Tenant isolation violation: cannot write {tbl} row for tenant "{row_tid}" under active tenant "{batch.tenant_id}".'
+                                )
 
                         if m.is_insert:
                             cols_to_write = [
@@ -645,17 +775,27 @@ class PostgresPersistenceStore:
                                     f'WHERE "user_id" = %s AND "tenant_id" = %s AND "plant_id" = %s;',
                                     params + [
                                         m.after_row.get("user_id", ""),
-                                        m.after_row.get("tenant_id", ""),
+                                        batch.tenant_id or m.after_row.get("tenant_id", ""),
                                         m.after_row.get("plant_id", ""),
                                     ],
                                 )
                             else:
                                 pk_col = self._pk_columns.get(tbl, "id")
                                 pk_val = self._coerce_param(m.pk_id, valid_types.get(pk_col, "text"))
-                                cur.execute(
-                                    f'UPDATE "public"."{tbl}" SET {set_sql} WHERE "{pk_col}" = %s;',
-                                    params + [pk_val],
-                                )
+                                if batch.tenant_id and "tenant_id" in valid_types:
+                                    cur.execute(
+                                        f'UPDATE "public"."{tbl}" SET {set_sql} WHERE "{pk_col}" = %s AND "tenant_id" = %s;',
+                                        params + [pk_val, batch.tenant_id],
+                                    )
+                                    if m.before_row is not None and cur.rowcount == 0:
+                                        raise RuntimeError(
+                                            f'Tenant-guarded UPDATE affected 0 rows for {tbl} ({pk_col}={m.pk_id}, tenant={batch.tenant_id}).'
+                                        )
+                                else:
+                                    cur.execute(
+                                        f'UPDATE "public"."{tbl}" SET {set_sql} WHERE "{pk_col}" = %s;',
+                                        params + [pk_val],
+                                    )
 
                         if tbl == "approval_requests":
                             req_uid = str(m.after_row.get("requester_user_id") or "").strip()
@@ -677,15 +817,35 @@ class PostgresPersistenceStore:
 
                     if self._gov_db is None:
                         if batch.version_updates:
-                            cur.executemany(
-                                """
-                                INSERT INTO public.scm_entity_versions (entity_key, version, updated_at)
-                                VALUES (%s, %s, %s)
-                                ON CONFLICT (entity_key) DO UPDATE
-                                SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at;
-                                """,
-                                batch.version_updates,
-                            )
+                            if getattr(self, "_has_version_tenant_col", False):
+                                for entity_key, version, updated_at in batch.version_updates:
+                                    cur.execute(
+                                        """
+                                        INSERT INTO public.scm_entity_versions (entity_key, version, updated_at, tenant_id)
+                                        VALUES (%s, %s, %s, %s)
+                                        ON CONFLICT (entity_key) DO UPDATE
+                                        SET version = EXCLUDED.version,
+                                            updated_at = EXCLUDED.updated_at,
+                                            tenant_id = COALESCE(public.scm_entity_versions.tenant_id, EXCLUDED.tenant_id)
+                                        WHERE public.scm_entity_versions.tenant_id IS NULL
+                                           OR public.scm_entity_versions.tenant_id = EXCLUDED.tenant_id;
+                                        """,
+                                        (entity_key, version, updated_at, batch.tenant_id),
+                                    )
+                                    if batch.tenant_id and cur.rowcount == 0:
+                                        raise PermissionError(
+                                            f'Cross-tenant entity version conflict for "{entity_key}" under tenant "{batch.tenant_id}".'
+                                        )
+                            else:
+                                cur.executemany(
+                                    """
+                                    INSERT INTO public.scm_entity_versions (entity_key, version, updated_at)
+                                    VALUES (%s, %s, %s)
+                                    ON CONFLICT (entity_key) DO UPDATE
+                                    SET version = EXCLUDED.version, updated_at = EXCLUDED.updated_at;
+                                    """,
+                                    batch.version_updates,
+                                )
 
                         if batch.idempotency_saves:
                             cur.executemany(
@@ -791,6 +951,34 @@ class PostgresPersistenceStore:
                     if self._gov_db.in_transaction:
                         self._gov_db.execute("ROLLBACK")
                     raise
+
+    def delete_tenant_row(self, table_name: str, pk_id: str, *, tenant_id: str) -> int:
+        """Executes a tenant-scoped DELETE with transaction-scoped app.tenant_id context."""
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Tenant isolation violation: invalid tenant context "{tenant_id or "UNSET"}" for DELETE on {table_name}.'
+            )
+        valid_types = self._table_col_types.get(table_name, {})
+        if "tenant_id" not in valid_types:
+            raise PermissionError(
+                f'Tenant isolation violation: table "{table_name}" does not support tenant-scoped DELETE.'
+            )
+        pk_col = self._pk_columns.get(table_name, "id")
+        pk_val = self._coerce_param(pk_id, valid_types.get(pk_col, "text"))
+        with self._db_lock:
+            conn = self._get_conn()
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SELECT set_config('app.tenant_id', %s, true);", (tenant_id,))
+                    cur.execute(
+                        f'DELETE FROM "public"."{table_name}" WHERE "{pk_col}" = %s AND "tenant_id" = %s;',
+                        (pk_val, tenant_id),
+                    )
+                    if cur.rowcount == 0:
+                        raise PermissionError(
+                            f'Tenant-guarded DELETE affected 0 rows for {table_name} ({pk_col}={pk_id}, tenant={tenant_id}).'
+                        )
+                    return cur.rowcount
 
     def get_audit_entries(self, limit: int = 50) -> List[Dict[str, Any]]:
         if self._gov_db is not None:

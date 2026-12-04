@@ -86,6 +86,7 @@ class TransactionBatch:
     version_updates: List[tuple[str, int, str]]
     idempotency_saves: List[StagedIdempotencySave]
     audit_entries: List[StagedAuditEntry]
+    tenant_id: Optional[str] = None
 
 
 @dataclass(frozen=True)

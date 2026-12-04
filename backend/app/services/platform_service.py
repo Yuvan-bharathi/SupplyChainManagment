@@ -88,8 +88,14 @@ class PlatformService:
         *,
         refresh_tables: Sequence[str] = (),
         row_locks: Sequence[Tuple[str, str]] = (),
+        tenant_id: Optional[str] = None,
     ) -> Iterator[None]:
         sorted_keys = sorted(set(keys))
+        eff_tenant_id = tenant_id
+        if eff_tenant_id is None and sorted_keys and ":" in sorted_keys[0]:
+            parts = sorted_keys[0].split(":")
+            if len(parts) >= 2 and parts[1]:
+                eff_tenant_id = parts[1]
         with ExitStack() as stack:
             for key in sorted_keys:
                 stack.enter_context(self._entity_lock(key))
@@ -97,6 +103,7 @@ class PlatformService:
                 sorted_keys,
                 refresh_tables=refresh_tables,
                 row_locks=row_locks,
+                tenant_id=eff_tenant_id,
             ):
                 yield
 
@@ -125,6 +132,15 @@ class PlatformService:
                     continue
             out.append(row)
         return out
+
+    @staticmethod
+    def _in_tenant(row: Optional[CsvRow], ctx: Optional[RequestContext], *, allow_global: bool = False) -> Optional[CsvRow]:
+        if row is None or not ctx or not ctx.tenant_id:
+            return row
+        row_tid = row.get("tenant_id")
+        if not row_tid or row_tid == ctx.tenant_id or (allow_global and row_tid == "GLOBAL"):
+            return row
+        return None
 
     @staticmethod
     def _paginate(items: List[Any], page: int, limit: int) -> Dict[str, Any]:
@@ -421,7 +437,11 @@ class PlatformService:
         plant_id: Optional[str],
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
-        o = self.store.orders_by_id.get(order_id)
+        o = (
+            self.store.get_tenant_row("customer_orders", order_id, ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self.store.orders_by_id.get(order_id)
+        )
         if not o:
             raise HttpError(404, "ORDER_NOT_FOUND", f"Customer order {order_id} was not found.")
         if ctx:
@@ -433,9 +453,17 @@ class PlatformService:
                 f"Order {order_id} belongs to plant {o.get('plant_id')}, not {plant_id}.",
             )
 
-        customer = self.store.customers_by_id.get(o.get("customer_id", ""))
-        customer_terms = self.store.customer_terms_by_customer_id.get(o.get("customer_id", ""))
-        raw_items = self.store.order_items_by_order_id.get(order_id, [])
+        customer = (
+            self.store.get_tenant_row("customers", o.get("customer_id", ""), ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self._in_tenant(self.store.customers_by_id.get(o.get("customer_id", "")), ctx)
+        )
+        customer_terms = self._in_tenant(self.store.customer_terms_by_customer_id.get(o.get("customer_id", "")), ctx)
+        raw_items = [
+            it
+            for it in self.store.order_items_by_order_id.get(order_id, [])
+            if not ctx or not ctx.tenant_id or not it.get("tenant_id") or it.get("tenant_id") == ctx.tenant_id
+        ]
 
         items: List[Dict[str, Any]] = []
         for idx, it in enumerate(raw_items):
@@ -754,6 +782,15 @@ class PlatformService:
             "feasibilityPlans": feasibility_plans,
             "promiseChecks": promise_checks,
             "fulfilmentSchedules": fulfilment_schedules,
+            "fulfilmentProposals": [
+                p for p in (
+                    _safe_json_parse(c.get("new_value"))
+                    for c in self.store.order_changes_by_order_id.get(order_id, [])
+                    if c.get("tenant_id") == o.get("tenant_id")
+                    and c.get("change_type") == "partial_fulfilment_proposal"
+                )
+                if isinstance(p, dict)
+            ],
             "statusHistory": status_history,
             "orderChanges": self.store.order_changes_by_order_id.get(order_id, []),
             "workflows": workflows,
@@ -1032,8 +1069,14 @@ class PlatformService:
         for rfq in slice_rows:
             quotes = []
             for q in self.store.quotes_by_rfq_id.get(rfq["rfq_id"], []):
-                sup = self.store.suppliers_by_id.get(q.get("supplier_id", ""))
-                scores = self.store.scorecards_by_supplier_id.get(q.get("supplier_id", ""), [])
+                if ctx and ctx.tenant_id and q.get("tenant_id") and q.get("tenant_id") != ctx.tenant_id:
+                    continue
+                sup = self._in_tenant(self.store.suppliers_by_id.get(q.get("supplier_id", "")), ctx)
+                scores = [
+                    sc
+                    for sc in self.store.scorecards_by_supplier_id.get(q.get("supplier_id", ""), [])
+                    if not ctx or not ctx.tenant_id or not sc.get("tenant_id") or sc.get("tenant_id") == ctx.tenant_id
+                ]
                 latest_score = scores[-1] if scores else None
                 risk_tier = sup.get("risk_tier") if sup else ""
                 quotes.append(
@@ -1372,7 +1415,11 @@ class PlatformService:
         plant_id: Optional[str],
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
-        s = self.store.shipments_by_id.get(shipment_id)
+        s = (
+            self.store.get_tenant_row("shipments", shipment_id, ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self.store.shipments_by_id.get(shipment_id)
+        )
         if not s:
             raise HttpError(404, "SHIPMENT_NOT_FOUND", f"Shipment {shipment_id} not found.")
         if ctx:
@@ -1384,11 +1431,25 @@ class PlatformService:
                 f"Shipment {shipment_id} belongs to plant {s.get('plant_id')}",
             )
 
-        carrier = self.store.carriers_by_id.get(s.get("carrier_id", ""))
-        ewb = self.store.eway_by_shipment_id.get(s["shipment_id"])
-        pod = self.store.pod_by_shipment_id.get(s["shipment_id"])
-        tracking = self.store.tracking_by_shipment_id.get(s["shipment_id"], [])
-        pkgs = self.store.packages_by_shipment_id.get(s["shipment_id"], [])
+        carrier = (
+            self.store.get_tenant_row("carriers", s.get("carrier_id", ""), ctx.tenant_id, include_global=True)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self._in_tenant(self.store.carriers_by_id.get(s.get("carrier_id", "")), ctx, allow_global=True)
+        )
+        ewb = (
+            self.store.get_tenant_row("eway_bills", s["shipment_id"], ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self._in_tenant(self.store.eway_by_shipment_id.get(s["shipment_id"]), ctx)
+        ) or self._in_tenant(self.store.eway_by_shipment_id.get(s["shipment_id"]), ctx)
+        pod = self._in_tenant(self.store.pod_by_shipment_id.get(s["shipment_id"]), ctx)
+        tracking = [
+            ev for ev in self.store.tracking_by_shipment_id.get(s["shipment_id"], [])
+            if not ctx or not ctx.tenant_id or not ev.get("tenant_id") or ev.get("tenant_id") == ctx.tenant_id
+        ]
+        pkgs = [
+            pk for pk in self.store.packages_by_shipment_id.get(s["shipment_id"], [])
+            if not ctx or not ctx.tenant_id or not pk.get("tenant_id") or pk.get("tenant_id") == ctx.tenant_id
+        ]
 
         return {
             "id": s["shipment_id"],
@@ -1423,7 +1484,11 @@ class PlatformService:
         plant_id: Optional[str],
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
-        pod = self.store.pod_by_id.get(pod_id)
+        pod = (
+            self.store.get_tenant_row("proof_of_delivery", pod_id, ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self.store.pod_by_id.get(pod_id)
+        )
         if not pod:
             raise HttpError(404, "POD_NOT_FOUND", f"Proof of Delivery {pod_id} not found.")
         if ctx:
@@ -1434,7 +1499,11 @@ class PlatformService:
                 "PLANT_SCOPE_FORBIDDEN",
                 f"POD {pod_id} belongs to plant {pod.get('plant_id')}",
             )
-        shp = self.store.shipments_by_id.get(pod.get("shipment_id", ""))
+        shp = (
+            self.store.get_tenant_row("shipments", pod.get("shipment_id", ""), ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self._in_tenant(self.store.shipments_by_id.get(pod.get("shipment_id", "")), ctx)
+        )
         return {
             "podId": pod["pod_id"],
             "shipmentId": pod.get("shipment_id", ""),
@@ -1818,7 +1887,7 @@ class PlatformService:
         if code == "INR":
             return 1.0
         for c in self.store.get_table("currencies"):
-            if tenant_id and c.get("tenant_id") and c.get("tenant_id") != tenant_id:
+            if tenant_id and c.get("tenant_id") and c.get("tenant_id") not in (tenant_id, "GLOBAL"):
                 continue
             if str(c.get("currency_code") or "").strip().upper() == code:
                 rate = _num(c.get("rate_to_inr"), 0.0)
@@ -4377,7 +4446,11 @@ class PlatformService:
             refresh_tables=["approval_requests", "approval_steps", "doa_policies"],
             row_locks=[("approval_requests", approval_id)],
         ):
-            approval = self.store.approvals_by_id.get(approval_id)
+            approval = (
+            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self.store.approvals_by_id.get(approval_id)
+        )
             if not approval:
                 raise HttpError(404, "APPROVAL_NOT_FOUND", f"Approval request {approval_id} not found.")
             assert_entity_scope(ctx, approval, f"Approval {approval_id}")
@@ -4464,10 +4537,14 @@ class PlatformService:
                 "approval_steps",
                 "doa_policies",
                 "customer_orders",
+                "customer_order_items",
                 "order_status_history",
+                "order_changes",
+                "order_fulfilment_schedules",
+                "shipments",
+                "shipment_packages",
                 "transfer_proposals",
                 "purchase_orders",
-                "shipments",
                 "workflows",
                 "workflow_tasks",
                 "workflow_events",
@@ -4482,7 +4559,11 @@ class PlatformService:
         payload: Dict[str, Any],
         ctx: RequestContext,
     ) -> Dict[str, Any]:
-        approval = self.store.approvals_by_id.get(approval_id)
+        approval = (
+            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self.store.approvals_by_id.get(approval_id)
+        )
         if not approval:
             raise HttpError(404, "APPROVAL_NOT_FOUND", f"Approval request {approval_id} not found.")
         assert_entity_scope(ctx, approval, f"Approval {approval_id}")
@@ -4649,7 +4730,8 @@ class PlatformService:
             if is_final_approval:
                 if subj_type in ("order_promise", "discount_exception"):
                     ord_row = self.store.orders_by_id.get(subj_id)
-                    if ord_row:
+                    task_id_str = str(approval.get("task_id") or "")
+                    if ord_row and not task_id_str.startswith("FPR-"):
                         next_ord: CsvRow = {
                             **ord_row,
                             "status": "promised",
@@ -4658,6 +4740,81 @@ class PlatformService:
                         }
                         tx.upsert("customer_orders", next_ord, ord_row)
                         tx.bump_version(f"order:{ord_row['order_id']}")
+                        tx.on_after_commit(
+                            lambda: self.store.orders_by_id.__setitem__(
+                                ord_row["order_id"],
+                                self.store.get_live_row("customer_orders", ord_row["order_id"]) or next_ord,
+                            )
+                        )
+                    if task_id_str.startswith("FPR-"):
+                        chg_row = next(
+                            (
+                                c for c in self.store.order_changes_by_order_id.get(subj_id, [])
+                                if c.get("change_id") == task_id_str and c.get("tenant_id") == ctx.tenant_id
+                            ),
+                            None,
+                        )
+                        if chg_row:
+                            prop_data = _safe_json_parse(chg_row.get("new_value"))
+                            if isinstance(prop_data, dict) and prop_data.get("status") == "PENDING_APPROVAL":
+                                remaining_by_item = self._remaining_eligible_by_order_item(
+                                    subj_id, ctx.tenant_id, exclude_proposal_id=task_id_str
+                                )
+                                proposed_by_item: Dict[str, float] = {}
+                                for sp in prop_data.get("splits", []):
+                                    iid = str(sp.get("orderItemId") or "")
+                                    proposed_by_item[iid] = proposed_by_item.get(iid, 0.0) + _num(sp.get("quantity"))
+                                for iid, prop_qty in proposed_by_item.items():
+                                    rem_qty = remaining_by_item.get(iid, 0.0)
+                                    if prop_qty > rem_qty + 1e-6:
+                                        raise HttpError(
+                                            409,
+                                            "FULFILMENT_QUANTITY_EXCEEDED",
+                                            f"Proposal {task_id_str} quantity {self._qty_out(prop_qty)} for item {iid} exceeds remaining eligible quantity {self._qty_out(rem_qty)}.",
+                                        )
+                                next_prop = {
+                                    **prop_data,
+                                    "status": "APPROVED",
+                                    "approvedBy": ctx.user_id,
+                                    "approvedAt": now,
+                                }
+                                next_chg = {**chg_row, "new_value": json.dumps(next_prop), "updated_at": now}
+                                tx.upsert("order_changes", next_chg, chg_row)
+                                sched_seq = self._next_seq_number("order_fulfilment_schedules", "schedule_id", "SCH-")
+                                created_scheds: List[CsvRow] = []
+                                for idx, sp in enumerate(prop_data.get("splits", [])):
+                                    sid = f"SCH-{sched_seq + idx:06d}"
+                                    sc_row: CsvRow = {
+                                        "schedule_id": sid,
+                                        "order_item_id": str(sp.get("orderItemId") or ""),
+                                        "order_id": subj_id,
+                                        "shipment_id": "",
+                                        "planned_quantity": self._fmt_qty(_num(sp.get("quantity"))),
+                                        "requested_date": str(sp.get("requestedDate") or ""),
+                                        "approved_date": now[:10],
+                                        "status": "planned",
+                                        "tenant_id": ctx.tenant_id,
+                                        "plant_id": approval.get("plant_id", ""),
+                                        "created_at": now,
+                                        "updated_at": now,
+                                    }
+                                    tx.upsert("order_fulfilment_schedules", sc_row, None)
+                                    created_scheds.append(sc_row)
+
+                                def _after_prop() -> None:
+                                    live_c = self.store.get_live_row("order_changes", task_id_str) or next_chg
+                                    chg_list = self.store.order_changes_by_order_id.get(subj_id, [])
+                                    for i, ec in enumerate(chg_list):
+                                        if ec.get("change_id") == task_id_str:
+                                            chg_list[i] = live_c
+                                    for sc in created_scheds:
+                                        self.store.push_group(
+                                            self.store.fulfilment_schedules_by_order_id,
+                                            subj_id,
+                                            self.store.get_live_row("order_fulfilment_schedules", sc["schedule_id"]) or sc,
+                                        )
+
+                                tx.on_after_commit(_after_prop)
                 elif subj_type == "credit_hold":
                     ord_row = self.store.orders_by_id.get(subj_id)
                     if ord_row:
@@ -4709,7 +4866,38 @@ class PlatformService:
                             )
                         )
             elif decision == "REJECT":
-                if subj_type == "transfer_proposal":
+                if subj_type == "order_promise":
+                    task_id_str = str(approval.get("task_id") or "")
+                    if task_id_str.startswith("FPR-"):
+                        chg_row = next(
+                            (
+                                c for c in self.store.order_changes_by_order_id.get(subj_id, [])
+                                if c.get("change_id") == task_id_str and c.get("tenant_id") == ctx.tenant_id
+                            ),
+                            None,
+                        )
+                        if chg_row:
+                            prop_data = _safe_json_parse(chg_row.get("new_value"))
+                            if isinstance(prop_data, dict) and prop_data.get("status") == "PENDING_APPROVAL":
+                                next_prop = {
+                                    **prop_data,
+                                    "status": "REJECTED",
+                                    "rejectedBy": ctx.user_id,
+                                    "rejectedAt": now,
+                                    "rejectionReason": reason,
+                                }
+                                next_chg = {**chg_row, "new_value": json.dumps(next_prop), "updated_at": now}
+                                tx.upsert("order_changes", next_chg, chg_row)
+
+                                def _after_rej_prop() -> None:
+                                    live_c = self.store.get_live_row("order_changes", task_id_str) or next_chg
+                                    chg_list = self.store.order_changes_by_order_id.get(subj_id, [])
+                                    for i, ec in enumerate(chg_list):
+                                        if ec.get("change_id") == task_id_str:
+                                            chg_list[i] = live_c
+
+                                tx.on_after_commit(_after_rej_prop)
+                elif subj_type == "transfer_proposal":
                     tr_row = self.store.transfers_by_id.get(subj_id)
                     if tr_row:
                         next_tr = {**tr_row, "status": "rejected", "updated_at": now}
@@ -5044,47 +5232,63 @@ class PlatformService:
         reason: str,
         ctx: RequestContext,
     ) -> Dict[str, Any]:
-        ex = self.store.workflow_exceptions_by_id.get(exception_id)
-        if not ex:
-            raise HttpError(404, "EXCEPTION_NOT_FOUND", f"Exception {exception_id} not found.")
-        assert_entity_scope(ctx, ex, f"Exception {exception_id}")
-        if ex.get("status") == "resolved":
-            return {
-                "id": ex["exception_id"],
-                "status": ex["status"],
-                "resolvedBy": ex.get("resolved_by") or None,
-                "resolvedAt": ex.get("resolved_at") or None,
-                "recommendation": ex.get("recommendation", ""),
-            }
+        with self._distributed_lock(
+            [f"exception:{ctx.tenant_id}:{exception_id}"],
+            refresh_tables=["workflow_exceptions"],
+            row_locks=[("workflow_exceptions", exception_id)],
+        ):
+            ex = self.store.workflow_exceptions_by_id.get(exception_id)
+            if not ex:
+                raise HttpError(404, "EXCEPTION_NOT_FOUND", f"Exception {exception_id} not found.")
+            assert_entity_scope(ctx, ex, f"Exception {exception_id}")
+            if ex.get("status") == "resolved":
+                return {
+                    "id": ex["exception_id"],
+                    "status": ex["status"],
+                    "resolvedBy": ex.get("resolved_by") or None,
+                    "resolvedAt": ex.get("resolved_at") or None,
+                    "recommendation": ex.get("recommendation", ""),
+                }
 
-        now = self._now_str()
-        trimmed = reason.strip()
-        next_rec = f"{ex.get('recommendation', '')} [Resolution: {trimmed}]" if trimmed else ex.get("recommendation", "")
+            now = self._now_str()
+            trimmed = reason.strip()
+            next_rec = f"{ex.get('recommendation', '')} [Resolution: {trimmed}]" if trimmed else ex.get("recommendation", "")
 
-        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            next_row: CsvRow = {
-                **ex,
-                "status": "resolved",
-                "resolved_by": ctx.user_id,
-                "resolved_at": now,
-                "updated_at": now,
-                "recommendation": next_rec,
-            }
-            tx.upsert("workflow_exceptions", next_row, ex)
-            return {
-                "id": next_row["exception_id"],
-                "status": next_row["status"],
-                "resolvedBy": next_row["resolved_by"],
-                "resolvedAt": next_row["resolved_at"],
-                "recommendation": next_row["recommendation"],
-            }
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_row: CsvRow = {
+                    **ex,
+                    "status": "resolved",
+                    "resolved_by": ctx.user_id,
+                    "resolved_at": now,
+                    "updated_at": now,
+                    "recommendation": next_rec,
+                }
+                tx.upsert("workflow_exceptions", next_row, ex)
+                tx.on_after_commit(
+                    lambda: self.store.workflow_exceptions_by_id.__setitem__(
+                        exception_id,
+                        self.store.get_live_row("workflow_exceptions", exception_id) or next_row,
+                    )
+                )
+                return {
+                    "id": next_row["exception_id"],
+                    "status": next_row["status"],
+                    "resolvedBy": next_row["resolved_by"],
+                    "resolvedAt": next_row["resolved_at"],
+                    "recommendation": next_row["recommendation"],
+                }
 
-        return self.store.run_transaction(self._actor(ctx), "RESOLVE_EXCEPTION", _tx_fn)
+            return self.store.run_transaction(self._actor(ctx), "RESOLVE_EXCEPTION", _tx_fn)
 
     def retry_agent_task(self, task_id: str, ctx: RequestContext) -> Dict[str, Any]:
         tasks = self.store.get_table("workflow_tasks")
         task = next(
-            (t for t in tasks if t.get("task_id") == task_id or t.get("workflow_id") == task_id),
+            (
+                t
+                for t in tasks
+                if (t.get("task_id") == task_id or t.get("workflow_id") == task_id)
+                and (not t.get("tenant_id") or t.get("tenant_id") == ctx.tenant_id)
+            ),
             None,
         )
         if not task:
@@ -5169,7 +5373,12 @@ class PlatformService:
 
     def revoke_delegation(self, delegation_id: str, ctx: RequestContext) -> Dict[str, Any]:
         row = next(
-            (d for d in self.store.get_table("approval_delegations") if d.get("delegation_id") == delegation_id),
+            (
+                d
+                for d in self.store.get_table("approval_delegations")
+                if d.get("delegation_id") == delegation_id
+                and (not d.get("tenant_id") or d.get("tenant_id") == ctx.tenant_id)
+            ),
             None,
         )
         if not row:
@@ -5197,6 +5406,16 @@ class PlatformService:
             )
         plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
         assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        with self._distributed_lock(
+            [f"rfq-create:{ctx.tenant_id}:{plant_id}:{material_id}"],
+            refresh_tables=["rfqs", "rfq_suppliers", "supplier_quotes", "suppliers"],
+        ):
+            return self._create_rfq_locked(payload, plant_id, ctx)
+
+    def _create_rfq_locked(self, payload: Dict[str, Any], plant_id: str, ctx: RequestContext) -> Dict[str, Any]:
+        material_id = payload.get("materialId")
+        quantity = payload.get("quantity")
+        deadline = payload.get("deadline")
         now = self._now_str()
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
@@ -5441,7 +5660,11 @@ class PlatformService:
             return self._approve_purchase_order_locked(po_id, ctx)
 
     def _approve_purchase_order_locked(self, po_id: str, ctx: RequestContext) -> Dict[str, Any]:
-        po = self.store.po_by_id.get(po_id)
+        po = (
+            self.store.get_tenant_row("purchase_orders", po_id, ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self.store.po_by_id.get(po_id)
+        )
         if not po:
             raise HttpError(404, "PO_NOT_FOUND", f"Purchase Order {po_id} not found.")
         assert_entity_scope(ctx, po, f"Purchase Order {po_id}")
@@ -5454,7 +5677,11 @@ class PlatformService:
                 "alreadyApproved": True,
             }
 
-        apr = self.store.approvals_by_id.get(po.get("approval_id", ""))
+        apr = (
+            self.store.get_tenant_row("approval_requests", po.get("approval_id", ""), ctx.tenant_id)
+            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+            else self._in_tenant(self.store.approvals_by_id.get(po.get("approval_id", "")), ctx)
+        )
         if not apr:
             candidates = [
                 a for a in self.store.approvals_by_subject_id.get(po_id, [])
@@ -5558,7 +5785,11 @@ class PlatformService:
             if replayed is not None:
                 return replayed
 
-            existing_po = self.store.po_by_id.get(po_id_str)
+            existing_po = (
+                self.store.get_tenant_row("purchase_orders", po_id_str, ctx.tenant_id)
+                if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
+                else self.store.po_by_id.get(po_id_str)
+            )
             if not existing_po:
                 raise HttpError(404, "PO_NOT_FOUND", f"Purchase Order {po_id_str} not found.")
             assert_entity_scope(ctx, existing_po, f"Purchase Order {po_id_str}")
@@ -5577,7 +5808,11 @@ class PlatformService:
                     f"Purchase Order {po_id_str} belongs to plant {existing_po.get('plant_id')}, not {plant_id}.",
                 )
 
-            po_lines = self.store.po_lines_by_po_id.get(po_id_str, [])
+            po_lines = [
+                pl
+                for pl in self.store.po_lines_by_po_id.get(po_id_str, [])
+                if not pl.get("tenant_id") or pl.get("tenant_id") == ctx.tenant_id
+            ]
             if not po_lines:
                 raise HttpError(400, "PO_LINE_NOT_FOUND", f"Purchase Order {po_id_str} has no PO lines.")
 
@@ -5605,7 +5840,12 @@ class PlatformService:
 
             po_line_id = str(po_line["po_line_id"])
             material_id = str(po_line.get("material_id") or "")
-            if not material_id or material_id not in self.store.materials_by_id:
+            mat_row = (
+                self.store.get_tenant_row("materials", material_id, ctx.tenant_id, include_global=True)
+                if material_id and hasattr(self.store, "get_tenant_row")
+                else self.store.materials_by_id.get(material_id)
+            )
+            if not material_id or not mat_row:
                 raise HttpError(400, "INVALID_MATERIAL", f"Material {material_id or 'UNKNOWN'} does not exist.")
 
             ordered_qty = _num(po_line.get("quantity"))
@@ -6557,6 +6797,371 @@ class PlatformService:
             "remainingToShipQty": round(remaining_to_ship_qty, 4),
         }
 
+    def _remaining_eligible_by_order_item(
+        self,
+        order_id: str,
+        tenant_id: str,
+        *,
+        exclude_proposal_id: Optional[str] = None,
+    ) -> Dict[str, float]:
+        already_by_item: Dict[str, float] = {}
+        for shp in self.store.shipments_by_order_id.get(order_id, []):
+            if shp.get("tenant_id") != tenant_id:
+                continue
+            if str(shp.get("status") or "").strip().lower() in {"cancelled", "rejected", "failed_delivery"}:
+                continue
+            for pkg in self.store.packages_by_shipment_id.get(shp["shipment_id"], []):
+                iid = str(pkg.get("order_item_id") or "")
+                if iid:
+                    already_by_item[iid] = already_by_item.get(iid, 0.0) + _num(pkg.get("quantity"))
+
+        pending_prop_by_item: Dict[str, float] = {}
+        for chg in self.store.order_changes_by_order_id.get(order_id, []):
+            if chg.get("tenant_id") != tenant_id or chg.get("change_type") != "partial_fulfilment_proposal":
+                continue
+            if exclude_proposal_id and chg.get("change_id") == exclude_proposal_id:
+                continue
+            p_obj = _safe_json_parse(chg.get("new_value"))
+            if not isinstance(p_obj, dict):
+                continue
+            if str(p_obj.get("status") or "") in {"PENDING_CUSTOMER_ACCEPTANCE", "PENDING_APPROVAL"}:
+                for sp in p_obj.get("splits", []):
+                    iid = str(sp.get("orderItemId") or "")
+                    if iid:
+                        pending_prop_by_item[iid] = pending_prop_by_item.get(iid, 0.0) + _num(sp.get("quantity"))
+
+        remaining: Dict[str, float] = {}
+        for it in self.store.order_items_by_order_id.get(order_id, []):
+            if it.get("tenant_id") != tenant_id:
+                continue
+            iid = it["item_id"]
+            remaining[iid] = max(
+                0.0,
+                _num(it.get("quantity")) - already_by_item.get(iid, 0.0) - pending_prop_by_item.get(iid, 0.0),
+            )
+        return remaining
+
+    def create_fulfilment_proposal(
+        self,
+        order_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        splits_raw = payload.get("splits") if payload.get("splits") is not None else payload.get("lines")
+        if not isinstance(splits_raw, list) or not splits_raw:
+            raise HttpError(400, "INVALID_FULFILMENT_PROPOSAL", "splits (or lines) must be a non-empty list.")
+        rationale = str(payload.get("rationale") or payload.get("reason") or "").strip()
+
+        request_hash = json.dumps(
+            {"orderId": order_id, "splits": splits_raw, "rationale": rationale},
+            sort_keys=True,
+        )
+        operation = "POST:/orders/fulfilment-proposals"
+        replayed = self._lookup_idempotent_replay(ctx, operation, order_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        with self._distributed_lock(
+            [f"order:{ctx.tenant_id}:{order_id}"],
+            refresh_tables=[
+                "customer_orders",
+                "customer_order_items",
+                "shipments",
+                "shipment_packages",
+                "order_fulfilment_schedules",
+                "order_changes",
+                "workflows",
+            ],
+            row_locks=[("customer_orders", order_id)],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, order_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            order_row = self.store.orders_by_id.get(order_id)
+            if not order_row:
+                raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
+            assert_entity_scope(ctx, order_row, f"Order {order_id}")
+
+            order_status = str(order_row.get("status") or "").strip().lower()
+            if order_status in {"cancelled", "declined", "delivered"}:
+                raise HttpError(
+                    409,
+                    "ORDER_NOT_ELIGIBLE_FOR_PROPOSAL",
+                    f"Order {order_id} in status '{order_status}' cannot accept fulfilment proposals.",
+                )
+
+            order_items = {
+                it["item_id"]: it
+                for it in self.store.order_items_by_order_id.get(order_id, [])
+                if it.get("tenant_id") == ctx.tenant_id
+            }
+            remaining_by_item = self._remaining_eligible_by_order_item(order_id, ctx.tenant_id)
+
+            parsed_splits: List[Dict[str, Any]] = []
+            proposed_by_item: Dict[str, float] = {}
+            for sp in splits_raw:
+                if not isinstance(sp, dict):
+                    raise HttpError(400, "INVALID_FULFILMENT_PROPOSAL", "Each split entry must be an object.")
+                item_id = str(sp.get("orderItemId") or "").strip()
+                item_row = order_items.get(item_id)
+                if not item_row:
+                    raise HttpError(
+                        400,
+                        "INVALID_ORDER_ITEM",
+                        f"Order item '{item_id}' does not belong to order {order_id}.",
+                    )
+                qty = self._parse_positive_num(sp.get("quantity"), "split quantity")
+                req_date = str(sp.get("requestedDate") or item_row.get("requested_date") or order_row.get("requested_date") or "").strip()
+                proposed_by_item[item_id] = proposed_by_item.get(item_id, 0.0) + qty
+                parsed_splits.append(
+                    {
+                        "orderItemId": item_id,
+                        "productId": item_row.get("product_id", ""),
+                        "quantity": qty,
+                        "requestedDate": req_date,
+                        "notes": str(sp.get("notes") or "").strip(),
+                    }
+                )
+
+            for item_id, prop_qty in proposed_by_item.items():
+                rem_qty = remaining_by_item.get(item_id, 0.0)
+                if prop_qty > rem_qty + 1e-6:
+                    raise HttpError(
+                        409,
+                        "FULFILMENT_QUANTITY_EXCEEDED",
+                        f"Proposed quantity {self._qty_out(prop_qty)} for item {item_id} exceeds remaining eligible quantity {self._qty_out(rem_qty)}.",
+                    )
+
+            now = self._now_str()
+            workflows = self.store.workflows_by_order_id.get(order_id, [])
+            wf_id = workflows[0]["workflow_id"] if workflows else ""
+            summary = self._recompute_order_fulfilment_summary(order_id, ctx.tenant_id)
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                proposal_id = f"FPR-{self._next_seq_number('order_changes', 'change_id', 'FPR-'):06d}"
+                proposal_obj: Dict[str, Any] = {
+                    "proposalId": proposal_id,
+                    "orderId": order_id,
+                    "status": "PENDING_CUSTOMER_ACCEPTANCE",
+                    "splits": parsed_splits,
+                    "totalProposedQty": round(sum(proposed_by_item.values()), 4),
+                    "rationale": rationale,
+                    "createdBy": ctx.user_id,
+                    "createdAt": now,
+                    "acceptance": None,
+                    "approvalId": None,
+                }
+                chg_row: CsvRow = {
+                    "change_id": proposal_id,
+                    "order_id": order_id,
+                    "workflow_id": wf_id,
+                    "change_type": "partial_fulfilment_proposal",
+                    "old_value": json.dumps(summary),
+                    "new_value": json.dumps(proposal_obj),
+                    "requested_by": ctx.user_id,
+                    "changed_at": now,
+                    "triggers_rerun": "False",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": order_row.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("order_changes", chg_row, None)
+                tx.on_after_commit(
+                    lambda: self.store.push_group(
+                        self.store.order_changes_by_order_id,
+                        order_id,
+                        self.store.get_live_row("order_changes", proposal_id) or chg_row,
+                    )
+                )
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=order_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=proposal_obj,
+                    )
+                return proposal_obj
+
+            return self.store.run_transaction(self._actor(ctx), "CREATE_FULFILMENT_PROPOSAL", _tx_fn)
+
+    def record_fulfilment_customer_acceptance(
+        self,
+        order_id: str,
+        proposal_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        accepted_by = str(payload.get("acceptedBy") or "").strip()
+        if not accepted_by:
+            raise HttpError(400, "MISSING_ACCEPTANCE_ACTOR", "acceptedBy is required to record customer acceptance.")
+        decision = str(payload.get("decision") or "ACCEPTED").strip().upper()
+        if decision not in {"ACCEPTED", "REJECTED"}:
+            raise HttpError(400, "INVALID_ACCEPTANCE_DECISION", "decision must be ACCEPTED or REJECTED.")
+        accepted_at = str(payload.get("acceptedAt") or "").strip() or self._now_str()
+        evidence_refs = payload.get("evidenceRefs") if isinstance(payload.get("evidenceRefs"), list) else []
+        notes = str(payload.get("notes") or "").strip()
+
+        request_hash = json.dumps(
+            {
+                "orderId": order_id,
+                "proposalId": proposal_id,
+                "acceptedBy": accepted_by,
+                "decision": decision,
+                "evidenceRefs": evidence_refs,
+                "notes": notes,
+            },
+            sort_keys=True,
+        )
+        operation = "POST:/orders/fulfilment-proposals/customer-acceptance"
+        replayed = self._lookup_idempotent_replay(ctx, operation, f"{order_id}:{proposal_id}", idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        with self._distributed_lock(
+            [f"order:{ctx.tenant_id}:{order_id}"],
+            refresh_tables=[
+                "customer_orders",
+                "customer_order_items",
+                "shipments",
+                "shipment_packages",
+                "order_fulfilment_schedules",
+                "order_changes",
+                "approval_requests",
+                "approval_steps",
+                "doa_policies",
+            ],
+            row_locks=[("customer_orders", order_id)],
+        ):
+            replayed = self._lookup_idempotent_replay(
+                ctx, operation, f"{order_id}:{proposal_id}", idempotency_key, request_hash
+            )
+            if replayed is not None:
+                return replayed
+
+            order_row = self.store.orders_by_id.get(order_id)
+            if not order_row:
+                raise HttpError(404, "ORDER_NOT_FOUND", f"Order {order_id} not found.")
+            assert_entity_scope(ctx, order_row, f"Order {order_id}")
+
+            chg_row = next(
+                (
+                    c for c in self.store.order_changes_by_order_id.get(order_id, [])
+                    if c.get("change_id") == proposal_id
+                    and c.get("tenant_id") == ctx.tenant_id
+                    and c.get("change_type") == "partial_fulfilment_proposal"
+                ),
+                None,
+            )
+            if not chg_row:
+                raise HttpError(404, "PROPOSAL_NOT_FOUND", f"Fulfilment proposal {proposal_id} not found for order {order_id}.")
+
+            prop_obj = _safe_json_parse(chg_row.get("new_value"))
+            if not isinstance(prop_obj, dict):
+                raise HttpError(500, "INVALID_PROPOSAL_RECORD", "Stored proposal record is malformed.")
+
+            cur_status = str(prop_obj.get("status") or "")
+            if cur_status != "PENDING_CUSTOMER_ACCEPTANCE":
+                raise HttpError(
+                    409,
+                    "PROPOSAL_ALREADY_DECIDED",
+                    f"Fulfilment proposal {proposal_id} is already in status '{cur_status}'.",
+                )
+
+            if decision == "ACCEPTED":
+                remaining_by_item = self._remaining_eligible_by_order_item(
+                    order_id, ctx.tenant_id, exclude_proposal_id=proposal_id
+                )
+                proposed_by_item: Dict[str, float] = {}
+                for sp in prop_obj.get("splits", []):
+                    iid = str(sp.get("orderItemId") or "")
+                    proposed_by_item[iid] = proposed_by_item.get(iid, 0.0) + _num(sp.get("quantity"))
+                for iid, prop_qty in proposed_by_item.items():
+                    rem_qty = remaining_by_item.get(iid, 0.0)
+                    if prop_qty > rem_qty + 1e-6:
+                        raise HttpError(
+                            409,
+                            "FULFILMENT_QUANTITY_EXCEEDED",
+                            f"Accepted quantity {self._qty_out(prop_qty)} for item {iid} exceeds remaining eligible quantity {self._qty_out(rem_qty)}.",
+                        )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                approval_id: Optional[str] = None
+                next_status = "CUSTOMER_REJECTED"
+                apr_row: Optional[CsvRow] = None
+                step_rows: List[CsvRow] = []
+
+                if decision == "ACCEPTED":
+                    next_status = "PENDING_APPROVAL"
+                    apr_row, step_rows = self._stage_centralized_approval(
+                        tx,
+                        subject_type="order_promise",
+                        subject_id=order_id,
+                        amount=_num(order_row.get("total_amount")),
+                        plant_id=order_row.get("plant_id", ""),
+                        ctx=ctx,
+                        task_id=proposal_id,
+                        now=now,
+                    )
+                    approval_id = apr_row["approval_id"]
+
+                acceptance_record = {
+                    "acceptedBy": accepted_by,
+                    "acceptedAt": accepted_at,
+                    "decision": decision,
+                    "evidenceRefs": evidence_refs,
+                    "notes": notes,
+                    "recordedBy": ctx.user_id,
+                    "recordedAt": now,
+                }
+                next_prop = {
+                    **prop_obj,
+                    "status": next_status,
+                    "acceptance": acceptance_record,
+                    "approvalId": approval_id,
+                }
+                next_chg: CsvRow = {
+                    **chg_row,
+                    "new_value": json.dumps(next_prop),
+                    "updated_at": now,
+                }
+                tx.upsert("order_changes", next_chg, chg_row)
+
+                def _after() -> None:
+                    live_chg = self.store.get_live_row("order_changes", proposal_id) or next_chg
+                    chg_list = self.store.order_changes_by_order_id.get(order_id, [])
+                    for idx, ec in enumerate(chg_list):
+                        if ec.get("change_id") == proposal_id:
+                            chg_list[idx] = live_chg
+                    if apr_row is not None:
+                        aid = apr_row["approval_id"]
+                        live_apr = self.store.get_live_row("approval_requests", aid) or apr_row
+                        self.store.approvals_by_id[aid] = live_apr
+                        self.store.push_group(self.store.approvals_by_subject_id, order_id, live_apr)
+                        self.store.approval_steps_by_approval_id[aid] = step_rows
+
+                tx.on_after_commit(_after)
+
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{order_id}:{proposal_id}",
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=next_prop,
+                    )
+                return next_prop
+
+            return self.store.run_transaction(self._actor(ctx), "RECORD_FULFILMENT_ACCEPTANCE", _tx_fn)
+
     def mark_delivery_failed(
         self,
         shipment_id: str,
@@ -7027,7 +7632,12 @@ class PlatformService:
             return replayed
 
         doc = next(
-            (d for d in self.store.get_table("trade_documents") if d.get("document_id") == document_id),
+            (
+                d
+                for d in self.store.get_table("trade_documents")
+                if d.get("document_id") == document_id
+                and (not d.get("tenant_id") or d.get("tenant_id") == ctx.tenant_id)
+            ),
             None,
         )
         if not doc:
@@ -7254,6 +7864,16 @@ class PlatformService:
             raise HttpError(400, "INVALID_USER", "name, email, and role are required.")
         plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
         assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        with self._distributed_lock(
+            [f"admin-user-create:{ctx.tenant_id}"],
+            refresh_tables=["users_and_roles", "user_plants"],
+        ):
+            return self._invite_user_locked(payload, plant_id, ctx)
+
+    def _invite_user_locked(self, payload: Dict[str, Any], plant_id: str, ctx: RequestContext) -> CsvRow:
+        name = payload.get("name")
+        email = payload.get("email")
+        role = payload.get("role")
         now = self._now_str()
 
         def _tx_fn(tx: StoreTransaction) -> CsvRow:
@@ -7295,23 +7915,34 @@ class PlatformService:
         return self.store.run_transaction(self._actor(ctx), "INVITE_USER", _tx_fn)
 
     def assign_user_role(self, user_id: str, role: str, ctx: RequestContext) -> CsvRow:
-        user = self.store.users_by_id.get(user_id)
-        if not user:
-            raise HttpError(404, "USER_NOT_FOUND", f"User {user_id} not found.")
-        user_plants = self.store.get_user_plants(user_id, user.get("tenant_id", ""))
-        primary_plant = user.get("plant_id") or (user_plants[0] if user_plants else None)
-        assert_entity_scope(
-            ctx,
-            {"tenant_id": user.get("tenant_id"), "plant_id": primary_plant},
-            f"User {user_id}",
-        )
+        with self._distributed_lock(
+            [f"admin-user:{ctx.tenant_id}:{user_id}"],
+            refresh_tables=["users_and_roles", "user_plants"],
+            row_locks=[("users_and_roles", user_id)],
+        ):
+            user = self.store.users_by_id.get(user_id)
+            if not user:
+                raise HttpError(404, "USER_NOT_FOUND", f"User {user_id} not found.")
+            user_plants = self.store.get_user_plants(user_id, user.get("tenant_id", ""))
+            primary_plant = user.get("plant_id") or (user_plants[0] if user_plants else None)
+            assert_entity_scope(
+                ctx,
+                {"tenant_id": user.get("tenant_id"), "plant_id": primary_plant},
+                f"User {user_id}",
+            )
 
-        def _tx_fn(tx: StoreTransaction) -> CsvRow:
-            next_user: CsvRow = {**user, "role": role, "updated_at": self._now_str()}
-            tx.upsert("users_and_roles", next_user, user)
-            return next_user
+            def _tx_fn(tx: StoreTransaction) -> CsvRow:
+                next_user: CsvRow = {**user, "role": role, "updated_at": self._now_str()}
+                tx.upsert("users_and_roles", next_user, user)
+                tx.on_after_commit(
+                    lambda: self.store.users_by_id.__setitem__(
+                        user_id,
+                        self.store.get_live_row("users_and_roles", user_id) or next_user,
+                    )
+                )
+                return next_user
 
-        return self.store.run_transaction(self._actor(ctx), "ASSIGN_USER_ROLE", _tx_fn)
+            return self.store.run_transaction(self._actor(ctx), "ASSIGN_USER_ROLE", _tx_fn)
 
     def update_policy_rule(
         self,
@@ -7319,33 +7950,43 @@ class PlatformService:
         patch: Dict[str, Any],
         ctx: RequestContext,
     ) -> CsvRow:
-        rule = next(
-            (r for r in self.store.get_table("policy_rules") if r.get("rule_id") == rule_id),
-            None,
-        )
-        if not rule:
-            raise HttpError(404, "POLICY_NOT_FOUND", f"Policy rule {rule_id} not found.")
-        assert_entity_scope(ctx, rule, f"Policy {rule_id}")
-
-        def _tx_fn(tx: StoreTransaction) -> CsvRow:
-            active_val = (
-                ("True" if patch["active"] else "False")
-                if "active" in patch and patch["active"] is not None
-                else rule.get("active", "True")
+        with self._distributed_lock(
+            [f"admin-policy:{ctx.tenant_id}:{rule_id}"],
+            refresh_tables=["policy_rules"],
+            row_locks=[("policy_rules", rule_id)],
+        ):
+            rule = next(
+                (
+                    r
+                    for r in self.store.get_table("policy_rules")
+                    if r.get("rule_id") == rule_id
+                    and (not r.get("tenant_id") or r.get("tenant_id") == ctx.tenant_id)
+                ),
+                None,
             )
-            limit_val = (
-                str(patch["limitAmount"])
-                if "limitAmount" in patch and patch["limitAmount"] is not None
-                else rule.get("limit_amount", "")
-            )
-            next_rule: CsvRow = {
-                **rule,
-                "active": active_val,
-                "limit_amount": limit_val,
-                "updated_at": self._now_str(),
-            }
-            tx.upsert("policy_rules", next_rule, rule)
-            return next_rule
+            if not rule:
+                raise HttpError(404, "POLICY_NOT_FOUND", f"Policy rule {rule_id} not found.")
+            assert_entity_scope(ctx, rule, f"Policy {rule_id}")
 
-        return self.store.run_transaction(self._actor(ctx), "UPDATE_POLICY_RULE", _tx_fn)
+            def _tx_fn(tx: StoreTransaction) -> CsvRow:
+                active_val = (
+                    ("True" if patch["active"] else "False")
+                    if "active" in patch and patch["active"] is not None
+                    else rule.get("active", "True")
+                )
+                limit_val = (
+                    str(patch["limitAmount"])
+                    if "limitAmount" in patch and patch["limitAmount"] is not None
+                    else rule.get("limit_amount", "")
+                )
+                next_rule: CsvRow = {
+                    **rule,
+                    "active": active_val,
+                    "limit_amount": limit_val,
+                    "updated_at": self._now_str(),
+                }
+                tx.upsert("policy_rules", next_rule, rule)
+                return next_rule
+
+            return self.store.run_transaction(self._actor(ctx), "UPDATE_POLICY_RULE", _tx_fn)
 
