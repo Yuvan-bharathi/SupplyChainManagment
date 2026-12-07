@@ -20,10 +20,18 @@ import { ExceptionsView } from '@/domain/exceptions/ExceptionsView';
 import { InboundView } from '@/domain/inbound/InboundView';
 import { LogisticsView } from '@/domain/logistics/LogisticsView';
 import { AgentOpsView } from '@/domain/agent-ops/AgentOpsView';
+
+// The agent flow demo is self-contained and fairly large, so it loads as its own chunk.
+const AgentFlowView = React.lazy(() =>
+  import('@/domain/agent-flow/AgentFlowView').then((m) => ({ default: m.AgentFlowView })),
+);
 import { AnalyticsView } from '@/domain/analytics/AnalyticsView';
 import { AuditView } from '@/domain/audit/AuditView';
 import { SuppliersView } from '@/domain/suppliers/SuppliersView';
 import { ProductionView } from '@/domain/production/ProductionView';
+import { ReturnsView } from '@/domain/returns/ReturnsView';
+import { ReturnDetailView } from '@/domain/returns/ReturnDetailView';
+import { DebitNotesView } from '@/domain/returns/DebitNotesView';
 import { AdminView } from '@/domain/admin/AdminView';
 import { WorkspaceProfileView } from '@/domain/workspaces/WorkspaceProfileView';
 
@@ -171,6 +179,13 @@ export const AppRoutes: React.FC = () => {
     case '/app/agent-operations/integrations':
       return <AgentOpsView initialTab="integrations" />;
 
+    case '/app/agent-flow':
+      return (
+        <React.Suspense fallback={<GearLoader label="Loading agent flow..." />}>
+          <AgentFlowView />
+        </React.Suspense>
+      );
+
     case '/app/analytics':
       return <AnalyticsView />;
 
@@ -188,6 +203,15 @@ export const AppRoutes: React.FC = () => {
     case '/app/production':
     case '/app/production/readiness':
       return <ProductionView />;
+
+    case '/app/returns':
+      return <ReturnsView />;
+
+    case '/app/returns/:rmaId':
+      return <ReturnDetailView rmaId={params.rmaId} />;
+
+    case '/app/debit-notes':
+      return <DebitNotesView />;
 
     case '/app/admin':
     case '/app/admin/tenants':

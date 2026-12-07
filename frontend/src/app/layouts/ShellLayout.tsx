@@ -17,6 +17,9 @@ import {
   Settings,
   Lock,
   AlertTriangle,
+  Workflow,
+  RotateCcw,
+  FileText,
 } from 'lucide-react';
 
 interface ShellLayoutProps {
@@ -96,6 +99,18 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           icon: <Users2 className="w-4 h-4" />,
           permission: 'supplier.view',
         },
+        {
+          label: 'Returns & RMA',
+          route: '/app/returns',
+          icon: <RotateCcw className="w-4 h-4" />,
+          permission: 'rma.view',
+        },
+        {
+          label: 'Debit Notes',
+          route: '/app/debit-notes',
+          icon: <FileText className="w-4 h-4" />,
+          permission: 'debit_note.view',
+        },
       ],
     },
     {
@@ -106,6 +121,12 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           route: '/app/agent-operations',
           icon: <Activity className="w-4 h-4" />,
           permission: 'agent_run.view',
+        },
+        {
+          label: 'Agent Flow Demo',
+          route: '/app/agent-flow',
+          icon: <Workflow className="w-4 h-4" />,
+          permission: 'platform.dashboard.view',
         },
         {
           label: 'Audit & Telemetry',

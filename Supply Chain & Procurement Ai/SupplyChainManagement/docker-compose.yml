@@ -1,0 +1,43 @@
+# Local / single-host deployment. All roles share one image built from ./Dockerfile.
+# Apply migrations (incl. 050) before starting: see README "Database migrations".
+x-app: &app
+  build:
+    context: .
+    args:
+      WITH_OCR: "true"
+  image: scm-agent-backend:local
+  env_file:
+    - .env
+  restart: unless-stopped
+
+services:
+  inventory-api:
+    <<: *app
+    ports:
+      - "8000:8000"
+
+  order-orchestrator:
+    <<: *app
+    command: ["python", "-m", "src.main", "orchestrate"]
+    healthcheck:
+      disable: true
+    depends_on:
+      - inventory-api
+
+  inventory-scheduler:
+    <<: *app
+    command: ["python", "-m", "src.main"]
+    environment:
+      AGENT_JOBS_IN_POLLER: "false"   # agent jobs run in the dedicated `agent-workers` service
+    healthcheck:
+      disable: true
+    depends_on:
+      - order-orchestrator
+
+  agent-workers:
+    <<: *app
+    command: ["python", "-m", "src.main", "workers"]
+    healthcheck:
+      disable: true
+    depends_on:
+      - inventory-api

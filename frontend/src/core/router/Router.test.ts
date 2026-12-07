@@ -2,21 +2,21 @@ import { describe, it, expect } from 'vitest';
 import { CANONICAL_ROUTES, matchPath, findCanonicalRoute } from './registry';
 
 describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
-  it('accounts for all 80 canonical platform routes', () => {
-    expect(CANONICAL_ROUTES).toHaveLength(80);
+  it('accounts for all 84 canonical platform routes', () => {
+    expect(CANONICAL_ROUTES).toHaveLength(84);
   });
 
-  it('correctly partitions routes into R (32), S (30), and D (18) tiers', () => {
+  it('correctly partitions routes into R (35), S (31), and D (18) tiers', () => {
     const rCount = CANONICAL_ROUTES.filter((r) => r.classification === 'R').length;
     const sCount = CANONICAL_ROUTES.filter((r) => r.classification === 'S').length;
     const dCount = CANONICAL_ROUTES.filter((r) => r.classification === 'D').length;
 
-    expect(rCount).toBe(32);
-    expect(sCount).toBe(30);
+    expect(rCount).toBe(35);
+    expect(sCount).toBe(31);
     expect(dCount).toBe(18);
   });
 
-  it('verifies that permittedRoles across all 80 routes resolve strictly to canonical 16 roles', () => {
+  it('verifies that permittedRoles across all 81 routes resolve strictly to canonical 16 roles', () => {
     const CANONICAL_16_ROLES = [
       'Platform Administrator',
       'Supply Chain Manager',
@@ -58,7 +58,7 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
     const deferredCount = CANONICAL_ROUTES.filter((r) => r.status === 'DEFERRED').length;
 
     expect(functionalCount).toBe(2); // /app/inventory + /app/orders/:orderId
-    expect(screenCount).toBe(23); // Auth (4) + Core domain views + Order drilldown tabs + Suppliers + Production + Admin (19)
+    expect(screenCount).toBe(27); // Auth (4) + Core domain views + Order drilldown tabs + Suppliers + Production + Admin + Agent flow demo + Returns/Debit Notes (23)
     expect(deferredCount).toBe(18); // 18 Tier-D routes
   });
 

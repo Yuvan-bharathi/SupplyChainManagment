@@ -78,7 +78,11 @@ class StoreTransaction:
         if before_row is not None:
             existing_row = before_row
         elif use_live_lookup:
-            existing_row = self._store._row_ref_by_key.get(key)
+            row_tid = str(cloned_next.get("tenant_id") or "").strip()
+            if row_tid and hasattr(self._store, "_tenant_row_ref_by_key"):
+                existing_row = self._store._tenant_row_ref_by_key.get(f"{row_tid}:{table_name}:{pk_id}")
+            else:
+                existing_row = self._store._row_ref_by_key.get(key)
         else:
             existing_row = None
 
@@ -283,10 +287,22 @@ class RelationalDataStore:
         self.pod_by_shipment_id: Dict[str, CsvRow] = {}
         self.pod_by_id: Dict[str, CsvRow] = {}
 
+        # Returns / RMA & Debit Notes indexes
+        self.rmas_by_id: Dict[str, CsvRow] = {}
+        self.return_items_by_rma_id: Dict[str, List[CsvRow]] = {}
+        self.debit_notes_by_id: Dict[str, CsvRow] = {}
+        self.debit_notes_by_rma_id: Dict[str, List[CsvRow]] = {}
+        self.debit_note_adjustments_by_dn_id: Dict[str, List[CsvRow]] = {}
+
         # Concurrency versions & scoped idempotency
         self.versions: Dict[str, int] = {}
         self.idempotency_store: Dict[str, ScopedIdempotencyRecord] = {}
         self.load_duration_ms: int = 0
+        self._loaded_tenants: set[str] = set()
+        self._loaded_tenant_tables: Dict[str, set[str]] = {}
+        self._loaded_order_details: Dict[str, set[str]] = {}
+        self._loaded_users: set[str] = set()
+        self._tenant_row_ref_by_key: Dict[str, CsvRow] = {}
 
     @staticmethod
     def push_group(target_map: Dict[str, List[CsvRow]], key: str, row: CsvRow) -> None:
@@ -348,14 +364,45 @@ class RelationalDataStore:
                     )
                 )
 
+            ext_schemas = {
+                "return_authorizations": ("rma_id", ["rma_id", "return_type", "order_id", "shipment_id", "po_id", "grn_id", "customer_id", "supplier_id", "reason_code", "reason_notes", "status", "requested_by", "authorized_by", "tenant_id", "plant_id", "created_at", "updated_at"]),
+                "return_items": ("return_item_id", ["return_item_id", "rma_id", "order_item_id", "po_line_id", "grn_line_id", "product_id", "material_id", "lot_id", "requested_qty", "received_qty", "unit_price", "currency_code", "disposition", "qc_inspection_id", "dispatch_ref", "dispatched_at", "tenant_id", "plant_id", "created_at", "updated_at"]),
+                "debit_notes": ("debit_note_id", ["debit_note_id", "rma_id", "po_id", "grn_id", "supplier_id", "currency_code", "subtotal_amount", "tax_amount", "tax_breakdown_json", "freight_amount", "deductions_amount", "total_amount", "approval_id", "finance_request_id", "finance_handoff_ref", "status", "issued_at", "settled_at", "tenant_id", "plant_id", "created_at", "updated_at"]),
+                "debit_note_adjustments": ("adjustment_id", ["adjustment_id", "debit_note_id", "adjustment_type", "description", "rate_pct", "amount", "tenant_id", "plant_id", "created_at", "updated_at"]),
+            }
+            existing_names = {p.table_name for p in seed_payload}
+            for tbl_name, (pk_col_name, cols_list) in ext_schemas.items():
+                if tbl_name not in existing_names:
+                    self._pk_columns[tbl_name] = pk_col_name
+                    seed_payload.append(
+                        SeedTablePayload(
+                            table_name=tbl_name,
+                            pk_column=pk_col_name,
+                            columns=cols_list,
+                            rows=[],
+                        )
+                    )
+
             self.persistence.seed_initial_dataset(seed_payload, initial_versions)
 
         loaded = self.persistence.load_all_state()
         self.tables = loaded.tables
         self.table_meta = loaded.table_meta
         self._pk_columns = loaded.pk_columns
+        for tbl_name, pk_col_name in (
+            ("return_authorizations", "rma_id"),
+            ("return_items", "return_item_id"),
+            ("debit_notes", "debit_note_id"),
+            ("debit_note_adjustments", "adjustment_id"),
+        ):
+            self._pk_columns.setdefault(tbl_name, pk_col_name)
+            self.tables.setdefault(tbl_name, [])
         self.versions = loaded.versions
         self.idempotency_store = loaded.idempotency
+        self._loaded_tenants.clear()
+        self._loaded_tenant_tables.clear()
+        self._loaded_order_details.clear()
+        self._loaded_users.clear()
 
         self._build_indexes()
         self.load_duration_ms = round((time.perf_counter() - start) * 1000)
@@ -367,27 +414,242 @@ class RelationalDataStore:
             self.tables[name] = rows
         return rows
 
+    def get_tenant_table(
+        self,
+        table_name: str,
+        tenant_id: str,
+        *,
+        include_global: bool = False,
+    ) -> List[CsvRow]:
+        """Returns only rows belonging to tenant_id (and optionally GLOBAL reference rows)."""
+        if not tenant_id:
+            raise PermissionError(f'Tenant context is required to read "{table_name}".')
+        allowed = (tenant_id, "GLOBAL") if include_global else (tenant_id,)
+        return [
+            r for r in self.get_table(table_name)
+            if "tenant_id" not in r or r.get("tenant_id") in allowed
+        ]
+
+    def get_tenant_row(
+        self,
+        table_name: str,
+        pk_id: str,
+        tenant_id: str,
+        *,
+        include_global: bool = False,
+    ) -> Optional[CsvRow]:
+        """Tenant-keyed row lookup safe against cross-tenant primary-key collisions."""
+        if not tenant_id:
+            raise PermissionError(f'Tenant context is required to read "{table_name}:{pk_id}".')
+        row = self._tenant_row_ref_by_key.get(f"{tenant_id}:{table_name}:{pk_id}")
+        if row is not None:
+            return row
+        if include_global:
+            return self._tenant_row_ref_by_key.get(f"GLOBAL:{table_name}:{pk_id}")
+        return None
+
     def get_version(self, entity_key: str) -> int:
         return self.versions.get(entity_key, 1)
 
-    def refresh_tables(self, table_names: Sequence[str]) -> None:
+    def ensure_user_scope_loaded(self, user_id: str) -> None:
+        """
+        Loads only the requesting user's users_and_roles, user_plants, and authorized
+        tenants rows from PostgreSQL if not yet cached. No-op for SQLite persistence.
+        """
+        loader = getattr(self.persistence, "load_user_scope", None)
+        if loader is None or not user_id:
+            return
+        with self._write_lock:
+            if user_id in self._loaded_users:
+                return
+            scoped = loader(user_id)
+            for tbl, rows in scoped.items():
+                existing = self.tables.get(tbl, [])
+                existing_keys = {
+                    self._resolve_primary_key(tbl, r, idx)
+                    for idx, r in enumerate(existing)
+                }
+                merged = list(existing)
+                for idx, r in enumerate(rows):
+                    pk = self._resolve_primary_key(tbl, r, len(merged) + idx)
+                    if pk not in existing_keys:
+                        merged.append(r)
+                        existing_keys.add(pk)
+                self.tables[tbl] = merged
+                meta = self.table_meta.get(tbl)
+                if meta is not None:
+                    self.table_meta[tbl] = TableMetaRecord(
+                        name=meta.name,
+                        row_count=len(merged),
+                        columns=meta.columns,
+                    )
+            self._loaded_users.add(user_id)
+            self._build_indexes()
+
+    def ensure_tenant_tables_loaded(self, tenant_id: str, table_names: Sequence[str]) -> None:
+        """
+        Lazily loads only the requested subset of tables for tenant_id (plus GLOBAL
+        reference rows) when using PostgreSQL persistence, preventing duplicate loads
+        across concurrent requests. No-op for SQLite persistence.
+        """
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Tenant context is required before loading tenant state (got "{tenant_id or "UNSET"}").'
+            )
+        if getattr(self.persistence, "load_tables_state", None) is None:
+            return
+        with self._write_lock:
+            loaded = self._loaded_tenant_tables.setdefault(tenant_id, set())
+            missing: List[str] = []
+            seen: set[str] = set()
+            for t in table_names:
+                if t in seen:
+                    continue
+                seen.add(t)
+                if (not self.table_meta or t in self.table_meta) and t not in loaded:
+                    missing.append(t)
+            if not missing:
+                return
+            self.refresh_tables(missing, tenant_id=tenant_id)
+            loaded.update(missing)
+            if self.table_meta and loaded.issuperset(self.table_meta.keys()):
+                self._loaded_tenants.add(tenant_id)
+
+    def ensure_order_detail_loaded(self, tenant_id: str, order_id: str) -> None:
+        """
+        Loads small master tables (cached per tenant) plus targeted single-order rows
+        for the 15 heavy order-detail history/workflow tables without marking those
+        partial history tables as fully loaded for the tenant.
+        """
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Tenant context is required before loading order detail (got "{tenant_id or "UNSET"}").'
+            )
+        loader = getattr(self.persistence, "load_order_detail_state", None)
+        if loader is None or not order_id:
+            return
+        master_tables = (
+            "customers",
+            "customer_terms",
+            "products",
+            "boms",
+            "bom_items",
+            "materials",
+            "agents",
+            "carriers",
+            "shortage_alerts",
+            "shortage_impacts",
+            "order_items",
+            "finance_checks",
+        )
+        self.ensure_tenant_tables_loaded(tenant_id, master_tables)
+        with self._write_lock:
+            loaded_orders = self._loaded_order_details.setdefault(tenant_id, set())
+            if order_id in loaded_orders:
+                return
+            already_full = list(self._loaded_tenant_tables.get(tenant_id, set()))
+            targeted_rows, versions = loader(tenant_id, order_id, skip_tables=already_full)
+            for tbl, rows in targeted_rows.items():
+                existing = self.tables.setdefault(tbl, [])
+                for idx, row in enumerate(rows):
+                    pk_id = self._resolve_primary_key(tbl, row, len(existing) + idx)
+                    tkey = f"{tenant_id}:{tbl}:{pk_id}"
+                    live_ref = self._tenant_row_ref_by_key.get(tkey)
+                    if live_ref is not None:
+                        live_ref.clear()
+                        live_ref.update(row)
+                    else:
+                        existing.append(row)
+                meta = self.table_meta.get(tbl)
+                if meta is not None:
+                    self.table_meta[tbl] = TableMetaRecord(
+                        name=meta.name,
+                        row_count=len(existing),
+                        columns=meta.columns,
+                    )
+            self.versions.update(versions)
+            self._build_indexes()
+            loaded_orders.add(order_id)
+
+    def ensure_tenant_loaded(self, tenant_id: str) -> None:
+        """
+        Loads all tenant-scoped tables for the given tenant_id on demand (plus GLOBAL
+        reference rows) when using PostgreSQL persistence. No-op for SQLite persistence.
+        """
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Tenant context is required before loading tenant state (got "{tenant_id or "UNSET"}").'
+            )
+        if getattr(self.persistence, "load_tables_state", None) is None:
+            return
+        with self._write_lock:
+            if tenant_id in self._loaded_tenants:
+                return
+            self.ensure_tenant_tables_loaded(tenant_id, list(self.table_meta.keys()))
+            self._loaded_tenants.add(tenant_id)
+
+    def run_with_tenant_context(
+        self,
+        tenant_id: str,
+        fn: Callable[[], T],
+        *,
+        tables: Optional[Sequence[str]] = None,
+    ) -> T:
+        """
+        Executes a background worker or scheduled job under an explicit, validated
+        tenant context, ensuring required tenant tables and app.tenant_id are established.
+        """
+        if not tenant_id or tenant_id == "GLOBAL":
+            raise PermissionError(
+                f'Background task requires an explicit tenant_id (got "{tenant_id or "UNSET"}").'
+            )
+        if tables is not None:
+            self.ensure_tenant_tables_loaded(tenant_id, tables)
+        else:
+            self.ensure_tenant_loaded(tenant_id)
+        with self.distributed_transaction([], tenant_id=tenant_id):
+            return fn()
+
+    def refresh_tables(
+        self,
+        table_names: Sequence[str],
+        *,
+        tenant_id: Optional[str] = None,
+    ) -> None:
         """
         Refreshes specified tables and governance state from PostgreSQL persistence
         inside an active locked transaction so multi-worker reads see committed writes.
-        No-op for single-process SQLite persistence.
+        When tenant_id is provided, loads only that tenant's rows (plus GLOBAL reference
+        rows) and merges them cleanly. No-op for single-process SQLite persistence.
         """
         loader = getattr(self.persistence, "load_tables_state", None)
         if loader is None:
             return
         with self._write_lock:
-            refreshed, versions, idempotency = loader(table_names)
+            try:
+                refreshed, versions, idempotency = loader(table_names, tenant_id=tenant_id)
+            except TypeError:
+                refreshed, versions, idempotency = loader(table_names)
             for tbl, rows in refreshed.items():
-                self.tables[tbl] = rows
+                meta_cols = self.table_meta[tbl].columns if tbl in self.table_meta else []
+                has_tenant_col = (
+                    "tenant_id" in meta_cols
+                    or any("tenant_id" in r for r in rows)
+                    or any("tenant_id" in r for r in (self.tables.get(tbl) or []))
+                )
+                if tenant_id and self.tables.get(tbl) is not None and has_tenant_col:
+                    kept = [
+                        r for r in self.tables[tbl]
+                        if r.get("tenant_id") not in (tenant_id, "GLOBAL")
+                    ]
+                    self.tables[tbl] = kept + rows
+                else:
+                    self.tables[tbl] = rows
                 meta = self.table_meta.get(tbl)
                 if meta is not None:
                     self.table_meta[tbl] = TableMetaRecord(
                         name=meta.name,
-                        row_count=len(rows),
+                        row_count=len(self.tables[tbl]),
                         columns=meta.columns,
                     )
             self.versions.update(versions)
@@ -401,20 +663,22 @@ class RelationalDataStore:
         *,
         refresh_tables: Sequence[str] = (),
         row_locks: Sequence[Tuple[str, str]] = (),
+        tenant_id: Optional[str] = None,
     ) -> Iterator[None]:
         """
         For PostgreSQL persistence, opens a database transaction holding deterministic
-        advisory locks and SELECT ... FOR UPDATE row locks, then refreshes the target
-        tables before yielding. No-op wrapper for SQLite persistence.
+        advisory locks, SELECT ... FOR UPDATE row locks, and transaction-scoped
+        app.tenant_id GUC, then refreshes the target tables before yielding.
+        No-op wrapper for SQLite persistence.
         """
         dist_fn = getattr(self.persistence, "distributed_transaction", None)
         if dist_fn is None:
             yield
             return
         with self._write_lock:
-            with dist_fn(lock_keys, row_locks=row_locks):
+            with dist_fn(lock_keys, row_locks=row_locks, tenant_id=tenant_id):
                 if refresh_tables:
-                    self.refresh_tables(refresh_tables)
+                    self.refresh_tables(refresh_tables, tenant_id=tenant_id)
                 yield
 
     def run_transaction(
@@ -441,13 +705,20 @@ class RelationalDataStore:
                         version_updates=version_updates,
                         idempotency_saves=tx.staged_idempotency,
                         audit_entries=tx.staged_audit,
+                        tenant_id=actor.tenant_id,
                     )
                 )
 
             # Apply committed state into memory & indexes strictly AFTER SQLite COMMIT succeeded
             for mut in tx.staged_mutations:
                 key = f"{mut.table_name}:{mut.pk_id}"
-                existing_ref = self._row_ref_by_key.get(key)
+                row_tid = str(mut.after_row.get("tenant_id") or "").strip()
+                tkey = f"{row_tid}:{key}" if row_tid else ""
+                existing_ref = (
+                    self._tenant_row_ref_by_key.get(tkey)
+                    if tkey
+                    else self._row_ref_by_key.get(key)
+                )
                 if existing_ref is not None:
                     existing_ref.clear()
                     existing_ref.update(mut.after_row)
@@ -456,6 +727,8 @@ class RelationalDataStore:
                     arr = self.get_table(mut.table_name)
                     arr.append(live_row)
                     self._row_ref_by_key[key] = live_row
+                    if tkey:
+                        self._tenant_row_ref_by_key[tkey] = live_row
                     self._row_seq_by_key[key] = mut.seq_order
                     self._next_seq_by_table[mut.table_name] = max(
                         self._next_seq_by_table.get(mut.table_name, 0),
@@ -511,6 +784,7 @@ class RelationalDataStore:
     def _clear_indexes(self) -> None:
         self._row_seq_by_key.clear()
         self._row_ref_by_key.clear()
+        self._tenant_row_ref_by_key.clear()
         self._next_seq_by_table.clear()
         self.customers_by_id.clear()
         self.customer_terms_by_customer_id.clear()
@@ -580,6 +854,18 @@ class RelationalDataStore:
         self.eway_by_shipment_id.clear()
         self.pod_by_shipment_id.clear()
         self.pod_by_id.clear()
+        self.rmas_by_id.clear()
+        self.return_items_by_rma_id.clear()
+        self.debit_notes_by_id.clear()
+        self.debit_notes_by_rma_id.clear()
+        self.debit_note_adjustments_by_dn_id.clear()
+        self.shipments_by_id.clear()
+        self.shipments_by_order_id.clear()
+        self.packages_by_shipment_id.clear()
+        self.tracking_by_shipment_id.clear()
+        self.eway_by_shipment_id.clear()
+        self.pod_by_shipment_id.clear()
+        self.pod_by_id.clear()
 
     def _build_indexes(self) -> None:
         self._clear_indexes()
@@ -590,6 +876,9 @@ class RelationalDataStore:
                 key = f"{table_name}:{pk_id}"
                 self._row_seq_by_key[key] = idx
                 self._row_ref_by_key[key] = row
+                row_tid = row.get("tenant_id")
+                if row_tid:
+                    self._tenant_row_ref_by_key[f"{row_tid}:{table_name}:{pk_id}"] = row
             self._next_seq_by_table[table_name] = len(rows)
 
         for r in self.get_table("customers"):
@@ -746,3 +1035,18 @@ class RelationalDataStore:
         for r in self.get_table("proof_of_delivery"):
             self.pod_by_shipment_id[r["shipment_id"]] = r
             self.pod_by_id[r["pod_id"]] = r
+
+        # Returns / RMA & Debit Notes
+        for r in self.get_table("return_authorizations"):
+            rid = r["rma_id"]
+            self.rmas_by_id[rid] = r
+            self.versions.setdefault(f"rma:{rid}", 1)
+        for r in self.get_table("return_items"):
+            self.push_group(self.return_items_by_rma_id, r["rma_id"], r)
+        for r in self.get_table("debit_notes"):
+            dnid = r["debit_note_id"]
+            self.debit_notes_by_id[dnid] = r
+            self.versions.setdefault(f"debit_note:{dnid}", 1)
+            self.push_group(self.debit_notes_by_rma_id, r["rma_id"], r)
+        for r in self.get_table("debit_note_adjustments"):
+            self.push_group(self.debit_note_adjustments_by_dn_id, r["debit_note_id"], r)

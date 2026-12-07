@@ -129,6 +129,38 @@ export const ordersApi = {
     apiClient.get<{ orderId: string; workflows: OrderDetailDto['workflows']; statusHistory: OrderDetailDto['statusHistory'] }>(
       `/orders/${encodeURIComponent(orderId)}/workflow`
     ),
+
+  createFulfilmentProposal: (
+    orderId: string,
+    payload: {
+      splits: Array<{ orderItemId: string; quantity: number; requestedDate?: string; notes?: string }>;
+      rationale?: string;
+    },
+    idempotencyKey?: string
+  ) =>
+    apiClient.post<NonNullable<OrderDetailDto['fulfilmentProposals']>[number]>(
+      `/orders/${encodeURIComponent(orderId)}/fulfilment-proposals`,
+      payload,
+      idempotencyKey
+    ),
+
+  recordFulfilmentCustomerAcceptance: (
+    orderId: string,
+    proposalId: string,
+    payload: {
+      acceptedBy: string;
+      decision?: 'ACCEPTED' | 'REJECTED';
+      acceptedAt?: string;
+      evidenceRefs?: unknown[];
+      notes?: string;
+    },
+    idempotencyKey?: string
+  ) =>
+    apiClient.post<NonNullable<OrderDetailDto['fulfilmentProposals']>[number]>(
+      `/orders/${encodeURIComponent(orderId)}/fulfilment-proposals/${encodeURIComponent(proposalId)}/customer-acceptance`,
+      payload,
+      idempotencyKey
+    ),
 };
 
 export const inventoryApi = {
@@ -392,4 +424,142 @@ export const adminApi = {
     apiClient.post<any>('/admin/roles/assign', payload),
   updatePolicy: (ruleId: string, patch: { active?: boolean; limitAmount?: string }) =>
     apiClient.patch<any>(`/admin/policies/${encodeURIComponent(ruleId)}`, patch),
+};
+
+export const returnsApi = {
+  list: (params?: { returnType?: string; status?: string; page?: number; limit?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.returnType && params.returnType !== 'ALL') query.set('return_type', params.returnType);
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return apiClient.get<PaginatedResponse<import('./types').ReturnAuthorizationDto>>(
+      `/returns${qs ? `?${qs}` : ''}`,
+    );
+  },
+  getDetail: (rmaId: string) =>
+    apiClient.get<import('./types').ReturnAuthorizationDto>(`/returns/${encodeURIComponent(rmaId)}`),
+  create: (payload: {
+    returnType: 'customer' | 'supplier';
+    orderId?: string;
+    shipmentId?: string;
+    poId?: string;
+    grnId?: string;
+    reasonCode: string;
+    reasonNotes?: string;
+    items: Array<{
+      orderItemId?: string;
+      grnLineId?: string;
+      requestedQty: number;
+      materialId?: string;
+      lotId?: string;
+    }>;
+  }, idempotencyKey?: string) =>
+    apiClient.post<import('./types').ReturnAuthorizationDto>(
+      '/returns',
+      payload,
+      idempotencyKey || `rma-create-${Date.now()}`,
+    ),
+  authorize: (rmaId: string, payload?: { expectedVersion?: number }) =>
+    apiClient.post<import('./types').ReturnAuthorizationDto>(`/returns/${encodeURIComponent(rmaId)}/authorize`, payload || {}),
+  receive: (
+    rmaId: string,
+    payload: {
+      items: Array<{
+        returnItemId: string;
+        receivedQty: number;
+        disposition: 'restock' | 'quarantine' | 'scrap';
+        qcResult?: string;
+        notes?: string;
+        lotId?: string;
+        materialId?: string;
+      }>;
+      expectedVersion?: number;
+      notes?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<import('./types').ReturnAuthorizationDto>(
+      `/returns/${encodeURIComponent(rmaId)}/receive`,
+      payload,
+      idempotencyKey || `rma-receive-${rmaId}-${Date.now()}`,
+    ),
+  dispatch: (
+    rmaId: string,
+    payload: {
+      items: Array<{
+        returnItemId: string;
+        dispatchedQty: number;
+        sourceBucket?: 'damaged_rejected' | 'qc_hold' | 'on_hand';
+        dispatchRef?: string;
+        lotId?: string;
+        materialId?: string;
+      }>;
+      dispatchRef?: string;
+      expectedVersion?: number;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<import('./types').ReturnAuthorizationDto>(
+      `/returns/${encodeURIComponent(rmaId)}/dispatch`,
+      payload,
+      idempotencyKey || `rma-dispatch-${rmaId}-${Date.now()}`,
+    ),
+};
+
+export const debitNotesApi = {
+  list: (params?: { status?: string; supplierId?: string; page?: number; limit?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.status && params.status !== 'ALL') query.set('status', params.status);
+    if (params?.supplierId && params.supplierId !== 'ALL') query.set('supplier_id', params.supplierId);
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return apiClient.get<PaginatedResponse<import('./types').DebitNoteDto>>(
+      `/debit-notes${qs ? `?${qs}` : ''}`,
+    );
+  },
+  getDetail: (debitNoteId: string) =>
+    apiClient.get<import('./types').DebitNoteDto>(`/debit-notes/${encodeURIComponent(debitNoteId)}`),
+  create: (payload: {
+    rmaId: string;
+    grnId?: string;
+    poId?: string;
+    supplierId?: string;
+    currencyCode?: string;
+    subtotalAmount: number;
+    taxAmount?: number;
+    freightAmount?: number;
+    deductionsAmount?: number;
+    totalAmount: number;
+    taxBreakdown?: Record<string, unknown>;
+    adjustments?: Array<{
+      adjustmentType: 'tax' | 'freight' | 'deduction';
+      description: string;
+      ratePct?: number;
+      amount: number;
+    }>;
+  }, idempotencyKey?: string) =>
+    apiClient.post<import('./types').DebitNoteDto>(
+      '/debit-notes',
+      payload,
+      idempotencyKey || `dn-create-${Date.now()}`,
+    ),
+  submit: (debitNoteId: string, payload?: { expectedVersion?: number }, idempotencyKey?: string) =>
+    apiClient.post<import('./types').DebitNoteDto>(
+      `/debit-notes/${encodeURIComponent(debitNoteId)}/submit`,
+      payload || {},
+      idempotencyKey || `dn-submit-${debitNoteId}-${Date.now()}`,
+    ),
+  financeHandoff: (
+    debitNoteId: string,
+    payload?: { financeRef?: string; expectedVersion?: number },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<import('./types').DebitNoteDto>(
+      `/debit-notes/${encodeURIComponent(debitNoteId)}/finance-handoff`,
+      payload || {},
+      idempotencyKey || `dn-handoff-${debitNoteId}-${Date.now()}`,
+    ),
 };

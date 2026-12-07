@@ -1,0 +1,12 @@
+{"id": "cd-01", "subject": "Cancel PO-2026-0842", "body": "Please cancel our purchase order PO-2026-0842, we no longer need it.", "expect": {"is_change": true, "change_type": "cancel"}}
+{"id": "cd-02", "subject": "Revised qty for PO 4500123", "body": "Please change quantity from 1,000 to 1,500 units on PO 4500123.", "expect": {"is_change": true, "change_type": "quantity_change"}}
+{"id": "cd-03", "subject": "PO-77 delivery", "body": "Kindly reschedule delivery for PO-77 to 2026-12-20.", "expect": {"is_change": true, "change_type": "date_change"}}
+{"id": "cd-04", "subject": "Re: SO-E00012", "body": "Please update the ship to address for SO-E00012 to our Pune warehouse.", "expect": {"is_change": true, "change_type": "address_change"}}
+{"id": "cd-05", "subject": "Urgent: PO 4500777", "body": "We need to postpone the delivery of PO 4500777 to 15/01/2027 due to a plant shutdown.", "expect": {"is_change": true, "change_type": "date_change"}}
+{"id": "cd-06", "subject": "Order SO-E00031 cancellation", "body": "Kindly cancel order SO-E00031 immediately.", "expect": {"is_change": true, "change_type": "cancel"}}
+{"id": "cd-07", "subject": "New purchase order PO-2026-0900", "body": "Please accept our new purchase order PO-2026-0900 for 500 units.", "expect": {"is_change": false}}
+{"id": "cd-08", "subject": "Quote request", "body": "Can you change your pricing? We want a quote for 200 bearings.", "expect": {"is_change": false}}
+{"id": "cd-09", "subject": "PO-55 invoice", "body": "Attached is the invoice for PO-55.", "expect": {"is_change": false}}
+{"id": "cd-10", "subject": "Address", "body": "Please change our PO Box address on file.", "expect": {"is_change": false}}
+{"id": "cd-11", "subject": "Thanks", "body": "Thanks for confirming PO 4500123, all good on our side.", "expect": {"is_change": false}}
+{"id": "cd-12", "subject": "PO 4500999 qty", "body": "Increase quantity to 2,000 pcs for PO 4500999 please.", "expect": {"is_change": true, "change_type": "quantity_change"}}

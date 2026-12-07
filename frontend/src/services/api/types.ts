@@ -188,6 +188,32 @@ export interface OrderDetailDto extends OrderSummaryDto {
     approvedDate: string;
     status: string;
   }>;
+  fulfilmentProposals?: Array<{
+    proposalId: string;
+    orderId: string;
+    status: string;
+    splits: Array<{
+      orderItemId: string;
+      productId: string;
+      quantity: number;
+      requestedDate: string;
+      notes?: string;
+    }>;
+    totalProposedQty: number;
+    rationale?: string;
+    createdBy: string;
+    createdAt: string;
+    acceptance?: {
+      acceptedBy: string;
+      acceptedAt: string;
+      decision: string;
+      evidenceRefs?: unknown[];
+      notes?: string;
+      recordedBy: string;
+      recordedAt: string;
+    } | null;
+    approvalId?: string | null;
+  }>;
   statusHistory: Array<{
     historyId: string;
     fromStatus: string | null;
@@ -929,4 +955,83 @@ export interface IntegrationHealthDto {
   }>;
   dlqCount: number;
   failedTools: Array<Record<string, string>>;
+}
+
+export interface ReturnItemDto {
+  returnItemId: string;
+  rmaId: string;
+  orderItemId?: string | null;
+  poLineId?: string | null;
+  grnLineId?: string | null;
+  productId?: string | null;
+  materialId?: string | null;
+  lotId?: string | null;
+  requestedQty: number;
+  receivedQty: number;
+  unitPrice: number;
+  currencyCode: string;
+  disposition?: 'restock' | 'quarantine' | 'scrap' | string | null;
+  qcInspectionId?: string | null;
+  dispatchRef?: string | null;
+  dispatchedAt?: string | null;
+}
+
+export interface ReturnAuthorizationDto {
+  id: string;
+  rmaId: string;
+  returnType: 'customer' | 'supplier' | string;
+  orderId?: string | null;
+  shipmentId?: string | null;
+  poId?: string | null;
+  grnId?: string | null;
+  customerId?: string | null;
+  supplierId?: string | null;
+  reasonCode: string;
+  reasonNotes?: string | null;
+  status: string;
+  requestedBy: string;
+  authorizedBy?: string | null;
+  plantId: string;
+  itemCount: number;
+  totalRequestedQty: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  items?: ReturnItemDto[];
+}
+
+export interface DebitNoteAdjustmentDto {
+  adjustmentId: string;
+  debitNoteId: string;
+  adjustmentType: 'tax' | 'freight' | 'deduction' | string;
+  description: string;
+  ratePct?: number | null;
+  amount: number;
+}
+
+export interface DebitNoteDto {
+  id: string;
+  debitNoteId: string;
+  rmaId: string;
+  poId?: string | null;
+  grnId?: string | null;
+  supplierId: string;
+  currencyCode: string;
+  subtotalAmount: number;
+  taxAmount: number;
+  taxBreakdown?: Record<string, unknown> | null;
+  freightAmount: number;
+  deductionsAmount: number;
+  totalAmount: number;
+  approvalId?: string | null;
+  financeRequestId?: string | null;
+  financeHandoffRef?: string | null;
+  status: string;
+  issuedAt?: string | null;
+  settledAt?: string | null;
+  plantId: string;
+  version: number;
+  adjustments: DebitNoteAdjustmentDto[];
+  createdAt: string;
+  updatedAt: string;
 }

@@ -114,6 +114,16 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "exception.resolve",
         "analytics.view",
         "quality_handoff.request",
+        "rma.view",
+        "rma.create",
+        "rma.authorize",
+        "rma.receive",
+        "rma.disposition",
+        "rma.dispatch",
+        "debit_note.view",
+        "debit_note.create",
+        "debit_note.submit",
+        "debit_note.handoff",
     ],
     "Order Manager": [
         "platform.dashboard.view",
@@ -121,8 +131,13 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "order.create",
         "order.update_draft",
         "order.validate",
+        "order.fulfilment.propose",
+        "order.fulfilment.acceptance.record",
         "inventory.view",
         "exception.view",
+        "rma.view",
+        "rma.create",
+        "rma.authorize",
     ],
     "Order Commitment Approver": [
         "platform.dashboard.view",
@@ -143,6 +158,10 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "asn.view",
         "grn.view",
         "production_readiness.view",
+        "rma.view",
+        "rma.receive",
+        "rma.disposition",
+        "rma.dispatch",
     ],
     "Warehouse / Receiving User": [
         "platform.dashboard.view",
@@ -154,6 +173,10 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "inventory.view",
         "inventory.ledger.view",
         "inventory.transfer.execution.request",
+        "rma.view",
+        "rma.create",
+        "rma.receive",
+        "rma.dispatch",
     ],
     "Buyer / Procurement User": [
         "platform.dashboard.view",
@@ -171,6 +194,12 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "approval.assigned.view",
         "approval.decide",
         "inventory.view",
+        "rma.view",
+        "rma.create",
+        "rma.dispatch",
+        "debit_note.view",
+        "debit_note.create",
+        "debit_note.submit",
     ],
     "Logistics Manager": [
         "platform.dashboard.view",
@@ -179,6 +208,7 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "shipment.track",
         "pod.review",
         "order.view",
+        "rma.view",
     ],
     "Logistics Lead": [
         "platform.dashboard.view",
@@ -194,6 +224,9 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "grn.view",
         "inventory.batch.view",
         "approval.assigned.view",
+        "rma.view",
+        "rma.receive",
+        "rma.disposition",
     ],
     "Finance Approver / User": [
         "platform.dashboard.view",
@@ -204,6 +237,10 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "approval.assigned.view",
         "approval.decide",
         "pod.review",
+        "rma.view",
+        "debit_note.view",
+        "debit_note.submit",
+        "debit_note.handoff",
     ],
     "Level Approver (DoA)": [
         "platform.dashboard.view",
@@ -228,6 +265,8 @@ ROLE_PERMISSION_MAP: Dict[str, List[str]] = {
         "grn.view",
         "analytics.view",
         "agent_run.view",
+        "rma.view",
+        "debit_note.view",
     ],
     "Platform Support / Operations": [
         "platform.dashboard.view",
@@ -357,6 +396,18 @@ def resolve_request_context(
                     "TENANT_SCOPE_FORBIDDEN",
                     f'Service {user_id} is not authorized for tenant "{tenant_id or "UNASSIGNED"}".',
                 )
+            store.ensure_tenant_tables_loaded(tenant_id, ["tenants"])
+            active_after_load = {
+                t["tenant_id"]
+                for t in store.get_table("tenants")
+                if str(t.get("status") or "active").lower() == "active" and t.get("tenant_id")
+            }
+            if active_after_load and tenant_id not in active_after_load:
+                raise HttpError(
+                    403,
+                    "TENANT_SCOPE_FORBIDDEN",
+                    f'Service {user_id} is not authorized for tenant "{tenant_id or "UNASSIGNED"}".',
+                )
             forbidden_svc = {"approval.decide", "approval.delegate", "system.all"}
             permissions = [p for p in (verified.service_permissions or ()) if p not in forbidden_svc]
             allowed_plants = list(verified.service_plants or ())
@@ -379,6 +430,7 @@ def resolve_request_context(
                 auth_kind="service_jwt",
             )
 
+        store.ensure_user_scope_loaded(user_id)
         stored_user = store.users_by_id.get(user_id)
         if not stored_user:
             raise HttpError(
@@ -406,6 +458,7 @@ def resolve_request_context(
                 user_id = verified.user_id.strip()
                 auth_kind = verified.auth_kind or "browser_session"
                 verified_tenants = set(verified.tenant_ids) if verified.tenant_ids is not None else None
+                store.ensure_user_scope_loaded(user_id)
                 stored_user = store.users_by_id.get(user_id)
                 if not stored_user:
                     raise HttpError(
@@ -432,6 +485,7 @@ def resolve_request_context(
             user_id = dev_user or "USR-005"
             auth_kind = "dev"
             verified_tenants = None
+        store.ensure_user_scope_loaded(user_id)
 
     allowed_tenants, dev_fallback = _resolve_user_allowed_tenants(user_id, store, is_prod)
     if verified_tenants is not None:
@@ -466,6 +520,7 @@ def resolve_request_context(
     elif dev_fallback and tenant_id in dev_fallback["allowed_tenants"]:
         allowed_plants = list(dev_fallback["allowed_plants"])
     elif "system.all" in permissions:
+        store.ensure_tenant_tables_loaded(tenant_id, ["plants"])
         allowed_plants = [
             p["plant_id"]
             for p in store.get_table("plants")

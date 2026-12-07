@@ -275,3 +275,73 @@ def test_live_postgres_multi_worker_escalation_and_approval_concurrency() -> Non
                     cur.execute("DELETE FROM public.scm_approval_metadata WHERE approval_id = %s;", (apr_id,))
                     cur.execute("DELETE FROM public.scm_entity_versions WHERE entity_key = %s;", (f"approval:{apr_id}",))
                     cur.execute("DELETE FROM public.approval_requests WHERE approval_id = %s;", (apr_id,))
+
+
+def test_auxiliary_mutations_use_distributed_locks_and_preserve_concurrent_integrity(tmp_path: Any) -> None:
+    store = RelationalDataStore(db_path=tmp_path / "aux_concurrency.sqlite")
+    store.load_all()
+    svc = PlatformService(store)
+    observed_locks: List[Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[Tuple[str, str], ...]]] = []
+    orig_dist = store.distributed_transaction
+
+    @contextmanager
+    def _spy_dist(lock_keys: Any, *, refresh_tables: Any = (), row_locks: Any = (), tenant_id: Any = None):
+        observed_locks.append((tuple(lock_keys), tuple(refresh_tables), tuple(row_locks)))
+        with orig_dist(lock_keys, refresh_tables=refresh_tables, row_locks=row_locks, tenant_id=tenant_id):
+            yield
+
+    store.distributed_transaction = _spy_dist  # type: ignore[method-assign]
+    ctx = RequestContext(
+        tenant_id="T001",
+        allowed_tenants=["T001"],
+        plant_id="P01",
+        user_id="USR-001",
+        role="Platform Administrator",
+        permissions=["system.all", "rfq.create", "exception.resolve", "user.invite", "role.assign", "policy.manage"],
+        allowed_plants=["P01", "P02"],
+    )
+
+    try:
+        # 1. Concurrent create_rfq produces distinct RFQ IDs
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(svc.create_rfq, {"materialId": "MAT-001", "quantity": 50, "deadline": "2026-12-30", "plantId": "P01"}, ctx)
+            f2 = pool.submit(svc.create_rfq, {"materialId": "MAT-001", "quantity": 60, "deadline": "2026-12-30", "plantId": "P01"}, ctx)
+            rfq1, rfq2 = f1.result(), f2.result()
+        assert rfq1["id"] != rfq2["id"]
+
+        # 2. Concurrent invite_user produces distinct user IDs
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            u1 = pool.submit(svc.invite_user, {"name": "Aux One", "email": "aux1@example.com", "role": "Buyer / Procurement User", "plantId": "P01"}, ctx)
+            u2 = pool.submit(svc.invite_user, {"name": "Aux Two", "email": "aux2@example.com", "role": "Order Manager", "plantId": "P01"}, ctx)
+            usr1, usr2 = u1.result(), u2.result()
+        assert usr1["user_id"] != usr2["user_id"]
+
+        # 3. assign_user_role updates persisted & indexed role under lock
+        updated_usr = svc.assign_user_role(usr1["user_id"], "Inventory Manager", ctx)
+        assert updated_usr["role"] == "Inventory Manager"
+        assert store.users_by_id[usr1["user_id"]]["role"] == "Inventory Manager"
+
+        # 4. Concurrent update_policy_rule preserves both field updates without lost update
+        rule_id = next(r["rule_id"] for r in store.get_table("policy_rules") if r.get("tenant_id") == "T001")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            p1 = pool.submit(svc.update_policy_rule, rule_id, {"limitAmount": 99999}, ctx)
+            p2 = pool.submit(svc.update_policy_rule, rule_id, {"active": False}, ctx)
+            p1.result()
+            p2.result()
+        final_rule = next(r for r in store.get_table("policy_rules") if r.get("rule_id") == rule_id)
+        assert final_rule["limit_amount"] == "99999"
+        assert final_rule["active"] == "False"
+
+        # 5. Concurrent resolve_exception
+        ex_id = next(e["exception_id"] for e in store.get_table("workflow_exceptions") if e.get("tenant_id") == "T001")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            e1 = pool.submit(svc.resolve_exception, ex_id, "Cleared A", ctx)
+            e2 = pool.submit(svc.resolve_exception, ex_id, "Cleared B", ctx)
+            er1, er2 = e1.result(), e2.result()
+        assert er1["status"] == "resolved"
+        assert er2["status"] == "resolved"
+
+        all_lock_prefixes = {k.split(":")[0] for keys, _, _ in observed_locks for k in keys}
+        assert {"rfq-create", "admin-user-create", "admin-user", "admin-policy", "exception"}.issubset(all_lock_prefixes)
+    finally:
+        store.close()
