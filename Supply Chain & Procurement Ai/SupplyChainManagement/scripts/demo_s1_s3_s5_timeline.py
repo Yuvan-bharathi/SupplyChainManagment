@@ -47,9 +47,9 @@ class _NoCloseConn:
 
 
 def run_demo() -> dict:
-    admin_dsn = (os.getenv("ADMIN_DATABASE_URL") or "").strip()
-    if not admin_dsn:
-        raise RuntimeError("ADMIN_DATABASE_URL must be set to insert rolled-back synthetic demo order.")
+    from src.platform.test_db_guard import require_isolated_test_db
+
+    admin_dsn, _ = require_isolated_test_db()
 
     today = current_plant_date("P01")
     tag = uuid.uuid4().hex[:6].upper()

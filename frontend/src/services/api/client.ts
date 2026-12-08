@@ -58,6 +58,7 @@ class HttpApiClient {
       query?: Record<string, string | number | boolean | undefined>;
       body?: unknown;
       idempotencyKey?: string;
+      signal?: AbortSignal;
     }
   ): Promise<T> {
     const url = new URL(`${this.baseUrl}${path}`, window.location.origin);
@@ -79,6 +80,7 @@ class HttpApiClient {
       credentials: 'include',
       headers: this.buildHeaders(extraHeaders),
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options?.signal,
     });
 
     const json = await response.json().catch(() => null);
@@ -123,20 +125,29 @@ class HttpApiClient {
     return response;
   }
 
-  public get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
-    return this.request<T>('GET', path, { query });
+  public get<T>(
+    path: string,
+    query?: Record<string, string | number | boolean | undefined>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.request<T>('GET', path, { query, signal });
   }
 
-  public post<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
-    return this.request<T>('POST', path, { body, idempotencyKey });
+  public post<T>(
+    path: string,
+    body?: unknown,
+    idempotencyKey?: string,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.request<T>('POST', path, { body, idempotencyKey, signal });
   }
 
-  public patch<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PATCH', path, { body });
+  public patch<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('PATCH', path, { body, signal });
   }
 
-  public delete<T>(path: string): Promise<T> {
-    return this.request<T>('DELETE', path);
+  public delete<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('DELETE', path, { signal });
   }
 }
 

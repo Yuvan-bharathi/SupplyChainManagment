@@ -6,14 +6,14 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
     expect(CANONICAL_ROUTES).toHaveLength(84);
   });
 
-  it('correctly partitions routes into R (35), S (31), and D (18) tiers', () => {
+  it('correctly partitions routes into R (35), S (33), and D (16) tiers', () => {
     const rCount = CANONICAL_ROUTES.filter((r) => r.classification === 'R').length;
     const sCount = CANONICAL_ROUTES.filter((r) => r.classification === 'S').length;
     const dCount = CANONICAL_ROUTES.filter((r) => r.classification === 'D').length;
 
     expect(rCount).toBe(35);
-    expect(sCount).toBe(31);
-    expect(dCount).toBe(18);
+    expect(sCount).toBe(33);
+    expect(dCount).toBe(16);
   });
 
   it('verifies that permittedRoles across all 81 routes resolve strictly to canonical 16 roles', () => {
@@ -58,8 +58,8 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
     const deferredCount = CANONICAL_ROUTES.filter((r) => r.status === 'DEFERRED').length;
 
     expect(functionalCount).toBe(2); // /app/inventory + /app/orders/:orderId
-    expect(screenCount).toBe(27); // Auth (4) + Core domain views + Order drilldown tabs + Suppliers + Production + Admin + Agent flow demo + Returns/Debit Notes (23)
-    expect(deferredCount).toBe(18); // 18 Tier-D routes
+    expect(screenCount).toBe(29); // Auth (4) + Core domain views + Order drilldown tabs + Suppliers + Production + Admin + Agent flow demo + Returns/Debit Notes + Cycle Counts + Forecasts
+    expect(deferredCount).toBe(16); // 16 remaining Tier-D routes
   });
 
   it('matches exact non-parameterized routes directly', () => {
@@ -101,9 +101,14 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
   it('identifies Tier D deferred routes without failing resolution', () => {
     const forecastMatch = findCanonicalRoute('/app/inventory/forecasts');
     expect(forecastMatch.isNotFound).toBe(false);
-    expect(forecastMatch.isDeferred).toBe(true);
-    expect(forecastMatch.route?.classification).toBe('D');
+    expect(forecastMatch.isDeferred).toBe(false);
+    expect(forecastMatch.route?.classification).toBe('S');
     expect(forecastMatch.route?.domain).toBe('Inventory');
+
+    const analyticsDeferred = findCanonicalRoute('/app/analytics/orders');
+    expect(analyticsDeferred.isNotFound).toBe(false);
+    expect(analyticsDeferred.isDeferred).toBe(true);
+    expect(analyticsDeferred.route?.classification).toBe('D');
 
     const returnsMatch = findCanonicalRoute('/app/inbound/returns/RET-001');
     expect(returnsMatch.isNotFound).toBe(false);

@@ -55,12 +55,10 @@ def _ts() -> str:
 
 
 def _require_admin_url() -> str:
-    url = (os.getenv("ADMIN_DATABASE_URL") or os.getenv("OWNER_DATABASE_URL") or "").strip()
-    if not url:
-        raise RuntimeError(
-            "ADMIN_DATABASE_URL (or OWNER_DATABASE_URL) must be set in the environment to run rolled-back E2E flow."
-        )
-    return url
+    from src.platform.test_db_guard import require_isolated_test_db
+
+    dsn, _ = require_isolated_test_db()
+    return dsn
 
 
 def _insert_extracted_email_order(

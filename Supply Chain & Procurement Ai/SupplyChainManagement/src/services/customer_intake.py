@@ -106,26 +106,42 @@ def account_flags(control: dict[str, Any] | None) -> list[str]:
     return flags
 
 
-def enrich_order(order: Any, notes: list[str]) -> dict[str, Any]:
-    """Customer match + account controls + field confidence. Never raises."""
+def enrich_order(order: Any, notes: list[str], *, tenant_id: str | None = None) -> dict[str, Any]:
+    """Customer match + account controls + field confidence (tenant-scoped, fails closed on missing tenant)."""
     from src.config import get_settings
 
     s = get_settings()
     out: dict[str, Any] = {"field_confidence": field_confidence(order, notes)}
     out["low_confidence_fields"] = low_confidence_fields(out["field_confidence"], s.field_review_confidence)
+    clean_tenant = (tenant_id or "").strip()
+    if not clean_tenant:
+        out["customer_match"] = {"status": "unmatched", "customer_id": None, "score": 0.0, "alternatives": []}
+        out["enrichment_error"] = "missing_tenant_id"
+        return out
+
     def lookup() -> dict[str, Any]:
-        from src.platform.db import fetch_all, fetch_one
+        from psycopg.rows import dict_row
+        from src.platform.db import connection
 
         res: dict[str, Any] = {}
-        match = match_customer(order.client_name, fetch_all("SELECT customer_id, name FROM scm.customers;"),
-                               s.customer_match_threshold)
-        res["customer_match"] = match
-        if match["customer_id"]:
-            control = fetch_one("SELECT customer_id, credit_hold, blocked, credit_limit, reason "
-                                "FROM scm.customer_account_controls WHERE customer_id = %s;", (match["customer_id"],))
-            res["account_flags"] = account_flags(control)
-            if control and control.get("reason"):
-                res["account_reason"] = control["reason"]
+        with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+            # Separate enrichment connection establishes its own transaction-local tenant context
+            cur.execute("SELECT set_config('app.tenant_id', %s, true);", (clean_tenant,))
+            cur.execute("SELECT customer_id, name FROM scm.customers WHERE tenant_id = %s;", (clean_tenant,))
+            customers = [dict(r) for r in cur.fetchall()]
+            match = match_customer(order.client_name, customers, s.customer_match_threshold)
+            res["customer_match"] = match
+            if match["customer_id"]:
+                cur.execute(
+                    "SELECT customer_id, credit_hold, blocked, credit_limit, reason "
+                    "FROM scm.customer_account_controls WHERE customer_id = %s AND tenant_id = %s;",
+                    (match["customer_id"], clean_tenant),
+                )
+                row = cur.fetchone()
+                control = dict(row) if row else None
+                res["account_flags"] = account_flags(control)
+                if control and control.get("reason"):
+                    res["account_reason"] = control["reason"]
         return res
 
     # Hard deadline: an unhealthy inventory DB pool must never stall email intake.

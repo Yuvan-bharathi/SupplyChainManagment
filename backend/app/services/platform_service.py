@@ -431,6 +431,30 @@ class PlatformService:
             },
         }
 
+    def _get_scoped_entity_or_403(
+        self,
+        table_name: str,
+        pk_id: str,
+        fallback_map: Dict[str, CsvRow],
+        ctx: Optional[RequestContext],
+        not_found_code: str,
+        not_found_msg: str,
+        label: str,
+    ) -> CsvRow:
+        if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row"):
+            row = self.store.get_tenant_row(table_name, pk_id, ctx.tenant_id)
+            if row is not None:
+                return row
+            if hasattr(self.store, "exists_for_other_tenant") and self.store.exists_for_other_tenant(
+                table_name, pk_id, ctx.tenant_id
+            ):
+                raise HttpError(403, "TENANT_SCOPE_MISMATCH", f"{label} belongs to another tenant.")
+            raise HttpError(404, not_found_code, not_found_msg)
+        row = fallback_map.get(pk_id)
+        if not row:
+            raise HttpError(404, not_found_code, not_found_msg)
+        return row
+
     def get_order_detail(
         self,
         order_id: str,
@@ -439,13 +463,15 @@ class PlatformService:
     ) -> Dict[str, Any]:
         if ctx and ctx.tenant_id and hasattr(self.store, "ensure_order_detail_loaded"):
             self.store.ensure_order_detail_loaded(ctx.tenant_id, order_id)
-        o = (
-            self.store.get_tenant_row("customer_orders", order_id, ctx.tenant_id)
-            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
-            else self.store.orders_by_id.get(order_id)
+        o = self._get_scoped_entity_or_403(
+            "customer_orders",
+            order_id,
+            self.store.orders_by_id,
+            ctx,
+            "ORDER_NOT_FOUND",
+            f"Customer order {order_id} was not found.",
+            f"Order {order_id}",
         )
-        if not o:
-            raise HttpError(404, "ORDER_NOT_FOUND", f"Customer order {order_id} was not found.")
         if ctx:
             assert_entity_scope(ctx, o, f"Order {order_id}", plant_id)
         elif plant_id and o.get("plant_id") != plant_id:
@@ -1750,12 +1776,50 @@ class PlatformService:
         ctx: Optional[RequestContext] = None,
     ) -> Dict[str, Any]:
         work_centers = self._filter_scope(self.store.get_table("work_centers"), plant_id, ctx)
-        pwo = list(
-            reversed(
-                self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)[-50:]
+        all_pwo = self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)
+        pwo = list(reversed(all_pwo[-50:]))
+        pwo_by_order = {w.get("order_id"): w for w in all_pwo if w.get("order_id")}
+
+        # Decision 47: surface production-impact shortage alerts in read-only readiness view
+        shortage_alerts = self._filter_scope(self.store.get_table("shortage_alerts"), plant_id, ctx)
+        shortage_impacts: List[Dict[str, Any]] = []
+        for s in shortage_alerts:
+            if str(s.get("status") or "").lower() != "open":
+                continue
+            mat = self.store.materials_by_id.get(s.get("material_id", ""))
+            impacts = self.store.shortage_impacts_by_alert_id.get(s["alert_id"], [])
+            linked_orders = [imp.get("customer_order_id") for imp in impacts if imp.get("customer_order_id")]
+            if s.get("order_id") and s.get("order_id") not in linked_orders:
+                linked_orders.append(s["order_id"])
+            affected_pwos = [pwo_by_order[oid]["pwo_id"] for oid in linked_orders if oid in pwo_by_order]
+            shortage_impacts.append(
+                {
+                    "alertId": s["alert_id"],
+                    "materialId": s.get("material_id", ""),
+                    "materialName": (mat.get("name") if mat else None) or s.get("material_id", ""),
+                    "deficitQuantity": _num_out(s.get("qty_short")),
+                    "shortageDate": s.get("shortage_date", ""),
+                    "affectedOrderIds": linked_orders,
+                    "affectedWorkOrderIds": affected_pwos,
+                    "plantId": s.get("plant_id", ""),
+                }
             )
-        )
-        return {"workCenters": work_centers, "workOrders": pwo}
+
+        total_daily_capacity = sum(_num(wc.get("daily_capacity")) for wc in work_centers)
+        active_pwos = [
+            w for w in all_pwo if str(w.get("status") or "").lower() not in ("completed", "cancelled", "closed")
+        ]
+        return {
+            "workCenters": work_centers,
+            "workOrders": pwo,
+            "shortageImpacts": shortage_impacts[:50],
+            "workCenterSummary": {
+                "workCenterCount": len(work_centers),
+                "totalDailyCapacity": round(total_daily_capacity, 2),
+                "activeWorkOrders": len(active_pwos),
+                "openShortageImpacts": len(shortage_impacts),
+            },
+        }
 
     def get_admin_directory(self, ctx: Optional[RequestContext] = None) -> Dict[str, Any]:
         return {
@@ -4577,13 +4641,15 @@ class PlatformService:
         payload: Dict[str, Any],
         ctx: RequestContext,
     ) -> Dict[str, Any]:
-        approval = (
-            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
-            if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
-            else self.store.approvals_by_id.get(approval_id)
+        approval = self._get_scoped_entity_or_403(
+            "approval_requests",
+            approval_id,
+            self.store.approvals_by_id,
+            ctx,
+            "APPROVAL_NOT_FOUND",
+            f"Approval request {approval_id} not found.",
+            f"Approval {approval_id}",
         )
-        if not approval:
-            raise HttpError(404, "APPROVAL_NOT_FOUND", f"Approval request {approval_id} not found.")
         assert_entity_scope(ctx, approval, f"Approval {approval_id}")
 
         decision = str(payload.get("decision") or "")
@@ -9726,5 +9792,413 @@ class PlatformService:
                 return resp
 
             return self.store.run_transaction(self._actor(ctx), "FINANCE_HANDOFF_DEBIT_NOTE", _tx_fn)
+
+    # -------------------------------------------------------------------------
+    # Physical Cycle Counts (Workstream 2)
+    # -------------------------------------------------------------------------
+    def get_cycle_counts(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, Any]:
+        rows = self._filter_scope(self.store.get_table("cycle_counts"), plant_id, ctx)
+        sorted_rows = sorted(rows, key=lambda r: (r.get("count_date") or r.get("created_at") or ""), reverse=True)
+        items: List[Dict[str, Any]] = []
+        variance_count = 0
+        unadjusted_count = 0
+        net_variance = 0.0
+        for r in sorted_rows:
+            mat = self.store.materials_by_id.get(r.get("material_id", ""))
+            var_qty = _num(r.get("variance_qty"))
+            has_var = abs(var_qty) > 1e-6
+            adj_id = str(r.get("adjustment_movement_id") or "").strip()
+            if has_var:
+                variance_count += 1
+                if not adj_id:
+                    unadjusted_count += 1
+            net_variance += var_qty
+            items.append(
+                {
+                    "countId": r["count_id"],
+                    "materialId": r.get("material_id", ""),
+                    "materialName": (mat.get("name") if mat else None) or r.get("material_id", ""),
+                    "uom": (mat.get("unit_of_measure") if mat else None) or "PC",
+                    "locationId": r.get("location_id", ""),
+                    "lotId": r.get("lot_id", ""),
+                    "plantId": r.get("plant_id", ""),
+                    "systemQty": _num_out(r.get("system_qty")),
+                    "countedQty": _num_out(r.get("counted_qty")),
+                    "varianceQty": _num_out(var_qty),
+                    "adjustmentMovementId": adj_id or None,
+                    "reconciliationStatus": (
+                        "MATCHED"
+                        if not has_var
+                        else ("ADJUSTED_IN_ERP" if adj_id else "PENDING_ERP_RECONCILIATION")
+                    ),
+                    "countedBy": r.get("counted_by", ""),
+                    "countDate": r.get("count_date", ""),
+                }
+            )
+        return {
+            "items": items[:200],
+            "summary": {
+                "totalCounts": len(rows),
+                "varianceCount": variance_count,
+                "unadjustedVarianceCount": unadjusted_count,
+                "netVarianceQty": round(net_variance, 3),
+            },
+        }
+
+    def create_cycle_count(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or "").strip()
+        location_id = str(payload.get("locationId") or "").strip()
+        lot_id = str(payload.get("lotId") or "").strip()
+        counted_raw = payload.get("countedQty")
+        if not material_id or not location_id or counted_raw is None:
+            raise HttpError(
+                400,
+                "INVALID_CYCLE_COUNT_PAYLOAD",
+                "materialId, locationId, and countedQty are required.",
+            )
+        try:
+            counted_qty = float(counted_raw)
+        except (TypeError, ValueError) as exc:
+            raise HttpError(400, "INVALID_CYCLE_COUNT_PAYLOAD", "countedQty must be numeric.") from exc
+        if counted_qty < 0:
+            raise HttpError(400, "INVALID_CYCLE_COUNT_PAYLOAD", "countedQty cannot be negative.")
+
+        mat = self.store.materials_by_id.get(material_id)
+        if not mat or (mat.get("tenant_id") and mat.get("tenant_id") != ctx.tenant_id):
+            raise HttpError(404, "MATERIAL_NOT_FOUND", f"Material {material_id} not found.")
+
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01"))
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+
+        with self._distributed_lock(
+            [f"cycle-count:{ctx.tenant_id}:{plant_id}:{material_id}:{location_id}"],
+            refresh_tables=["cycle_counts", "inventory_stock"],
+        ):
+            operation = "POST:/inventory/cycle-counts"
+            target_id = f"{plant_id}:{material_id}:{location_id}"
+            request_hash = json.dumps(
+                {"materialId": material_id, "locationId": location_id, "lotId": lot_id, "countedQty": counted_qty, "plantId": plant_id},
+                sort_keys=True,
+            )
+            replayed = self._lookup_idempotent_replay(ctx, operation, target_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            stock_rows = [
+                s
+                for s in self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+                if s.get("material_id") == material_id
+                and s.get("location_id") == location_id
+                and (not lot_id or s.get("lot_id") == lot_id)
+            ]
+            system_qty = sum(_num(s.get("on_hand_qty")) for s in stock_rows)
+            variance_qty = round(counted_qty - system_qty, 3)
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                count_id = f"CNT-{self._next_seq_number('cycle_counts', 'count_id', 'CNT-'):05d}"
+                row: CsvRow = {
+                    "count_id": count_id,
+                    "material_id": material_id,
+                    "location_id": location_id,
+                    "lot_id": lot_id,
+                    "system_qty": str(round(system_qty, 3)),
+                    "counted_qty": str(round(counted_qty, 3)),
+                    "variance_qty": str(variance_qty),
+                    "adjustment_movement_id": "",
+                    "counted_by": ctx.user_id,
+                    "count_date": now,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("cycle_counts", row, None)
+                resp = {
+                    "countId": count_id,
+                    "materialId": material_id,
+                    "materialName": mat.get("name") or material_id,
+                    "uom": mat.get("unit_of_measure") or "PC",
+                    "locationId": location_id,
+                    "lotId": lot_id,
+                    "plantId": plant_id,
+                    "systemQty": _num_out(system_qty),
+                    "countedQty": _num_out(counted_qty),
+                    "varianceQty": _num_out(variance_qty),
+                    "adjustmentMovementId": None,
+                    "reconciliationStatus": "MATCHED" if abs(variance_qty) <= 1e-6 else "PENDING_ERP_RECONCILIATION",
+                    "countedBy": ctx.user_id,
+                    "countDate": now,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=target_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "RECORD_CYCLE_COUNT", _tx_fn)
+
+    # -------------------------------------------------------------------------
+    # Hybrid Demand Planning & Forecasting (Decision 46, deterministic)
+    # -------------------------------------------------------------------------
+    def get_demand_forecasts(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, Any]:
+        materials = [
+            m
+            for m in self.store.get_table("materials")
+            if not ctx or not ctx.tenant_id or m.get("tenant_id") == ctx.tenant_id
+        ]
+        policies = {
+            p.get("material_id"): p
+            for p in self._filter_scope(self.store.get_table("material_policies"), plant_id, ctx)
+            if p.get("material_id")
+        }
+        stock_rows = self._filter_scope(self.store.get_table("inventory_stock"), plant_id, ctx)
+        movement_rows = self._filter_scope(self.store.get_table("inventory_movements"), plant_id, ctx)
+        pwos = self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)
+        orders = self._filter_scope(self.store.get_table("customer_orders"), plant_id, ctx)
+        pos = self._filter_scope(self.store.get_table("purchase_orders"), plant_id, ctx)
+
+        # 1. Historical consumption from outbound/issue movements
+        hist_consumption_by_mat: Dict[str, float] = {}
+        for mv in movement_rows:
+            mtype = str(mv.get("movement_type") or "").lower()
+            if mtype in ("issue", "consumption", "dispatch", "production_issue", "outbound"):
+                mid = mv.get("material_id", "")
+                hist_consumption_by_mat[mid] = hist_consumption_by_mat.get(mid, 0.0) + abs(_num(mv.get("quantity")))
+
+        # 2. Production plan x BOM demand for open work orders
+        prod_bom_demand_by_mat: Dict[str, float] = {}
+        for w in pwos:
+            if str(w.get("status") or "").lower() in ("completed", "cancelled", "closed"):
+                continue
+            w_qty = _num(w.get("quantity"))
+            bom_id = w.get("bom_id", "")
+            for bi in self.store.bom_items_by_bom_id.get(bom_id, []):
+                mid = bi.get("material_id", "")
+                if mid:
+                    prod_bom_demand_by_mat[mid] = prod_bom_demand_by_mat.get(mid, 0.0) + (
+                        w_qty * _num(bi.get("qty_per_unit"), 1.0)
+                    )
+
+        # 3. Open customer order x BOM demand
+        open_order_demand_by_mat: Dict[str, float] = {}
+        for o in orders:
+            if str(o.get("status") or "").lower() in ("delivered", "cancelled", "rejected", "closed"):
+                continue
+            for oi in self.store.order_items_by_order_id.get(o["order_id"], []):
+                prod_id = oi.get("product_id", "")
+                o_qty = _num(oi.get("quantity"))
+                boms = self.store.boms_by_product_id.get(prod_id, [])
+                if boms:
+                    for bi in self.store.bom_items_by_bom_id.get(boms[0]["bom_id"], []):
+                        mid = bi.get("material_id", "")
+                        if mid:
+                            open_order_demand_by_mat[mid] = open_order_demand_by_mat.get(mid, 0.0) + (
+                                o_qty * _num(bi.get("qty_per_unit"), 1.0)
+                            )
+
+        # 4. On-hand + in-transit + open PO receipts
+        on_hand_by_mat: Dict[str, float] = {}
+        in_transit_by_mat: Dict[str, float] = {}
+        for s in stock_rows:
+            mid = s.get("material_id", "")
+            on_hand_by_mat[mid] = on_hand_by_mat.get(mid, 0.0) + _num(s.get("on_hand_qty"))
+            in_transit_by_mat[mid] = in_transit_by_mat.get(mid, 0.0) + _num(s.get("in_transit_qty"))
+
+        open_po_qty_by_mat: Dict[str, float] = {}
+        for p in pos:
+            if str(p.get("status") or "").lower() in ("closed", "cancelled", "rejected"):
+                continue
+            for ln in self.store.po_lines_by_po_id.get(p["po_id"], []):
+                mid = ln.get("material_id", "")
+                if mid:
+                    open_po_qty_by_mat[mid] = open_po_qty_by_mat.get(mid, 0.0) + max(
+                        0.0, _num(ln.get("quantity")) - _num(ln.get("received_qty"))
+                    )
+
+        forecasts: List[Dict[str, Any]] = []
+        for mat in materials:
+            mid = mat["material_id"]
+            pol = policies.get(mid, {})
+            safety_stock = _num(pol.get("safety_stock"))
+            reorder_point = _num(pol.get("reorder_point"))
+            lead_time_days = int(_num(pol.get("lead_time_days"), 7.0))
+
+            hist_qty = round(hist_consumption_by_mat.get(mid, 0.0), 2)
+            prod_bom_qty = round(prod_bom_demand_by_mat.get(mid, 0.0), 2)
+            order_demand_qty = round(open_order_demand_by_mat.get(mid, 0.0), 2)
+            # Hybrid forecast: operational BOM + open order demand + baseline historical buffer
+            gross_forecast = round(max(prod_bom_qty, order_demand_qty) + (0.25 * hist_qty), 2)
+
+            on_hand = round(on_hand_by_mat.get(mid, 0.0), 2)
+            expected_inbound = round(in_transit_by_mat.get(mid, 0.0) + open_po_qty_by_mat.get(mid, 0.0), 2)
+            projected_net = round(on_hand + expected_inbound - gross_forecast - safety_stock, 2)
+            recommended_reorder = round(max(0.0, -projected_net) if projected_net < 0 or on_hand < reorder_point else 0.0, 2)
+
+            forecasts.append(
+                {
+                    "materialId": mid,
+                    "materialName": mat.get("name") or mid,
+                    "uom": mat.get("unit_of_measure") or "PC",
+                    "plantId": plant_id or "ALL",
+                    "historicalConsumptionQty": hist_qty,
+                    "productionBomDemandQty": prod_bom_qty,
+                    "openOrderDemandQty": order_demand_qty,
+                    "hybridForecastQty": gross_forecast,
+                    "onHandQty": on_hand,
+                    "expectedInboundQty": expected_inbound,
+                    "safetyStockQty": safety_stock,
+                    "reorderPointQty": reorder_point,
+                    "leadTimeDays": lead_time_days,
+                    "projectedNetPosition": projected_net,
+                    "recommendedReorderQty": recommended_reorder,
+                    "riskLevel": "HIGH" if projected_net < 0 else ("MEDIUM" if on_hand < reorder_point else "LOW"),
+                    "assumptions": "Deterministic hybrid: max(production BOM, open customer orders) + 25% historical consumption vs on-hand + expected PO/in-transit.",
+                }
+            )
+
+        forecasts.sort(key=lambda x: (-x["recommendedReorderQty"], x["projectedNetPosition"]))
+        return {
+            "plantId": plant_id or "ALL",
+            "methodology": "DETERMINISTIC_HYBRID_BOM_ORDER_HISTORICAL",
+            "items": forecasts[:100],
+            "summary": {
+                "materialsEvaluated": len(forecasts),
+                "highRiskCount": sum(1 for f in forecasts if f["riskLevel"] == "HIGH"),
+                "reorderRecommendedCount": sum(1 for f in forecasts if f["recommendedReorderQty"] > 0),
+            },
+        }
+
+    # -------------------------------------------------------------------------
+    # Supplier RFQ Quotation Submission (Workstream 5)
+    # -------------------------------------------------------------------------
+    def submit_rfq_quote(
+        self,
+        rfq_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        rfq = self.store.rfqs_by_id.get(rfq_id)
+        if not rfq:
+            raise HttpError(404, "RFQ_NOT_FOUND", f"RFQ {rfq_id} not found.")
+        assert_entity_scope(ctx, rfq, f"RFQ {rfq_id}")
+
+        if str(rfq.get("status") or "").lower() != "open":
+            raise HttpError(409, "RFQ_NOT_OPEN", f"RFQ {rfq_id} is {rfq.get('status')} and cannot accept quotes.")
+
+        supplier_id = str(payload.get("supplierId") or "").strip()
+        if not supplier_id:
+            raise HttpError(400, "INVALID_QUOTE_PAYLOAD", "supplierId is required.")
+        supplier = next(
+            (s for s in self.store.get_table("suppliers") if s.get("supplier_id") == supplier_id and s.get("tenant_id") == ctx.tenant_id),
+            None,
+        )
+        if not supplier:
+            raise HttpError(404, "SUPPLIER_NOT_FOUND", f"Supplier {supplier_id} not found.")
+
+        try:
+            unit_price = float(payload.get("unitPrice"))
+            lead_time_days = int(payload.get("leadTimeDays"))
+            freight = float(payload.get("freight") or 0.0)
+            duty_tax = float(payload.get("dutyTax") or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise HttpError(400, "INVALID_QUOTE_PAYLOAD", "unitPrice, leadTimeDays, freight, and dutyTax must be numeric.") from exc
+
+        if unit_price <= 0 or lead_time_days <= 0 or freight < 0 or duty_tax < 0:
+            raise HttpError(400, "INVALID_QUOTE_PAYLOAD", "unitPrice and leadTimeDays must be positive.")
+
+        operation = f"POST:/procurement/rfqs/{rfq_id}/quotes"
+        request_hash = json.dumps(
+            {
+                "rfqId": rfq_id,
+                "supplierId": supplier_id,
+                "unitPrice": unit_price,
+                "leadTimeDays": lead_time_days,
+                "freight": freight,
+                "dutyTax": duty_tax,
+            },
+            sort_keys=True,
+        )
+        replayed = self._lookup_idempotent_replay(ctx, operation, rfq_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
+        landed_cost = round(unit_price + freight + duty_tax, 2)
+        payment_terms = str(payload.get("paymentTerms") or "Net 30")
+        valid_until = str(payload.get("validUntil") or rfq.get("deadline") or "")
+        now = self._now_str()
+
+        def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+            qt_id = f"QT-{self._next_seq_number('supplier_quotes', 'quote_id', 'QT-'):06d}"
+            q_row: CsvRow = {
+                "quote_id": qt_id,
+                "rfq_id": rfq_id,
+                "supplier_id": supplier_id,
+                "price": str(round(unit_price, 2)),
+                "currency_code": str(payload.get("currencyCode") or "INR"),
+                "lead_time": str(lead_time_days),
+                "freight": str(round(freight, 2)),
+                    "duty_tax": str(round(duty_tax, 2)),
+                "landed_cost": str(landed_cost),
+                "payment_terms": payment_terms,
+                "valid_until": valid_until,
+                "is_selected": "False",
+                "tenant_id": ctx.tenant_id,
+                "plant_id": rfq.get("plant_id") or ctx.plant_id or "P01",
+                "created_at": now,
+                "updated_at": now,
+            }
+            tx.upsert("supplier_quotes", q_row, None)
+
+            def _after() -> None:
+                live = self.store.get_live_row("supplier_quotes", qt_id) or q_row
+                self.store.push_group(self.store.quotes_by_rfq_id, rfq_id, live)
+
+            tx.on_after_commit(_after)
+            resp = {
+                "quoteId": qt_id,
+                "rfqId": rfq_id,
+                "supplierId": supplier_id,
+                "supplierName": supplier.get("name") or supplier_id,
+                "unitPrice": round(unit_price, 2),
+                "freight": round(freight, 2),
+                "dutyTax": round(duty_tax, 2),
+                "landedCost": landed_cost,
+                "leadTimeDays": lead_time_days,
+                "paymentTerms": payment_terms,
+                "validUntil": valid_until,
+                "isSelected": False,
+            }
+            if idempotency_key:
+                tx.save_idempotency(
+                    raw_key=idempotency_key,
+                    operation=operation,
+                    target_id=rfq_id,
+                    request_hash=request_hash,
+                    status_code=201,
+                    response=resp,
+                )
+            return resp
+
+        return self.store.run_transaction(self._actor(ctx), "SUBMIT_RFQ_QUOTE", _tx_fn)
 
 

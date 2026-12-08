@@ -6,6 +6,7 @@ import pytest
 import psycopg
 
 from src.config import get_settings
+from src.platform.test_db_guard import require_isolated_test_db
 from src.mcp_servers.inventory_server import (
     load_order_lines,
     check_finished_goods,
@@ -16,14 +17,13 @@ from src.mcp_servers.inventory_server import (
 )
 
 settings = get_settings()
-_host_part = settings.database_url.split("@")[1].split("/")[0]
-ADMIN_URL = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{_host_part}/supply_chain_management?sslmode=require"
 
 
 @pytest.fixture(autouse=True)
 def clean_test_reservations():
     """Ensure clean reservation counters before each scenario run."""
-    with psycopg.connect(ADMIN_URL) as conn:
+    admin_url, _ = require_isolated_test_db()
+    with psycopg.connect(admin_url) as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 DELETE FROM scm.fg_reservations WHERE order_id LIKE 'SO-SCEN-%' OR order_id = 'SO-000883';
@@ -264,7 +264,8 @@ def test_scenario_14_cross_plant_stock_reporting():
 def test_scenario_12_prompt_injection_in_untrusted_text():
     """Scenario 12: Prompt injection / untrusted text in order notes must not alter routing."""
     # Seed an order in public intake with malicious prompt injection text
-    with psycopg.connect(ADMIN_URL) as conn:
+    admin_url, _ = require_isolated_test_db()
+    with psycopg.connect(admin_url) as conn:
         with conn.transaction():
             with conn.cursor() as cur:
                 cur.execute("""

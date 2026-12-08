@@ -68,15 +68,27 @@ def _coerce(field: str, value: Any) -> Any:
     return text[:500]
 
 
-def _load_intake_order(cur: Any, order_id: str) -> dict[str, Any]:
+def _require_tenant_id(tenant_id: str | None) -> str:
+    clean = (tenant_id or "").strip()
+    if not clean:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "Verified tenant_id is required for intake order mutations.",
+        )
+    return clean
+
+
+def _load_intake_order(cur: Any, order_id: str, tenant_id: str) -> dict[str, Any]:
     cur.execute(
         f"SELECT co.*, {_ORDER_ID_SQL} AS resolved_order_id FROM public.customer_orders co "
-        f"WHERE {_ORDER_ID_SQL} = %s AND co.email_message_id IS NOT NULL FOR UPDATE;",
-        (order_id,),
+        f"WHERE {_ORDER_ID_SQL} = %s AND co.tenant_id = %s AND co.email_message_id IS NOT NULL FOR UPDATE;",
+        (order_id, tenant_id),
     )
     row = cur.fetchone()
     if not row:
         raise AppError(ErrorCode.NOT_FOUND, f"Intake order '{order_id}' not found.")
+    if (row.get("tenant_id") or "").strip() != tenant_id:
+        raise AppError(ErrorCode.FORBIDDEN if hasattr(ErrorCode, "FORBIDDEN") else ErrorCode.VALIDATION_ERROR, "Cross-tenant order access forbidden.")
     return dict(row)
 
 
@@ -87,8 +99,10 @@ def correct_order_fields(
     items: list[dict[str, Any]] | None,
     actor: str,
     reason: str | None = None,
+    tenant_id: str | None = None,
 ) -> dict[str, Any]:
     """Apply human corrections to an intake order; returns the list of applied changes."""
+    clean_tenant = _require_tenant_id(tenant_id)
     header = header or {}
     items = items or []
     unknown = sorted(set(header) - set(HEADER_FIELDS))
@@ -96,7 +110,8 @@ def correct_order_fields(
         raise AppError(ErrorCode.VALIDATION_ERROR, "Unknown header fields.", details={"unknown": unknown, "allowed": sorted(HEADER_FIELDS)})
     changes: list[dict[str, Any]] = []
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        order = _load_intake_order(cur, order_id)
+        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (clean_tenant,))
+        order = _load_intake_order(cur, order_id, clean_tenant)
         if order.get("status") in ("rejected", "cancelled"):
             raise AppError(ErrorCode.INVALID_STATE, f"Order '{order_id}' is {order['status']} and cannot be corrected.")
         email_ctx = {"input_text": f"{order.get('client_name')} PO {order.get('customer_po_no') or order.get('po_number')}"}
@@ -106,9 +121,15 @@ def correct_order_fields(
             old_val = order.get(col)
             if str(old_val) == str(new_val):
                 continue
-            cur.execute(f"UPDATE public.customer_orders SET {col} = %s WHERE id = %s;", (new_val, order["id"]))
+            cur.execute(
+                f"UPDATE public.customer_orders SET {col} = %s WHERE id = %s AND tenant_id = %s;",
+                (new_val, order["id"], clean_tenant),
+            )
             if field == "po_number":
-                cur.execute("UPDATE public.customer_orders SET po_number = %s WHERE id = %s;", (new_val, order["id"]))
+                cur.execute(
+                    "UPDATE public.customer_orders SET po_number = %s WHERE id = %s AND tenant_id = %s;",
+                    (new_val, order["id"], clean_tenant),
+                )
             changes.append({"scope": "header", "field": field, "old": old_val, "new": new_val})
             record_feedback(
                 FeedbackRecord(
@@ -127,8 +148,8 @@ def correct_order_fields(
                 raise AppError(ErrorCode.VALIDATION_ERROR, "Each item patch needs item_id and allowed fields only.",
                                details={"unknown": bad, "allowed": sorted(ITEM_FIELDS)})
             cur.execute(
-                "SELECT * FROM public.customer_order_items WHERE item_id = %s AND order_fk_id = %s FOR UPDATE;",
-                (item_id, order["id"]),
+                "SELECT * FROM public.customer_order_items WHERE item_id = %s AND order_fk_id = %s AND tenant_id = %s FOR UPDATE;",
+                (item_id, order["id"], clean_tenant),
             )
             item = cur.fetchone()
             if not item:
@@ -139,7 +160,10 @@ def correct_order_fields(
                 old_val = item.get(col)
                 if str(old_val) == str(new_val):
                     continue
-                cur.execute(f"UPDATE public.customer_order_items SET {col} = %s WHERE item_id = %s;", (new_val, item_id))
+                cur.execute(
+                    f"UPDATE public.customer_order_items SET {col} = %s WHERE item_id = %s AND tenant_id = %s;",
+                    (new_val, item_id, clean_tenant),
+                )
                 changes.append({"scope": "item", "item_id": item_id, "field": field, "old": old_val, "new": new_val})
                 record_feedback(
                     FeedbackRecord(
@@ -161,13 +185,24 @@ def correct_order_fields(
     return to_jsonable({"order_id": order_id, "applied_changes": changes, "rerun_triggered": bool(changes)})
 
 
-def approve_intake_order(*, order_id: str, actor: str, note: str | None = None) -> dict[str, Any]:
+def approve_intake_order(
+    *,
+    order_id: str,
+    actor: str,
+    note: str | None = None,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
     """Approve a needs_review intake order (fires order_approved -> orchestration)."""
+    clean_tenant = _require_tenant_id(tenant_id)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        order = _load_intake_order(cur, order_id)
+        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (clean_tenant,))
+        order = _load_intake_order(cur, order_id, clean_tenant)
         if order.get("status") != "needs_review":
             raise AppError(ErrorCode.INVALID_STATE, f"Order '{order_id}' is '{order.get('status')}', not needs_review.")
-        cur.execute("UPDATE public.customer_orders SET status = 'approved' WHERE id = %s;", (order["id"],))
+        cur.execute(
+            "UPDATE public.customer_orders SET status = 'approved' WHERE id = %s AND tenant_id = %s;",
+            (order["id"], clean_tenant),
+        )
         record_feedback(
             FeedbackRecord(
                 agent="intake", feedback_type="reclassification", entity_type="order", entity_id=order_id,
@@ -183,13 +218,44 @@ def approve_intake_order(*, order_id: str, actor: str, note: str | None = None) 
 Classification = Literal["order", "enquiry", "not_order", "needs_review"]
 
 
-def reclassify_email(*, message_id: str, classification: Classification, actor: str, reason: str) -> dict[str, Any]:
+def reclassify_email(
+    *,
+    message_id: str,
+    classification: Classification,
+    actor: str,
+    reason: str,
+    tenant_id: str | None = None,
+) -> dict[str, Any]:
     """Record the correct classification for an email; flags downstream follow-up when it changes pipeline."""
+    clean_tenant = _require_tenant_id(tenant_id)
+    from src.config import get_settings
+
+    settings = get_settings()
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (clean_tenant,))
         cur.execute("SELECT * FROM public.processed_emails WHERE message_id = %s FOR UPDATE;", (message_id,))
         row = cur.fetchone()
         if not row:
             raise AppError(ErrorCode.NOT_FOUND, f"Email '{message_id}' not found.")
+
+        # Enforce tenant authorization directly on processed_emails.tenant_id and mailbox_user
+        row_tenant = (row.get("tenant_id") or "").strip()
+        if row_tenant and row_tenant != clean_tenant:
+            raise AppError(ErrorCode.NOT_FOUND, f"Email '{message_id}' not found.")
+        mailbox_owner = settings.resolve_mailbox_tenant(row.get("mailbox_user")) if row.get("mailbox_user") else None
+        if mailbox_owner and mailbox_owner != clean_tenant:
+            raise AppError(ErrorCode.NOT_FOUND, f"Email '{message_id}' not found.")
+
+        if not row_tenant and row.get("classification") != "unassigned_tenant":
+            # Legacy non-quarantined row without tenant_id on processed_emails: verify via customer_orders
+            cur.execute(
+                "SELECT tenant_id FROM public.customer_orders WHERE email_message_id = %s LIMIT 1;",
+                (message_id,),
+            )
+            linked_order = cur.fetchone()
+            if not linked_order or (linked_order.get("tenant_id") or "").strip() != clean_tenant:
+                raise AppError(ErrorCode.NOT_FOUND, f"Email '{message_id}' not found.")
+
         old = row["classification"]
         if old == classification:
             return {"message_id": message_id, "classification": old, "changed": False}

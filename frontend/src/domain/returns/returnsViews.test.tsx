@@ -1,8 +1,10 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from '@/core/auth/AuthContext';
 import { RouterProvider } from '@/core/router/RouterContext';
+import { createAppQueryClient } from '@/core/query/queryClient';
 import { CANONICAL_ROUTES } from '@/core/router/registry';
 import { DEV_PLATFORM_PERSONAS } from '@/dev/personas';
 import { apiClient } from '@/services/api/client';
@@ -51,30 +53,37 @@ describe('Returns & Debit Notes Frontend Integration', () => {
   });
 
   it('renders ReturnsView, ReturnDetailView, and DebitNotesView without crashing', () => {
+    const qc = createAppQueryClient();
     const returnsHtml = renderToStaticMarkup(
-      <RouterProvider>
-        <AuthProvider>
-          <ReturnsView />
-        </AuthProvider>
-      </RouterProvider>,
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <AuthProvider>
+            <ReturnsView />
+          </AuthProvider>
+        </RouterProvider>
+      </QueryClientProvider>,
     );
     expect(returnsHtml).toContain('Returns &amp; RMA Workspace');
 
     const detailHtml = renderToStaticMarkup(
-      <RouterProvider>
-        <AuthProvider>
-          <ReturnDetailView rmaId="RMA-TEST-1" />
-        </AuthProvider>
-      </RouterProvider>,
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <AuthProvider>
+            <ReturnDetailView rmaId="RMA-TEST-1" />
+          </AuthProvider>
+        </RouterProvider>
+      </QueryClientProvider>,
     );
     expect(detailHtml).toContain('Loading RMA RMA-TEST-1...');
 
     const dnHtml = renderToStaticMarkup(
-      <RouterProvider>
-        <AuthProvider>
-          <DebitNotesView />
-        </AuthProvider>
-      </RouterProvider>,
+      <QueryClientProvider client={qc}>
+        <RouterProvider>
+          <AuthProvider>
+            <DebitNotesView />
+          </AuthProvider>
+        </RouterProvider>
+      </QueryClientProvider>,
     );
     expect(dnHtml).toContain('Debit Notes &amp; Supplier Claims');
   });
@@ -84,10 +93,10 @@ describe('Returns & Debit Notes Frontend Integration', () => {
     const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({} as any);
 
     await returnsApi.list({ returnType: 'supplier', status: 'authorized', page: 2, limit: 10 });
-    expect(getSpy).toHaveBeenCalledWith('/returns?return_type=supplier&status=authorized&page=2&limit=10');
+    expect(getSpy).toHaveBeenCalledWith('/returns?return_type=supplier&status=authorized&page=2&limit=10', undefined, undefined);
 
     await returnsApi.getDetail('RMA-100');
-    expect(getSpy).toHaveBeenCalledWith('/returns/RMA-100');
+    expect(getSpy).toHaveBeenCalledWith('/returns/RMA-100', undefined, undefined);
 
     await returnsApi.authorize('RMA-100', { expectedVersion: 1 });
     expect(postSpy).toHaveBeenCalledWith('/returns/RMA-100/authorize', { expectedVersion: 1 });
@@ -113,7 +122,7 @@ describe('Returns & Debit Notes Frontend Integration', () => {
     }, 'idem-disp-1');
 
     await debitNotesApi.list({ status: 'approved', page: 1, limit: 25 });
-    expect(getSpy).toHaveBeenCalledWith('/debit-notes?status=approved&page=1&limit=25');
+    expect(getSpy).toHaveBeenCalledWith('/debit-notes?status=approved&page=1&limit=25', undefined, undefined);
 
     await debitNotesApi.submit('DN-1', { expectedVersion: 1 }, 'idem-sub-1');
     expect(postSpy).toHaveBeenCalledWith('/debit-notes/DN-1/submit', { expectedVersion: 1 }, 'idem-sub-1');

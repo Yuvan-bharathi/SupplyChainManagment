@@ -485,8 +485,12 @@ async def execute_deterministic_react_workflow(
         "items": [item.model_dump() for item in items]
     }
 
-    # 8. Save Order via DB MCP tool
-    raw_save = await tools_map["save_order"].ainvoke({"order": order_dict})
+    # 8. Save Order via DB MCP tool (pass server-side authenticated mailbox_user; never LLM tenant_id)
+    from src.config import get_settings
+
+    raw_save = await tools_map["save_order"].ainvoke(
+        {"order": order_dict, "mailbox_user": get_settings().imap_user or None}
+    )
     save_result = parse_tool_output(raw_save)
     if not isinstance(save_result, dict):
         save_result = {"status": assigned_status, "order_id": None, "confidence": assigned_confidence}

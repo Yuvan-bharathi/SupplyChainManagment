@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -7,9 +8,10 @@ import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { GearLoader } from '@/components/feedback/GearLoader';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
-import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { classifyApiError, formatMutationError } from '@/core/errors/apiErrorClassifier';
+import { queryKeys } from '@/core/query/queryKeys';
 import { returnsApi } from '@/services/api/supplyChainApi';
-import type { ReturnAuthorizationDto, ReturnItemDto } from '@/services/api/types';
+import type { ReturnItemDto } from '@/services/api/types';
 import { ArrowLeft, CheckCircle2, PackageCheck, Truck, FileText } from 'lucide-react';
 
 interface ReturnDetailViewProps {
@@ -17,14 +19,10 @@ interface ReturnDetailViewProps {
 }
 
 export const ReturnDetailView: React.FC<ReturnDetailViewProps> = ({ rmaId }) => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, currentPlant, currentUser, tenantId } = useAuth();
   const { navigate } = useRouter();
+  const queryClient = useQueryClient();
 
-  const [rma, setRma] = useState<ReturnAuthorizationDto | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
-
-  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
@@ -43,135 +41,160 @@ export const ReturnDetailView: React.FC<ReturnDetailViewProps> = ({ rmaId }) => 
   const canDispatch = hasPermission('rma.dispatch');
   const canViewDebitNotes = hasPermission('debit_note.view');
 
-  const loadDetail = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await returnsApi.getDetail(rmaId);
-      setRma(data);
-      const nextRecQty: Record<string, string> = {};
-      const nextDisp: Record<string, 'restock' | 'quarantine' | 'scrap'> = {};
-      const nextQc: Record<string, string> = {};
-      const nextDispQty: Record<string, string> = {};
-      const nextBucket: Record<string, 'damaged_rejected' | 'qc_hold' | 'on_hand'> = {};
-      for (const item of data.items || []) {
-        const remaining = Math.max(0, item.requestedQty - item.receivedQty);
-        nextRecQty[item.returnItemId] = String(remaining || item.requestedQty);
-        nextDisp[item.returnItemId] = 'restock';
-        nextQc[item.returnItemId] = 'PASS';
-        nextDispQty[item.returnItemId] = String(item.requestedQty);
-        nextBucket[item.returnItemId] = 'damaged_rejected';
-      }
-      setReceiveQtyMap(nextRecQty);
-      setDispositionMap(nextDisp);
-      setQcResultMap(nextQc);
-      setDispatchQtyMap(nextDispQty);
-      setSourceBucketMap(nextBucket);
-    } catch (err) {
-      setLoadError(classifyApiError(err, `Failed to load RMA ${rmaId}.`));
-    } finally {
-      setLoading(false);
-    }
-  }, [rmaId]);
+  const scope = { tenantId, plantId: currentPlant, userId: currentUser.id };
+
+  const detailQuery = useQuery({
+    queryKey: queryKeys.returns.detail(scope, rmaId),
+    queryFn: ({ signal }) => returnsApi.getDetail(rmaId, signal),
+    staleTime: 30_000,
+  });
+
+  const rma = detailQuery.data ?? null;
+  const loading = detailQuery.isLoading;
+  const loadError = detailQuery.error
+    ? classifyApiError(detailQuery.error, `Failed to load RMA ${rmaId}.`)
+    : null;
 
   useEffect(() => {
-    void loadDetail();
-  }, [loadDetail]);
+    if (!rma) return;
+    const nextRecQty: Record<string, string> = {};
+    const nextDisp: Record<string, 'restock' | 'quarantine' | 'scrap'> = {};
+    const nextQc: Record<string, string> = {};
+    const nextDispQty: Record<string, string> = {};
+    const nextBucket: Record<string, 'damaged_rejected' | 'qc_hold' | 'on_hand'> = {};
+    for (const item of rma.items || []) {
+      const remaining = Math.max(0, item.requestedQty - item.receivedQty);
+      nextRecQty[item.returnItemId] = String(remaining || item.requestedQty);
+      nextDisp[item.returnItemId] = 'restock';
+      nextQc[item.returnItemId] = 'PASS';
+      nextDispQty[item.returnItemId] = String(item.requestedQty);
+      nextBucket[item.returnItemId] = 'damaged_rejected';
+    }
+    setReceiveQtyMap(nextRecQty);
+    setDispositionMap(nextDisp);
+    setQcResultMap(nextQc);
+    setDispatchQtyMap(nextDispQty);
+    setSourceBucketMap(nextBucket);
+  }, [rma]);
+
+  const authorizeMutation = useMutation({
+    mutationFn: (expectedVersion: number) => returnsApi.authorize(rmaId, { expectedVersion }),
+    onSuccess: (updated) => {
+      setActionSuccess(`RMA ${updated.rmaId} authorized.`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.detail(scope, rmaId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.all(scope) });
+    },
+    onError: (err) => {
+      setActionError(formatMutationError(err, 'Failed to authorize RMA.'));
+    },
+  });
+
+  const receiveMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof returnsApi.receive>[1]) => returnsApi.receive(rmaId, payload),
+    onSuccess: () => {
+      setActionSuccess(`Customer return receipt recorded for ${rmaId}.`);
+      setReceiveNotes('');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.detail(scope, rmaId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(scope) });
+    },
+    onError: (err) => {
+      setActionError(formatMutationError(err, 'Failed to record customer return receipt.'));
+    },
+  });
+
+  const dispatchMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof returnsApi.dispatch>[1]) => returnsApi.dispatch(rmaId, payload),
+    onSuccess: () => {
+      setActionSuccess(`Supplier return dispatched for ${rmaId}.`);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.detail(scope, rmaId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.inventory.all(scope) });
+    },
+    onError: (err) => {
+      setActionError(formatMutationError(err, 'Failed to dispatch supplier return.'));
+    },
+  });
+
+  const busyAction = authorizeMutation.isPending
+    ? 'authorize'
+    : receiveMutation.isPending
+      ? 'receive'
+      : dispatchMutation.isPending
+        ? 'dispatch'
+        : null;
+
+  const loadDetail = () => {
+    void detailQuery.refetch();
+  };
 
   const handleAuthorize = async () => {
     if (!rma) return;
-    setBusyAction('authorize');
     setActionError(null);
     setActionSuccess(null);
-    try {
-      const updated = await returnsApi.authorize(rma.rmaId, { expectedVersion: rma.version });
-      setRma((prev) => (prev ? { ...prev, ...updated, items: updated.items ?? prev.items } : updated));
-      setActionSuccess(`RMA ${rma.rmaId} authorized.`);
-      await loadDetail();
-    } catch (err) {
-      setActionError(formatMutationError(err, 'Failed to authorize RMA.'));
-    } finally {
-      setBusyAction(null);
-    }
+    await authorizeMutation.mutateAsync(rma.version).catch(() => undefined);
   };
 
   const handleReceive = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rma || !rma.items?.length) return;
-    setBusyAction('receive');
     setActionError(null);
     setActionSuccess(null);
 
-    try {
-      const payloadItems = rma.items
-        .map((item) => ({
-          returnItemId: item.returnItemId,
-          receivedQty: Number(receiveQtyMap[item.returnItemId] ?? 0),
-          disposition: dispositionMap[item.returnItemId] ?? 'restock',
-          qcResult: qcResultMap[item.returnItemId] || 'PASS',
-          lotId: item.lotId || undefined,
-          materialId: item.materialId || undefined,
-        }))
-        .filter((x) => Number.isFinite(x.receivedQty) && x.receivedQty > 0);
+    const payloadItems = rma.items
+      .map((item) => ({
+        returnItemId: item.returnItemId,
+        receivedQty: Number(receiveQtyMap[item.returnItemId] ?? 0),
+        disposition: dispositionMap[item.returnItemId] ?? 'restock',
+        qcResult: qcResultMap[item.returnItemId] || 'PASS',
+        lotId: item.lotId || undefined,
+        materialId: item.materialId || undefined,
+      }))
+      .filter((x) => Number.isFinite(x.receivedQty) && x.receivedQty > 0);
 
-      if (payloadItems.length === 0) {
-        setActionError('Enter at least one positive received quantity.');
-        setBusyAction(null);
-        return;
-      }
+    if (payloadItems.length === 0) {
+      setActionError('Enter at least one positive received quantity.');
+      return;
+    }
 
-      await returnsApi.receive(rma.rmaId, {
+    await receiveMutation
+      .mutateAsync({
         items: payloadItems,
         expectedVersion: rma.version,
         notes: receiveNotes.trim() || undefined,
-      });
-      setActionSuccess(`Customer return receipt recorded for ${rma.rmaId}.`);
-      setReceiveNotes('');
-      await loadDetail();
-    } catch (err) {
-      setActionError(formatMutationError(err, 'Failed to record customer return receipt.'));
-    } finally {
-      setBusyAction(null);
-    }
+      })
+      .catch(() => undefined);
   };
 
   const handleDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rma || !rma.items?.length) return;
-    setBusyAction('dispatch');
     setActionError(null);
     setActionSuccess(null);
 
-    try {
-      const payloadItems = rma.items
-        .map((item) => ({
-          returnItemId: item.returnItemId,
-          dispatchedQty: Number(dispatchQtyMap[item.returnItemId] ?? 0),
-          sourceBucket: sourceBucketMap[item.returnItemId] ?? 'damaged_rejected',
-          dispatchRef: dispatchRef.trim() || undefined,
-          lotId: item.lotId || undefined,
-          materialId: item.materialId || undefined,
-        }))
-        .filter((x) => Number.isFinite(x.dispatchedQty) && x.dispatchedQty > 0);
+    const payloadItems = rma.items
+      .map((item) => ({
+        returnItemId: item.returnItemId,
+        dispatchedQty: Number(dispatchQtyMap[item.returnItemId] ?? 0),
+        sourceBucket: sourceBucketMap[item.returnItemId] ?? 'damaged_rejected',
+        dispatchRef: dispatchRef.trim() || undefined,
+        lotId: item.lotId || undefined,
+        materialId: item.materialId || undefined,
+      }))
+      .filter((x) => Number.isFinite(x.dispatchedQty) && x.dispatchedQty > 0);
 
-      if (payloadItems.length === 0) {
-        setActionError('Enter at least one positive dispatch quantity.');
-        setBusyAction(null);
-        return;
-      }
+    if (payloadItems.length === 0) {
+      setActionError('Enter at least one positive dispatch quantity.');
+      return;
+    }
 
-      await returnsApi.dispatch(rma.rmaId, {
+    await dispatchMutation
+      .mutateAsync({
         items: payloadItems,
         dispatchRef: dispatchRef.trim() || undefined,
         expectedVersion: rma.version,
-      });
-      setActionSuccess(`Supplier return dispatched for ${rma.rmaId}.`);
-      await loadDetail();
-    } catch (err) {
-      setActionError(formatMutationError(err, 'Failed to dispatch supplier return.'));
-    } finally {
-      setBusyAction(null);
-    }
+      })
+      .catch(() => undefined);
   };
 
   if (loading) {

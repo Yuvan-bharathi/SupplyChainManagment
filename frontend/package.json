@@ -7,11 +7,13 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "verify:bundle": "node scripts/verify-prod-bundle.mjs",
-    "test": "vitest run",
+    "test": "vitest run src",
+    "test:e2e": "playwright test",
     "lint": "oxlint",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.6",
     "clsx": "^2.1.1",
     "lucide-react": "^1.84.0",
     "react": "^19.3.1",
@@ -20,6 +22,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.0",

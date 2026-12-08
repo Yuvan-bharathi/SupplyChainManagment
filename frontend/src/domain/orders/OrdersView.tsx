@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card } from '@/components/primitives/Card';
 import { Button } from '@/components/primitives/Button';
 import { Badge } from '@/components/primitives/Badge';
@@ -7,8 +8,9 @@ import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/compon
 import { ordersApi } from '@/services/api/supplyChainApi';
 import type { OrderSummaryDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
-import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { classifyApiError, isDemoMockEnabled } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { queryKeys } from '@/core/query/queryKeys';
 import { fetchOrdersViewData } from '@/domain/criticalViewActions';
 import {
   ShoppingCart,
@@ -37,37 +39,77 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
   onNavigate,
   initialCreateOpen = false,
 }) => {
-  const { currentPlant, currentUser } = useAuth();
-  const [orders, setOrders] = useState<OrderSummaryDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { currentPlant, currentUser, tenantId } = useAuth();
+  const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [totalOrders, setTotalOrders] = useState(0);
   const [showCreateModal, setShowCreateModal] = useState(initialCreateOpen);
   const [newCustomerPo, setNewCustomerPo] = useState('');
   const [newQty, setNewQty] = useState(2500);
   const [newReqDate, setNewReqDate] = useState('2026-12-28');
-  const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
-  const loadOrders = async () => {
-    setLoading(true);
-    const res = await fetchOrdersViewData({ plantId: currentPlant, status: statusFilter, page, limit: 20 });
-    setOrders(res.orders);
-    setTotalPages(res.totalPages);
-    setTotalOrders(res.totalOrders);
-    setLoadError(res.error);
-    setLoading(false);
+  const scope = { tenantId, plantId: currentPlant, userId: currentUser.id };
+  const filters = { status: statusFilter, page, limit: 20 };
+
+  const ordersQuery = useQuery<{ orders: OrderSummaryDto[]; totalPages: number; totalOrders: number }>({
+    queryKey: queryKeys.orders.list(scope, filters),
+    queryFn: async ({ signal }) => {
+      try {
+        const res = await ordersApi.list({
+          plantId: currentPlant,
+          status: statusFilter,
+          page,
+          limit: 20,
+        }, signal);
+        return {
+          orders: res.items,
+          totalPages: res.pagination.totalPages,
+          totalOrders: res.pagination.total,
+        };
+      } catch (err) {
+        if (isDemoMockEnabled()) {
+          const fallback = await fetchOrdersViewData({ plantId: currentPlant, status: statusFilter, page, limit: 20 });
+          if (!fallback.error) {
+            return {
+              orders: fallback.orders,
+              totalPages: fallback.totalPages,
+              totalOrders: fallback.totalOrders,
+            };
+          }
+        }
+        throw err;
+      }
+    },
+    staleTime: 30_000,
+  });
+
+  const createOrderMutation = useMutation({
+    mutationFn: (payload: { customerPoNo?: string; quantity: number; requestedDate: string; plantId: string }) =>
+      ordersApi.create(payload),
+    onSuccess: (created) => {
+      setShowCreateModal(false);
+      setNewCustomerPo('');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.orders.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(scope) });
+      onNavigate(`/app/orders/${created.id}`);
+    },
+    onError: (err: any) => {
+      alert(err?.message || 'Unable to create order');
+    },
+  });
+
+  const orders = ordersQuery.data?.orders ?? [];
+  const totalPages = ordersQuery.data?.totalPages ?? 1;
+  const totalOrders = ordersQuery.data?.totalOrders ?? 0;
+  const loading = ordersQuery.isLoading;
+  const creating = createOrderMutation.isPending;
+  const loadError = ordersQuery.error
+    ? classifyApiError(ordersQuery.error, 'Unable to load customer orders.')
+    : null;
+
+  const loadOrders = () => {
+    void ordersQuery.refetch();
   };
-
-  useEffect(() => {
-    setPage(1);
-  }, [currentPlant, statusFilter]);
-
-  useEffect(() => {
-    loadOrders();
-  }, [currentPlant, statusFilter, page]);
 
   const canCreateOrder =
     currentUser.permissions.includes('system.all') ||
@@ -75,22 +117,12 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
 
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    setCreating(true);
-    try {
-      const created = await ordersApi.create({
-        customerPoNo: newCustomerPo || undefined,
-        quantity: newQty,
-        requestedDate: newReqDate,
-        plantId: currentPlant,
-      });
-      setShowCreateModal(false);
-      setNewCustomerPo('');
-      onNavigate(`/app/orders/${created.id}`);
-    } catch (err: any) {
-      alert(err?.message || 'Unable to create order');
-    } finally {
-      setCreating(false);
-    }
+    await createOrderMutation.mutateAsync({
+      customerPoNo: newCustomerPo || undefined,
+      quantity: newQty,
+      requestedDate: newReqDate,
+      plantId: currentPlant,
+    }).catch(() => undefined);
   };
 
   const columns: Column<OrderSummaryDto>[] = [
@@ -200,7 +232,10 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
           <button
             type="button"
             key={st}
-            onClick={() => setStatusFilter(st)}
+            onClick={() => {
+              setStatusFilter(st);
+              setPage(1);
+            }}
             className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer border ${
               statusFilter === st
                 ? 'bg-[var(--brand-purple)] text-white border-[var(--brand-purple)]'

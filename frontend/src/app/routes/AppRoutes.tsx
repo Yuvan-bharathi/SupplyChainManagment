@@ -8,32 +8,58 @@ import { DeferredRouteView } from '@/app/views/DeferredRouteView';
 import { AccessDeniedView } from '@/app/views/AccessDeniedView';
 import { ParamRouteView } from '@/app/views/ParamRouteView';
 
-// Domain views
+// Core synchronous views (keep fast initial shell)
 import { CommandCentreView } from '@/domain/command-centre/CommandCentreView';
 import { OrdersView } from '@/domain/orders/OrdersView';
-import { OrderDetailView } from '@/domain/orders/OrderDetailView';
 import { InventoryView } from '@/domain/inventory/InventoryView';
 import { InventorySubViews } from '@/domain/inventory/InventorySubViews';
-import { ProcurementView } from '@/domain/procurement/ProcurementView';
 import { ApprovalsView } from '@/domain/approvals/ApprovalsView';
 import { ExceptionsView } from '@/domain/exceptions/ExceptionsView';
 import { InboundView } from '@/domain/inbound/InboundView';
-import { LogisticsView } from '@/domain/logistics/LogisticsView';
 import { AgentOpsView } from '@/domain/agent-ops/AgentOpsView';
+import { AuditView } from '@/domain/audit/AuditView';
+import { WorkspaceProfileView } from '@/domain/workspaces/WorkspaceProfileView';
 
-// The agent flow demo is self-contained and fairly large, so it loads as its own chunk.
+// Route-level lazy chunks for heavy domain views
+const OrderDetailView = React.lazy(() =>
+  import('@/domain/orders/OrderDetailView').then((m) => ({ default: m.OrderDetailView })),
+);
+const ProcurementView = React.lazy(() =>
+  import('@/domain/procurement/ProcurementView').then((m) => ({ default: m.ProcurementView })),
+);
+const LogisticsView = React.lazy(() =>
+  import('@/domain/logistics/LogisticsView').then((m) => ({ default: m.LogisticsView })),
+);
 const AgentFlowView = React.lazy(() =>
   import('@/domain/agent-flow/AgentFlowView').then((m) => ({ default: m.AgentFlowView })),
 );
-import { AnalyticsView } from '@/domain/analytics/AnalyticsView';
-import { AuditView } from '@/domain/audit/AuditView';
-import { SuppliersView } from '@/domain/suppliers/SuppliersView';
-import { ProductionView } from '@/domain/production/ProductionView';
-import { ReturnsView } from '@/domain/returns/ReturnsView';
-import { ReturnDetailView } from '@/domain/returns/ReturnDetailView';
-import { DebitNotesView } from '@/domain/returns/DebitNotesView';
-import { AdminView } from '@/domain/admin/AdminView';
-import { WorkspaceProfileView } from '@/domain/workspaces/WorkspaceProfileView';
+const AnalyticsView = React.lazy(() =>
+  import('@/domain/analytics/AnalyticsView').then((m) => ({ default: m.AnalyticsView })),
+);
+const SuppliersView = React.lazy(() =>
+  import('@/domain/suppliers/SuppliersView').then((m) => ({ default: m.SuppliersView })),
+);
+const ProductionView = React.lazy(() =>
+  import('@/domain/production/ProductionView').then((m) => ({ default: m.ProductionView })),
+);
+const ReturnsView = React.lazy(() =>
+  import('@/domain/returns/ReturnsView').then((m) => ({ default: m.ReturnsView })),
+);
+const ReturnDetailView = React.lazy(() =>
+  import('@/domain/returns/ReturnDetailView').then((m) => ({ default: m.ReturnDetailView })),
+);
+const DebitNotesView = React.lazy(() =>
+  import('@/domain/returns/DebitNotesView').then((m) => ({ default: m.DebitNotesView })),
+);
+const AdminView = React.lazy(() =>
+  import('@/domain/admin/AdminView').then((m) => ({ default: m.AdminView })),
+);
+const CycleCountsView = React.lazy(() =>
+  import('@/domain/inventory/CycleCountsView').then((m) => ({ default: m.CycleCountsView })),
+);
+const DemandForecastView = React.lazy(() =>
+  import('@/domain/inventory/DemandForecastView').then((m) => ({ default: m.DemandForecastView })),
+);
 
 export const AppRoutes: React.FC = () => {
   const { matchedRoute, pathname, params, isNotFound, isDeferred, navigate } = useRouter();
@@ -85,7 +111,8 @@ export const AppRoutes: React.FC = () => {
   }
 
   // 6. Matched Canonical Views
-  switch (matchedRoute?.path) {
+  const renderMatchedView = () => {
+    switch (matchedRoute?.path) {
     case '/app/dashboard':
       return <CommandCentreView onNavigate={navigate} />;
 
@@ -125,6 +152,12 @@ export const AppRoutes: React.FC = () => {
 
     case '/app/inventory/materials/:materialId':
       return <InventorySubViews mode="material" materialId={params.materialId} />;
+
+    case '/app/inventory/cycle-counts':
+      return <CycleCountsView />;
+
+    case '/app/inventory/forecasts':
+      return <DemandForecastView />;
 
     case '/app/procurement':
     case '/app/procurement/rfqs':
@@ -229,10 +262,17 @@ export const AppRoutes: React.FC = () => {
     case '/app/profile/preferences':
       return <WorkspaceProfileView mode="preferences" />;
 
-    default:
-      if (matchedRoute) {
-        return <ParamRouteView route={matchedRoute} params={params} />;
-      }
-      return <NotFoundView />;
-  }
+      default:
+        if (matchedRoute) {
+          return <ParamRouteView route={matchedRoute} params={params} />;
+        }
+        return <NotFoundView />;
+    }
+  };
+
+  return (
+    <React.Suspense fallback={<GearLoader label="Loading workspace..." />}>
+      {renderMatchedView()}
+    </React.Suspense>
+  );
 };

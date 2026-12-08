@@ -19,13 +19,15 @@ from src.db.resilience import KEEPALIVE_KWARGS, run_with_operror_retry
 from src.engine.calendar_utils import add_working_days, next_working_day
 from src.engine.inventory_engine import current_plant_date
 from src.orchestrator import consumer, date_proposal, registry, state_machine
+from src.platform.test_db_guard import require_isolated_test_db
 from src.services import allocation_approval
 
-ADMIN_DSN = (os.getenv("ADMIN_DATABASE_URL") or os.getenv("OWNER_DATABASE_URL") or "").strip()
+ADMIN_DSN = (os.getenv("TEST_DATABASE_URL") or "").strip()
 
 
 def _admin_conn():
-    return psycopg.connect(ADMIN_DSN, **KEEPALIVE_KWARGS)
+    dsn, _ = require_isolated_test_db()
+    return psycopg.connect(dsn, **KEEPALIVE_KWARGS)
 
 
 def _cleanup_zz_prefix(prefix: str) -> None:

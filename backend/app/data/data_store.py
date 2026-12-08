@@ -778,6 +778,17 @@ class RelationalDataStore:
     def get_live_row(self, table_name: str, pk_id: str) -> Optional[CsvRow]:
         return self._row_ref_by_key.get(f"{table_name}:{pk_id}")
 
+    def exists_for_other_tenant(self, table_name: str, pk_id: str, tenant_id: str) -> bool:
+        """
+        Presence-only check indicating whether a primary key exists under a different
+        or missing tenant_id, without exposing any record fields.
+        """
+        row = self._row_ref_by_key.get(f"{table_name}:{pk_id}")
+        if row is None:
+            return False
+        row_tid = str(row.get("tenant_id") or "").strip()
+        return row_tid != tenant_id
+
     def close(self) -> None:
         self.persistence.close()
 

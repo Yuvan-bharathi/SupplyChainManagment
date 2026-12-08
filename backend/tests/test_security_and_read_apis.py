@@ -195,7 +195,7 @@ def test_public_health_and_all_get_endpoints(api_client: tuple[TestClient, Relat
         body = res.json()
         assert body["ok"] is True
         assert body["data"]["status"] == "HEALTHY"
-        assert body["data"]["tablesLoaded"] == 94
+        assert body["data"]["tablesLoaded"] == 98
 
     admin_p01 = {
         "X-Tenant-Id": "T001",

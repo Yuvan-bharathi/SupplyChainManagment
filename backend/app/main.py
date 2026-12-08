@@ -21,6 +21,7 @@ from app.middleware.context import HttpError, IdentityVerifier
 from app.routers.agent_live_routes import router as agent_live_router
 from app.routers.auth_routes import router as auth_router
 from app.routers.mutation_routes import router as mutation_router
+from app.routers.po_intake_routes import router as po_intake_router
 from app.routers.read_routes import router as read_router
 from app.services.platform_service import PlatformService
 
@@ -173,6 +174,7 @@ def create_app(
     app.include_router(read_router)
     app.include_router(mutation_router)
     app.include_router(agent_live_router)
+    app.include_router(po_intake_router)
     return app
 
 

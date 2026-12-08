@@ -21,15 +21,15 @@ from src.config import get_settings
 from src.engine.inventory_engine import current_plant_date
 from src.mcp_servers import inventory_server, rfq_server
 from src.orchestrator import consumer, date_proposal, state_machine
+from src.platform.test_db_guard import require_isolated_test_db
 
-ADMIN_DSN = (os.getenv("ADMIN_DATABASE_URL") or os.getenv("OWNER_DATABASE_URL") or "").strip()
+ADMIN_DSN = (os.getenv("TEST_DATABASE_URL") or "").strip()
 
 
 def _cleanup_zz_prefix(prefix: str) -> None:
-    if not ADMIN_DSN:
-        return
+    dsn, _ = require_isolated_test_db()
     like = f"{prefix}%"
-    with psycopg.connect(ADMIN_DSN, keepalives=1, keepalives_idle=15, keepalives_interval=5, keepalives_count=5) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with psycopg.connect(dsn, keepalives=1, keepalives_idle=15, keepalives_interval=5, keepalives_count=5) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         # Release active soft/hard RM & FG reservations cleanly before deleting order rows
         cur.execute("SELECT reservation_id, stock_id, quantity FROM scm.stock_reservations WHERE order_id LIKE %s AND released_at IS NULL;", (like,))
         for r in cur.fetchall():
@@ -76,7 +76,7 @@ def test_connection_kill_recovery_all_four_stages_idempotent():
     try:
         # Seed minimal intake order for (a)-(d)
         msg_id = f"<{tag}@synthetic.invalid>"
-        with psycopg.connect(ADMIN_DSN) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        with psycopg.connect(require_isolated_test_db()[0]) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             cur.execute("INSERT INTO public.processed_emails (message_id, sender, subject, received_at, classification) VALUES (%s, 'qa@synthetic.invalid', %s, now(), 'order') ON CONFLICT DO NOTHING;", (msg_id, tag))
             cur.execute(
                 """
@@ -109,7 +109,7 @@ def test_connection_kill_recovery_all_four_stages_idempotent():
                     pid_row = conn.execute("SELECT pg_backend_pid()").fetchone()
                     conn.rollback()
                     backend_pid = pid_row[0] if not isinstance(pid_row, dict) else pid_row["pg_backend_pid"]
-                    with psycopg.connect(ADMIN_DSN, autocommit=True) as killer:
+                    with psycopg.connect(require_isolated_test_db()[0], autocommit=True) as killer:
                         killer.execute("SELECT pg_terminate_backend(%s);", (backend_pid,))
                 yield conn
 
@@ -232,7 +232,7 @@ def test_connection_kill_recovery_all_four_stages_idempotent():
         assert dp["proposal_id"] == dp2["proposal_id"]
 
         # Verify ZERO duplicates in agent_calls, rfq_recommendations, planning_results, planning_tentative_load, order_date_proposals
-        with psycopg.connect(ADMIN_DSN) as conn, conn.cursor(row_factory=dict_row) as cur:
+        with psycopg.connect(require_isolated_test_db()[0]) as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT COUNT(*) AS c FROM scm.agent_calls WHERE run_id = %s;", (run_id,))
             assert int(cur.fetchone()["c"]) == 1
             cur.execute("SELECT COUNT(*) AS c FROM scm.rfq_recommendations WHERE order_id = %s;", (oid,))
@@ -280,7 +280,7 @@ def test_overbuy_moq_flag_details_and_lower_moq_alternative():
 
         # Seed run & persist date proposal -> OVERBUY_MOQ & overbuy_warnings must appear on Date Proposal
         run_id = f"ORCH-{tag}"
-        with psycopg.connect(ADMIN_DSN) as conn, conn.transaction(), conn.cursor() as cur:
+        with psycopg.connect(require_isolated_test_db()[0]) as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute("INSERT INTO scm.order_orchestration_runs (run_id, order_id, plant_id, state) VALUES (%s, %s, 'P01', 'pending_other_agents');", (run_id, oid))
 
         dp = date_proposal.build_and_persist_order_date_proposal(
@@ -369,7 +369,7 @@ def test_full_flow_leaves_promised_date_null_and_auto_commit_false():
     msg_id = f"<{tag}@synthetic.invalid>"
 
     try:
-        with psycopg.connect(ADMIN_DSN) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        with psycopg.connect(require_isolated_test_db()[0]) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             cur.execute("INSERT INTO public.processed_emails (message_id, sender, subject, received_at, classification) VALUES (%s, 'qa@synthetic.invalid', %s, now(), 'order') ON CONFLICT DO NOTHING;", (msg_id, tag))
             cur.execute(
                 """
@@ -396,7 +396,7 @@ def test_full_flow_leaves_promised_date_null_and_auto_commit_false():
         conf = date_proposal.confirm_order_date_proposal(oid, "planner-qa", "Confirmed in proposal table only")
         assert conf["status"] == "confirmed"
 
-        with psycopg.connect(ADMIN_DSN) as conn, conn.cursor(row_factory=dict_row) as cur:
+        with psycopg.connect(require_isolated_test_db()[0]) as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute("SELECT promised_date FROM public.customer_orders WHERE order_id = %s;", (oid,))
             assert cur.fetchone()["promised_date"] is None
     finally:

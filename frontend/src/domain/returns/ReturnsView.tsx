@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -6,7 +7,8 @@ import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
-import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { classifyApiError, formatMutationError } from '@/core/errors/apiErrorClassifier';
+import { queryKeys } from '@/core/query/queryKeys';
 import { returnsApi } from '@/services/api/supplyChainApi';
 import type { ReturnAuthorizationDto } from '@/services/api/types';
 import { Plus, RefreshCw, RotateCcw, ArrowRight } from 'lucide-react';
@@ -22,18 +24,14 @@ const STATUS_BADGE_VARIANT: Record<string, 'neutral' | 'blue' | 'orange' | 'gree
 };
 
 export const ReturnsView: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, currentPlant, currentUser, tenantId } = useAuth();
   const { navigate } = useRouter();
-
-  const [items, setItems] = useState<ReturnAuthorizationDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const queryClient = useQueryClient();
 
   const [returnTypeFilter, setReturnTypeFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [mutationSuccess, setMutationSuccess] = useState<string | null>(null);
 
@@ -51,27 +49,48 @@ export const ReturnsView: React.FC = () => {
   const [reasonNotes, setReasonNotes] = useState('');
 
   const canCreate = hasPermission('rma.create');
+  const scope = { tenantId, plantId: currentPlant, userId: currentUser.id };
+  const filters = { returnType: returnTypeFilter, status: statusFilter, limit: 50 };
 
-  const loadReturns = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const res = await returnsApi.list({
-        returnType: returnTypeFilter,
-        status: statusFilter,
-        limit: 50,
-      });
-      setItems(res.items || []);
-    } catch (err) {
-      setLoadError(classifyApiError(err, 'Failed to load return authorizations.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [returnTypeFilter, statusFilter]);
+  const returnsQuery = useQuery({
+    queryKey: queryKeys.returns.list(scope, filters),
+    queryFn: ({ signal }) => returnsApi.list(filters, signal),
+    staleTime: 30_000,
+  });
 
-  useEffect(() => {
-    void loadReturns();
-  }, [loadReturns]);
+  const createMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof returnsApi.create>[0]) => returnsApi.create(payload),
+    onSuccess: (created) => {
+      setMutationSuccess(`Created ${created.returnType} RMA ${created.rmaId}.`);
+      setShowCreateForm(false);
+      setOrderId('');
+      setShipmentId('');
+      setOrderItemId('');
+      setPoId('');
+      setGrnId('');
+      setGrnLineId('');
+      setMaterialId('');
+      setLotId('');
+      setRequestedQty('1');
+      setReasonNotes('');
+      void queryClient.invalidateQueries({ queryKey: queryKeys.returns.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(scope) });
+    },
+    onError: (err) => {
+      setMutationError(formatMutationError(err, 'Failed to create return authorization.'));
+    },
+  });
+
+  const items = returnsQuery.data?.items || [];
+  const loading = returnsQuery.isLoading;
+  const creating = createMutation.isPending;
+  const loadError = returnsQuery.error
+    ? classifyApiError(returnsQuery.error, 'Failed to load return authorizations.')
+    : null;
+
+  const loadReturns = () => {
+    void returnsQuery.refetch();
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,9 +103,8 @@ export const ReturnsView: React.FC = () => {
       return;
     }
 
-    setCreating(true);
-    try {
-      const created = await returnsApi.create({
+    await createMutation
+      .mutateAsync({
         returnType: formType,
         orderId: formType === 'customer' && orderId.trim() ? orderId.trim() : undefined,
         shipmentId: formType === 'customer' && shipmentId.trim() ? shipmentId.trim() : undefined,
@@ -103,25 +121,8 @@ export const ReturnsView: React.FC = () => {
             requestedQty: qtyNum,
           },
         ],
-      });
-      setMutationSuccess(`Created ${created.returnType} RMA ${created.rmaId}.`);
-      setShowCreateForm(false);
-      setOrderId('');
-      setShipmentId('');
-      setOrderItemId('');
-      setPoId('');
-      setGrnId('');
-      setGrnLineId('');
-      setMaterialId('');
-      setLotId('');
-      setRequestedQty('1');
-      setReasonNotes('');
-      await loadReturns();
-    } catch (err) {
-      setMutationError(formatMutationError(err, 'Failed to create return authorization.'));
-    } finally {
-      setCreating(false);
-    }
+      })
+      .catch(() => undefined);
   };
 
   const columns: Column<ReturnAuthorizationDto>[] = [

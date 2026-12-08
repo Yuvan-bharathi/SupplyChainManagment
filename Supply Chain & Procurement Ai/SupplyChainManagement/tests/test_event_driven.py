@@ -27,12 +27,16 @@ from src.dispatcher import (
 )
 from src.engine.conflict_detector import detect_conflicts
 from src.engine.inventory_engine import OrderNotEligibleError
+from src.platform.test_db_guard import require_isolated_test_db
 from src.services.allocation_approval import expire_stale_proposals
 
 SETTINGS = get_settings()
-_HOST_PART = SETTINGS.database_url.split("@")[1].split("/")[0]
-ADMIN_URL = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{_HOST_PART}/supply_chain_management?sslmode=require"
 TEST_TAG = uuid.uuid4().hex[:6].upper()
+
+
+def _admin_url() -> str:
+    dsn, _ = require_isolated_test_db()
+    return dsn
 
 
 def _insert_email_order(
@@ -94,7 +98,7 @@ def _insert_email_order(
 
 def _cleanup_evtest_artifacts() -> None:
     """Release and delete ONLY SO-EVTEST-* orders, test reservations, and test allocation state cleanly."""
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         # 1. Decrement reserved counters for active soft reservations created by SO-EVTEST-* orders or RES-AL-%
         cur.execute(
             """
@@ -145,7 +149,7 @@ def _cleanup_evtest_artifacts() -> None:
 
 
 def _check_db_invariants() -> dict[str, int]:
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM scm.inventory_stock WHERE (allocated + reserved + damaged_rejected + blocked + qc_hold) > on_hand;")
         overflows = int(cur.fetchone()[0])
         cur.execute("SELECT COUNT(*) FROM scm.finished_goods_stock WHERE (allocated + reserved + damaged_rejected + blocked + qc_hold) > on_hand;")
@@ -185,7 +189,7 @@ def module_setup_and_cleanup():
 def test_01_live_trigger_notify_and_dispatcher_latency():
     """Test 1: Insert email order -> event in same tx -> dispatcher processes in seconds -> 1 run & 1 reservation set."""
     oid = f"SO-EVTEST-{TEST_TAG}-01"
-    with psycopg.connect(ADMIN_URL) as conn:
+    with psycopg.connect(_admin_url()) as conn:
         with conn.transaction(), conn.cursor() as cur:
             _insert_email_order(cur, oid, status="extracted", sku="OX1-128-MID", qty=2, plant_id="P01")
             # Inside the SAME transaction, verify outbox row already exists!
@@ -202,7 +206,7 @@ def test_01_live_trigger_notify_and_dispatcher_latency():
         deadline = time.monotonic() + 25.0
         run_row = None
         while time.monotonic() < deadline:
-            with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+            with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
                 cur.execute("SELECT status, processed_at FROM scm.order_events WHERE order_id = %s;", (oid,))
                 ev_st = cur.fetchone()
                 cur.execute("SELECT run_id, overall_route, plant_id, plant_source, order_to_check_ms FROM scm.inventory_check_runs WHERE order_id = %s;", (oid,))
@@ -224,7 +228,7 @@ def test_01_live_trigger_notify_and_dispatcher_latency():
 def test_02_burst_five_orders_no_deadlock_no_overreservation():
     """Test 2: Insert 5 orders quickly -> each processed exactly once, zero deadlocks, buckets <= on_hand."""
     oids = [f"SO-EVTEST-{TEST_TAG}-B{i}" for i in range(1, 6)]
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         for oid in oids:
             _insert_email_order(cur, oid, status="extracted", sku="OX1-128-MID", qty=2, plant_id="P01")
 
@@ -232,7 +236,7 @@ def test_02_burst_five_orders_no_deadlock_no_overreservation():
     done_oids = {o["order_id"] for o in outcomes if o.get("status") == "done"}
     assert set(oids).issubset(done_oids)
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT order_id, COUNT(*) FROM scm.inventory_check_runs WHERE order_id = ANY(%s) GROUP BY 1;", (oids,))
         counts = dict(cur.fetchall())
         assert all(counts.get(o) == 1 for o in oids), f"Expected 1 run per order, got {counts}"
@@ -242,13 +246,13 @@ def test_02_burst_five_orders_no_deadlock_no_overreservation():
 def test_03_dispatcher_down_then_start_processes_backlog():
     """Test 3: Insert 3 orders while dispatcher is stopped, then start -> all 3 processed via polling."""
     oids = [f"SO-EVTEST-{TEST_TAG}-D{i}" for i in range(1, 4)]
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         for oid in oids:
             _insert_email_order(cur, oid, status="extracted", sku="OX1-128-MID", qty=1, plant_id="P01")
 
     # Run dispatcher --once via run_dispatcher_loop(once=True)
     run_dispatcher_loop(no_llm=True, once=True)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT order_id, status FROM scm.order_events WHERE order_id = ANY(%s);", (oids,))
         statuses = dict(cur.fetchall())
         assert all(statuses.get(o) == "done" for o in oids)
@@ -258,14 +262,14 @@ def test_03_dispatcher_down_then_start_processes_backlog():
 def test_04_duplicate_notify_and_duplicate_dedupe_key_single_run():
     """Test 4: Duplicate NOTIFY and duplicate dedupe_key produce only one inventory check run."""
     oid = f"SO-EVTEST-{TEST_TAG}-DUP"
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         _insert_email_order(cur, oid, status="extracted", sku="OX1-128-MID", qty=1, plant_id="P01")
         # Attempt duplicate enqueue with identical dedupe_key + extra pg_notify
         cur.execute("SELECT scm.fn_enqueue_order_event('order_created', %s, 'intake', NULL, 'P01', %s);", (oid, f"order_created:{oid}"))
         cur.execute("SELECT pg_notify('inventory_events', 'duplicate_ping');")
 
     drain_once(no_llm=True)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM scm.order_events WHERE dedupe_key = %s;", (f"order_created:{oid}",))
         assert cur.fetchone()[0] == 1
         cur.execute("SELECT COUNT(*) FROM scm.inventory_check_runs WHERE order_id = %s;", (oid,))
@@ -275,7 +279,7 @@ def test_04_duplicate_notify_and_duplicate_dedupe_key_single_run():
 def test_05_needs_review_blocked_then_approved_triggers_check():
     """Test 5: needs_review creates no event & is refused directly; updating to approved triggers check."""
     oid = f"SO-EVTEST-{TEST_TAG}-NR"
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         _insert_email_order(cur, oid, status="needs_review", sku="OX1-128-MID", qty=2, plant_id="P01")
         cur.execute("SELECT COUNT(*) FROM scm.order_events WHERE order_id = %s;", (oid,))
         assert cur.fetchone()[0] == 0
@@ -285,14 +289,14 @@ def test_05_needs_review_blocked_then_approved_triggers_check():
         run_inventory_check(InventoryCheckRequest(request_id=f"REQ-{uuid.uuid4().hex[:8]}", order_id=oid, source="intake"), no_llm=True)
 
     # Approve order -> triggers 'order_approved' -> dispatcher processes
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("UPDATE public.customer_orders SET status = 'approved', updated_at = NOW()::text WHERE order_id = %s;", (oid,))
         cur.execute("SELECT event_type, status FROM scm.order_events WHERE order_id = %s;", (oid,))
         evs = cur.fetchall()
         assert len(evs) == 1 and evs[0][0] == "order_approved"
 
     drain_once(no_llm=True)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT trigger FROM scm.inventory_check_runs WHERE order_id = %s;", (oid,))
         runs = cur.fetchall()
         assert len(runs) == 1 and runs[0][0] == "new_order"
@@ -301,23 +305,23 @@ def test_05_needs_review_blocked_then_approved_triggers_check():
 def test_06_amend_quantity_releases_old_soft_res_and_reconciles():
     """Test 6: Amending quantity triggers order_amended, releases old reservations, recomputes & reconciles."""
     oid = f"SO-EVTEST-{TEST_TAG}-AMD"
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         # Use SKU-AL-01B ('PRD-ALLOC-01B' -> BOM uses MAT-ALLOC-01 where STK-ALLOC-01 has 500 on_hand RM & 0 FG)
         _insert_email_order(cur, oid, status="extracted", sku="SKU-AL-01B", product="Phone Model B", product_id="PRD-ALLOC-01B", qty=20, plant_id="P01")
 
     drain_once(no_llm=True)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT SUM(quantity) FROM scm.stock_reservations WHERE order_id = %s AND released_at IS NULL;", (oid,))
         assert float(cur.fetchone()[0]) == 20.0
 
     # Amend quantity from 20 -> 35
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("UPDATE public.customer_order_items SET quantity = 35, updated_at = NOW()::text WHERE order_id = %s;", (oid,))
         cur.execute("SELECT COUNT(*) FROM scm.order_events WHERE order_id = %s AND event_type = 'order_amended';", (oid,))
         assert cur.fetchone()[0] == 1
 
     drain_once(no_llm=True)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT COUNT(*) FROM scm.stock_reservations WHERE order_id = %s AND released_reason = 'order_amended_recalculation';", (oid,))
         assert cur.fetchone()[0] >= 1
         cur.execute("SELECT SUM(quantity) FROM scm.stock_reservations WHERE order_id = %s AND released_at IS NULL;", (oid,))
@@ -329,7 +333,7 @@ def test_07_mock_domo_500_retries_and_fails_without_blocking_others():
     """Test 7: Mock Domo 500 -> retries with backoff, marks 'failed' after max attempts; other events proceed."""
     bad_oid = f"SO-EVTEST-{TEST_TAG}-D500"
     ok_oid = f"SO-EVTEST-{TEST_TAG}-DOK"
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         _insert_email_order(cur, bad_oid, status="extracted", sku="OX1-128-MID", qty=1, plant_id="P01")
         _insert_email_order(cur, ok_oid, status="extracted", sku="OX1-128-MID", qty=1, plant_id="P01")
         cur.execute("UPDATE scm.order_events SET status = 'done' WHERE order_id = %s;", (ok_oid,))  # pause ok_oid for round 2
@@ -353,13 +357,13 @@ def test_07_mock_domo_500_retries_and_fails_without_blocking_others():
         out1 = drain_once(no_llm=False)
         assert any(o["order_id"] == bad_oid and o["status"] == "retry_scheduled" for o in out1)
         # Make next_attempt_at immediately due to trigger attempt 2 -> permanent failure
-        with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+        with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute("UPDATE scm.order_events SET next_attempt_at = now() - interval '1 second' WHERE order_id = %s;", (bad_oid,))
         out2 = drain_once(no_llm=False)
         assert any(o["order_id"] == bad_oid and o["status"] == "failed" for o in out2)
 
     # Confirm valid event still runs after bad event failed
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("UPDATE scm.order_events SET status = 'pending', next_attempt_at = now() WHERE order_id = %s;", (ok_oid,))
     out_ok = drain_once(no_llm=True)
     assert any(o["order_id"] == ok_oid and o["status"] == "done" for o in out_ok)
@@ -369,7 +373,7 @@ def test_08_and_09_shortage_triggers_immediate_conflict_without_scan_and_include
     """Tests 8 & 9: CONFLICT_SCAN_ENABLED=false; new intake order creates shortage on MAT-ALLOC-04 -> immediate conflict + pending_approval proposal with intake+dataset orders."""
     oid = f"SO-EVTEST-{TEST_TAG}-SHRT"
     timeline: dict[str, str] = {}
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("DELETE FROM scm.allocation_proposals;")
         cur.execute("DELETE FROM scm.allocation_conflicts;")
         # SKU-AL-04A needs MAT-ALLOC-04 (STK-ALLOC-04 has 300 soft-held by SO-ALLOC-04B, 0 free!)
@@ -394,7 +398,7 @@ def test_08_and_09_shortage_triggers_immediate_conflict_without_scan_and_include
     assert match["status"] == "done"
     assert len(match["conflicts_triggered"]) >= 1
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT created_at FROM scm.inventory_check_runs WHERE order_id = %s;", (oid,))
         timeline["check_finished"] = cur.fetchone()[0].isoformat()
         cur.execute(
@@ -427,7 +431,7 @@ def test_10_supplier_delay_event_supersedes_and_refreshes_proposal():
     p1 = run_allocation_for_conflict(cid_old, no_llm=True)
     pid1 = p1["proposal_id"]
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """
             INSERT INTO public.supplier_delay_events (
@@ -442,7 +446,7 @@ def test_10_supplier_delay_event_supersedes_and_refreshes_proposal():
         assert len(ev_rows) >= 1 and ev_rows[0][0] == "supplier_delay" and ev_rows[0][1] == "MAT-ALLOC-15"
 
     drain_once(no_llm=True)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT status FROM scm.allocation_proposals WHERE proposal_id = %s;", (pid1,))
         assert cur.fetchone()[0] == "superseded"
         cur.execute(
@@ -460,7 +464,7 @@ def test_11_expired_proposal_reopens_and_regenerates():
     p_old = run_allocation_for_conflict(cid, no_llm=True)
     pid_old = p_old["proposal_id"]
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
             "UPDATE scm.allocation_proposals SET expires_at = now() - interval '10 minutes' WHERE proposal_id = %s;",
             (pid_old,),
@@ -469,7 +473,7 @@ def test_11_expired_proposal_reopens_and_regenerates():
     exp_cnt = expire_stale_proposals(no_llm=True)
     assert exp_cnt >= 1
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT status FROM scm.allocation_proposals WHERE proposal_id = %s;", (pid_old,))
         assert cur.fetchone()[0] == "expired"
         cur.execute("SELECT event_type FROM scm.order_events WHERE dedupe_key = %s;", (f"proposal_expired:{pid_old}",))
@@ -486,13 +490,13 @@ def test_11_expired_proposal_reopens_and_regenerates():
 def test_12_zero_items_retried_and_no_plant_logs_warning(caplog):
     """Test 12: Zero-item order is retried (not failed) until item arrives; no plant uses default with WARNING."""
     oid = f"SO-EVTEST-{TEST_TAG}-ZERO"
-    with psycopg.connect(ADMIN_URL) as conn, conn.transaction(), conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.transaction(), conn.cursor() as cur:
         pk_id, _mid, _ = _insert_email_order(cur, oid, status="extracted", plant_id=None, with_item=False)
 
     # First drain -> 0 items yet -> rescheduled pending (NOT failed)
     out1 = drain_once(no_llm=True)
     assert any(o["order_id"] == oid and o["status"] == "retry_scheduled" for o in out1)
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT status, attempts FROM scm.order_events WHERE order_id = %s;", (oid,))
         st, att = cur.fetchone()
         assert st == "pending" and att == 1
@@ -516,7 +520,7 @@ def test_12_zero_items_retried_and_no_plant_logs_warning(caplog):
     assert any(o["order_id"] == oid and o["status"] == "done" for o in out2)
     assert any("DEFAULT_PLANT_ID" in rec.message for rec in caplog.records)
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT plant_id, plant_source FROM scm.inventory_check_runs WHERE order_id = %s;", (oid,))
         pr = cur.fetchone()
         assert pr == ("P01", "default")
@@ -548,7 +552,7 @@ def test_14_healthz_invariants_latency_p50_p95_and_summary():
     assert hb["dispatcher_status"] in ("running", "not_seen")
     assert hb["pending_events_count"] >= 0
 
-    with psycopg.connect(ADMIN_URL) as conn, conn.cursor() as cur:
+    with psycopg.connect(_admin_url()) as conn, conn.cursor() as cur:
         cur.execute("SELECT order_to_check_ms FROM scm.inventory_check_runs WHERE order_to_check_ms IS NOT NULL ORDER BY created_at DESC LIMIT 50;")
         lat_vals = [float(x[0]) for x in cur.fetchall()]
         assert len(lat_vals) >= 1

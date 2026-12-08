@@ -135,7 +135,12 @@ def find_existing_order(client_name: str, po_number: str | None = None) -> dict[
     reraise=True
 )
 @mcp.tool()
-def save_order(order: dict[str, Any]) -> dict[str, Any]:
+def save_order(
+    order: dict[str, Any],
+    *,
+    verified_tenant_id: str | None = None,
+    mailbox_user: str | None = None,
+) -> dict[str, Any]:
     """Validate and save a purchase order header and line items into NeonDB in a single transaction.
     
     Args:
@@ -165,8 +170,50 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
     Returns:
         Dictionary with order_id, final status, and confidence score.
     """
-    # Server-side validation via Pydantic
+    # Server-side validation via Pydantic (LLM payload cannot supply or spoof tenant_id)
+    if isinstance(order, dict) and "tenant_id" in order:
+        logger.warning("Ignoring untrusted tenant_id supplied inside extracted order payload")
+        order = {k: v for k, v in order.items() if k != "tenant_id"}
     payload = OrderPayload.model_validate(order)
+
+    # Resolve verified tenant_id from authenticated ingestion config only (fail closed)
+    resolved_tenant_id = (verified_tenant_id or "").strip() or (settings.resolve_mailbox_tenant(mailbox_user) or "")
+    if not resolved_tenant_id:
+        active_mailbox = (mailbox_user or settings.imap_user or "").strip() or None
+        with get_db_connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO public.processed_emails (
+                            message_id, sender, subject, received_at, classification,
+                            mailbox_user, quarantine_reason
+                        )
+                        VALUES (%s, %s, %s, %s, 'unassigned_tenant', %s, 'missing_verified_tenant_mapping')
+                        ON CONFLICT (message_id) DO UPDATE
+                        SET classification = EXCLUDED.classification,
+                            mailbox_user = COALESCE(EXCLUDED.mailbox_user, public.processed_emails.mailbox_user),
+                            quarantine_reason = EXCLUDED.quarantine_reason
+                        """,
+                        (
+                            payload.email_message_id,
+                            payload.sender,
+                            payload.subject,
+                            payload.received_at,
+                            active_mailbox,
+                        ),
+                    )
+        logger.warning(
+            "Quarantined email with no verified tenant mapping",
+            extra={"message_id": payload.email_message_id, "mailbox_user": active_mailbox},
+        )
+        return {
+            "order_id": None,
+            "status": "quarantined",
+            "classification": "unassigned_tenant",
+            "reason": "missing_verified_tenant_mapping",
+            "tenant_id": None,
+        }
 
     # Server-side confidence and status guardrail recalculation
     notes = payload.raw_extraction.get("notes", [])
@@ -178,10 +225,10 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
     final_confidence, calculated_status = calculate_order_confidence(payload, notes)
     final_status = calculated_status if payload.status == "extracted" else payload.status
 
-    # Enrichment (fail-open): customer master match, account controls, per-field confidence
+    # Enrichment (tenant-scoped): customer master match, account controls, per-field confidence
     from src.services.customer_intake import enrich_order, review_reasons
 
-    enrichment = enrich_order(payload, notes)
+    enrichment = enrich_order(payload, notes, tenant_id=resolved_tenant_id)
     forced = review_reasons(enrichment)
     if forced:
         notes.extend(forced)
@@ -209,13 +256,20 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
     with get_db_connection() as conn:
         with conn.transaction():
             with conn.cursor() as cur:
-                # 1. Insert processed_emails row for idempotency
+                # Establish transaction-local tenant context on the same connection/transaction
+                cur.execute("SELECT set_config('app.tenant_id', %s, true)", (resolved_tenant_id,))
+
+                # 1. Insert processed_emails row for idempotency (with verified tenant_id)
                 cur.execute(
                     """
-                    INSERT INTO processed_emails (message_id, sender, subject, received_at, classification)
-                    VALUES (%s, %s, %s, %s, %s)
+                    INSERT INTO public.processed_emails (
+                        message_id, sender, subject, received_at, classification, mailbox_user, tenant_id
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (message_id) DO UPDATE 
-                    SET classification = EXCLUDED.classification
+                    SET classification = EXCLUDED.classification,
+                        mailbox_user = COALESCE(EXCLUDED.mailbox_user, public.processed_emails.mailbox_user),
+                        tenant_id = COALESCE(public.processed_emails.tenant_id, EXCLUDED.tenant_id)
                     RETURNING id
                     """,
                     (
@@ -223,22 +277,25 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
                         payload.sender,
                         payload.subject,
                         payload.received_at,
-                        "order" if final_status != "needs_review" else "needs_review"
+                        "order" if final_status != "needs_review" else "needs_review",
+                        (mailbox_user or settings.imap_user or "").strip() or None,
+                        resolved_tenant_id,
                     )
                 )
 
-                # 2. Insert into customer_orders table (keep plant_id NULL on intake orders)
+                # 2. Insert into customer_orders table (keep plant_id independent of tenant_id)
                 cur.execute(
                     """
-                    INSERT INTO customer_orders (
+                    INSERT INTO public.customer_orders (
                         email_message_id, client_name, po_number, customer_po_no, customer_tax_id,
                         currency, currency_code, total_amount, payment_terms, ship_to, ship_to_address,
-                        requested_date, status, confidence, raw_extraction, customer_id, created_at
+                        requested_date, status, confidence, raw_extraction, customer_id, tenant_id, created_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()::text)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()::text)
                     ON CONFLICT (email_message_id) DO UPDATE
                     SET status = EXCLUDED.status,
                         customer_id = COALESCE(customer_orders.customer_id, EXCLUDED.customer_id),
+                        tenant_id = COALESCE(customer_orders.tenant_id, EXCLUDED.tenant_id),
                         confidence = EXCLUDED.confidence,
                         requested_date = COALESCE(EXCLUDED.requested_date, customer_orders.requested_date),
                         raw_extraction = EXCLUDED.raw_extraction
@@ -260,7 +317,8 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
                         final_status,
                         final_confidence,
                         json.dumps(payload.raw_extraction),
-                        matched_customer_id
+                        matched_customer_id,
+                        resolved_tenant_id,
                     )
                 )
                 order_id_row = cur.fetchone()
@@ -268,18 +326,21 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
                 stored_order_code = order_id_row[1]
                 if not stored_order_code:
                     stored_order_code = f"SO-E{order_id:05d}"
-                    cur.execute("UPDATE customer_orders SET order_id = %s WHERE id = %s", (stored_order_code, order_id))
+                    cur.execute(
+                        "UPDATE public.customer_orders SET order_id = %s WHERE id = %s AND tenant_id = %s",
+                        (stored_order_code, order_id, resolved_tenant_id),
+                    )
 
-                # 3. Insert line items into customer_order_items
+                # 3. Insert line items into customer_order_items (with verified tenant_id)
                 for idx, item in enumerate(payload.items, start=1):
                     item_code = f"ITM-E{order_id:04d}-{idx:02d}"
                     cur.execute(
                         """
-                        INSERT INTO customer_order_items (
+                        INSERT INTO public.customer_order_items (
                             item_id, order_id, order_fk_id, product_id, sku, product,
-                            quantity, unit_price, line_total, expected_delivery_date, created_at
+                            quantity, unit_price, line_total, expected_delivery_date, tenant_id, created_at
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()::text)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()::text)
                         """,
                         (
                             item_code,
@@ -291,7 +352,8 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
                             item.quantity,
                             item.unit_price,
                             item.line_total,
-                            item.expected_delivery_date
+                            item.expected_delivery_date,
+                            resolved_tenant_id,
                         )
                     )
 

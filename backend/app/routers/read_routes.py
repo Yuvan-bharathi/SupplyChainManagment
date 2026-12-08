@@ -63,6 +63,21 @@ _ROUTE_TABLE_DEPS: Dict[str, tuple[str, ...]] = {
     "/api/v1/inventory/shortages": ("shortage_alerts", "shortage_impacts", "materials", "customer_orders"),
     "/api/v1/inventory/ledger": ("inventory_movements", "materials"),
     "/api/v1/inventory/transfers": ("transfer_proposals", "materials"),
+    "/api/v1/inventory/cycle-counts": ("cycle_counts", "inventory_stock", "materials", "storage_locations"),
+    "/api/v1/inventory/forecasts": (
+        "materials",
+        "material_policies",
+        "inventory_stock",
+        "inventory_movements",
+        "production_work_orders",
+        "boms",
+        "bom_items",
+        "customer_orders",
+        "order_items",
+        "purchase_orders",
+        "purchase_order_lines",
+        "suppliers",
+    ),
     "/api/v1/procurement/rfqs": (
         "rfqs",
         "rfq_suppliers",
@@ -86,7 +101,15 @@ _ROUTE_TABLE_DEPS: Dict[str, tuple[str, ...]] = {
     "/api/v1/logistics/pod/{pod_id}": ("proof_of_delivery", "shipments"),
     "/api/v1/exceptions": ("workflow_exceptions", "workflows"),
     "/api/v1/suppliers": ("suppliers", "supplier_scorecards"),
-    "/api/v1/production/readiness": ("work_centers", "production_work_orders", "capacity_calendar", "plants"),
+    "/api/v1/production/readiness": (
+        "work_centers",
+        "production_work_orders",
+        "capacity_calendar",
+        "plants",
+        "shortage_alerts",
+        "shortage_impacts",
+        "materials",
+    ),
     "/api/v1/admin/overview": ("tenants", "plants", "users_and_roles", "policy_rules", "sla_policies"),
     "/api/v1/returns": ("return_authorizations", "return_items"),
     "/api/v1/returns/{rma_id}": ("return_authorizations", "return_items"),
@@ -341,6 +364,18 @@ def get_inventory_ledger(
 def get_transfers(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "inventory.view")
     return {"ok": True, "data": deps.service.get_transfers(deps.plant_id, deps.ctx)}
+
+
+@router.get("/inventory/cycle-counts")
+def get_cycle_counts(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.cycle_count.view")
+    return {"ok": True, "data": deps.service.get_cycle_counts(deps.plant_id, deps.ctx)}
+
+
+@router.get("/inventory/forecasts")
+def get_demand_forecasts(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.forecast.view")
+    return {"ok": True, "data": deps.service.get_demand_forecasts(deps.plant_id, deps.ctx)}
 
 
 # Procurement

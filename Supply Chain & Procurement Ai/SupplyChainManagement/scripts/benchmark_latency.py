@@ -65,9 +65,9 @@ def _insert_order(admin_dsn: str, oid: str, items: list[tuple[str, str, str, int
 
 
 def run_benchmark(runs_each: int = 10) -> dict:
-    admin_dsn = (os.getenv("ADMIN_DATABASE_URL") or os.getenv("OWNER_DATABASE_URL") or "").strip()
-    if not admin_dsn:
-        raise RuntimeError("ADMIN_DATABASE_URL is required.")
+    from src.platform.test_db_guard import require_isolated_test_db
+
+    admin_dsn, _ = require_isolated_test_db()
     today = current_plant_date("P01")
     tag = f"ZZ-TEST-BENCH-{uuid.uuid4().hex[:5].upper()}"
 

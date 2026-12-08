@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useMemo, useEffect } from 'react';
 import type { UserIdentity, UserPersona, AuthContextType } from './types';
 import { apiClient } from '@/services/api/client';
+import { appQueryClient } from '@/core/query/queryClient';
 
 export type { UserIdentity, UserPersona, AuthContextType };
 
@@ -58,6 +59,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           };
           setCurrentUser(nextUser);
           if (scm?.tenantId) setTenantId(String(scm.tenantId));
+          appQueryClient.clear();
           if (nextUser.allowedPlants.length > 0) setCurrentPlant(nextUser.allowedPlants[0]);
           setAuthMode('auth0');
           setIsAuthenticated(true);
@@ -111,6 +113,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setPlant = (plantId: string) => {
     setCurrentPlant(plantId);
+    appQueryClient.clear();
   };
 
   const setSimulatedUser = (user: UserIdentity) => {
@@ -118,6 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthMode('dev');
       setCurrentUser(user);
       setIsAuthenticated(true);
+      appQueryClient.clear();
     } else {
       console.warn('Unauthorized attempt: Persona simulation is restricted to development environments.');
     }
@@ -128,6 +132,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    appQueryClient.clear();
     if (authMode === 'auth0') {
       const returnTo = encodeURIComponent(window.location.origin);
       window.location.assign(`/auth/logout?return_to=${returnTo}`);

@@ -35,6 +35,37 @@ class Settings(BaseSettings):
     mail_poll_folder: str = Field(default="INBOX")
     mail_processed_folder: str = Field(default="Processed")
 
+    # Verified Mailbox-to-Tenant Identity Mapping (never inferred from email content; no default)
+    intake_tenant_id: str = Field(
+        default="",
+        description="Explicit verified tenant_id for single-mailbox intake worker; empty fails closed.",
+    )
+    intake_mailbox_tenants_json: str = Field(
+        default="",
+        description="JSON object mapping authenticated mailbox_user -> tenant_id.",
+    )
+
+    def resolve_mailbox_tenant(self, mailbox_user: str | None = None) -> str | None:
+        """Resolve verified tenant_id from authenticated mailbox config only (never from email content)."""
+        import json
+
+        target = (mailbox_user or self.imap_user or "").strip().lower()
+        raw_map = (self.intake_mailbox_tenants_json or "").strip()
+        if raw_map:
+            try:
+                parsed = json.loads(raw_map)
+                if isinstance(parsed, dict) and target:
+                    for k, v in parsed.items():
+                        if str(k).strip().lower() == target and isinstance(v, str) and v.strip():
+                            return v.strip()
+            except ValueError:
+                return None
+        if self.intake_tenant_id.strip():
+            configured_box = (self.imap_user or "").strip().lower()
+            if not mailbox_user or not configured_box or target == configured_box:
+                return self.intake_tenant_id.strip()
+        return None
+
     # Domo AI Services LLM Settings
     domo_instance: str = Field(
         default="",

@@ -1,9 +1,11 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@/services/api/client';
 import { AuthProvider } from '@/core/auth/AuthContext';
 import { RouterProvider } from '@/core/router/RouterContext';
+import { createAppQueryClient } from '@/core/query/queryClient';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import {
   approvalsApi,
@@ -97,11 +99,14 @@ describe('Critical Domain Views — Error Isolation, Retry & Component Rendering
       <SuppliersView key="s" />,
       <AgentOpsView key="g" />,
     ];
+    const qc = createAppQueryClient();
     for (const v of views) {
       const html = renderToStaticMarkup(
-        <AuthProvider>
-          <RouterProvider>{v}</RouterProvider>
-        </AuthProvider>
+        <QueryClientProvider client={qc}>
+          <AuthProvider>
+            <RouterProvider>{v}</RouterProvider>
+          </AuthProvider>
+        </QueryClientProvider>
       );
       expect(html.length).toBeGreaterThan(50);
     }

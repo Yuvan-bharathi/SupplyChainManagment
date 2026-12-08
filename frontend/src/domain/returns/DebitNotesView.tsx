@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { useAuth } from '@/core/auth/AuthContext';
-import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { classifyApiError, formatMutationError } from '@/core/errors/apiErrorClassifier';
+import { queryKeys } from '@/core/query/queryKeys';
 import { debitNotesApi } from '@/services/api/supplyChainApi';
 import type { DebitNoteDto } from '@/services/api/types';
 import { FileText, Plus, RefreshCw, Send, Landmark, Trash2 } from 'lucide-react';
@@ -27,18 +29,15 @@ interface AdjustmentDraft {
 }
 
 export const DebitNotesView: React.FC = () => {
-  const { hasPermission } = useAuth();
+  const { hasPermission, currentPlant, currentUser, tenantId } = useAuth();
+  const queryClient = useQueryClient();
 
-  const [items, setItems] = useState<DebitNoteDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
   const [selectedDn, setSelectedDn] = useState<DebitNoteDto | null>(null);
   const [financeRefInput, setFinanceRefInput] = useState('');
 
   const [showCreateForm, setShowCreateForm] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [mutationSuccess, setMutationSuccess] = useState<string | null>(null);
 
@@ -59,22 +58,88 @@ export const DebitNotesView: React.FC = () => {
   const canSubmit = hasPermission('debit_note.submit');
   const canHandoff = hasPermission('debit_note.handoff');
 
-  const loadDebitNotes = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const res = await debitNotesApi.list({ status: statusFilter, limit: 50 });
-      setItems(res.items || []);
-    } catch (err) {
-      setLoadError(classifyApiError(err, 'Failed to load debit notes.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+  const scope = { tenantId, plantId: currentPlant, userId: currentUser.id };
+  const filters = { status: statusFilter, limit: 50 };
 
-  useEffect(() => {
-    void loadDebitNotes();
-  }, [loadDebitNotes]);
+  const debitNotesQuery = useQuery({
+    queryKey: queryKeys.debitNotes.list(scope, filters),
+    queryFn: ({ signal }) => debitNotesApi.list(filters, signal),
+    staleTime: 30_000,
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof debitNotesApi.create>[0]) => debitNotesApi.create(payload),
+    onSuccess: (created) => {
+      setMutationSuccess(`Created Debit Note ${created.debitNoteId}.`);
+      setShowCreateForm(false);
+      setRmaId('');
+      setSupplierId('');
+      setPoId('');
+      setGrnId('');
+      setSubtotalAmount('');
+      setTaxAmount('0');
+      setFreightAmount('0');
+      setDeductionsAmount('0');
+      setTotalAmount('');
+      setAdjustments([]);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.debitNotes.all(scope) });
+    },
+    onError: (err) => {
+      setMutationError(formatMutationError(err, 'Failed to create debit note.'));
+    },
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: (dn: DebitNoteDto) =>
+      debitNotesApi.submit(dn.debitNoteId, { expectedVersion: dn.version }),
+    onSuccess: (updated) => {
+      setMutationSuccess(`Submitted ${updated.debitNoteId} for DoA approval (${updated.approvalId || 'pending'}).`);
+      setSelectedDn(updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.debitNotes.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.approvals.all(scope) });
+    },
+    onError: (err) => {
+      setMutationError(formatMutationError(err, 'Failed to submit debit note for approval.'));
+    },
+  });
+
+  const handoffMutation = useMutation({
+    mutationFn: ({ dn, financeRef }: { dn: DebitNoteDto; financeRef?: string }) =>
+      debitNotesApi.financeHandoff(dn.debitNoteId, {
+        financeRef,
+        expectedVersion: dn.version,
+      }),
+    onSuccess: (updated) => {
+      setMutationSuccess(
+        `Finance handoff completed for ${updated.debitNoteId} (${updated.financeHandoffRef || updated.financeRequestId || 'handed off'}).`,
+      );
+      setFinanceRefInput('');
+      setSelectedDn(updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.debitNotes.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.approvals.all(scope) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(scope) });
+    },
+    onError: (err) => {
+      setMutationError(formatMutationError(err, 'Failed to execute Finance handoff.'));
+    },
+  });
+
+  const items = debitNotesQuery.data?.items || [];
+  const loading = debitNotesQuery.isLoading;
+  const loadError = debitNotesQuery.error
+    ? classifyApiError(debitNotesQuery.error, 'Failed to load debit notes.')
+    : null;
+  const busyAction = createMutation.isPending
+    ? 'create'
+    : submitMutation.isPending && submitMutation.variables
+      ? `submit:${submitMutation.variables.debitNoteId}`
+      : handoffMutation.isPending && handoffMutation.variables
+        ? `handoff:${handoffMutation.variables.dn.debitNoteId}`
+        : null;
+
+  const loadDebitNotes = () => {
+    void debitNotesQuery.refetch();
+  };
 
   const handleAddAdjustment = () => {
     setAdjustments((prev) => [
@@ -99,9 +164,8 @@ export const DebitNotesView: React.FC = () => {
       return;
     }
 
-    setBusyAction('create');
-    try {
-      const created = await debitNotesApi.create({
+    await createMutation
+      .mutateAsync({
         rmaId: rmaId.trim(),
         supplierId: supplierId.trim() || undefined,
         poId: poId.trim() || undefined,
@@ -120,63 +184,22 @@ export const DebitNotesView: React.FC = () => {
             ratePct: a.ratePct !== '' ? Number(a.ratePct) : undefined,
             amount: Number(a.amount),
           })),
-      });
-      setMutationSuccess(`Created Debit Note ${created.debitNoteId}.`);
-      setShowCreateForm(false);
-      setRmaId('');
-      setSupplierId('');
-      setPoId('');
-      setGrnId('');
-      setSubtotalAmount('');
-      setTaxAmount('0');
-      setFreightAmount('0');
-      setDeductionsAmount('0');
-      setTotalAmount('');
-      setAdjustments([]);
-      await loadDebitNotes();
-    } catch (err) {
-      setMutationError(formatMutationError(err, 'Failed to create debit note.'));
-    } finally {
-      setBusyAction(null);
-    }
+      })
+      .catch(() => undefined);
   };
 
   const handleSubmitDoA = async (dn: DebitNoteDto) => {
-    setBusyAction(`submit:${dn.debitNoteId}`);
     setMutationError(null);
     setMutationSuccess(null);
-    try {
-      const updated = await debitNotesApi.submit(dn.debitNoteId, { expectedVersion: dn.version });
-      setMutationSuccess(`Submitted ${updated.debitNoteId} for DoA approval (${updated.approvalId || 'pending'}).`);
-      setSelectedDn(updated);
-      await loadDebitNotes();
-    } catch (err) {
-      setMutationError(formatMutationError(err, 'Failed to submit debit note for approval.'));
-    } finally {
-      setBusyAction(null);
-    }
+    await submitMutation.mutateAsync(dn).catch(() => undefined);
   };
 
   const handleFinanceHandoff = async (dn: DebitNoteDto) => {
-    setBusyAction(`handoff:${dn.debitNoteId}`);
     setMutationError(null);
     setMutationSuccess(null);
-    try {
-      const updated = await debitNotesApi.financeHandoff(dn.debitNoteId, {
-        financeRef: financeRefInput.trim() || undefined,
-        expectedVersion: dn.version,
-      });
-      setMutationSuccess(
-        `Finance handoff completed for ${updated.debitNoteId} (${updated.financeHandoffRef || updated.financeRequestId || 'handed off'}).`,
-      );
-      setFinanceRefInput('');
-      setSelectedDn(updated);
-      await loadDebitNotes();
-    } catch (err) {
-      setMutationError(formatMutationError(err, 'Failed to execute Finance handoff.'));
-    } finally {
-      setBusyAction(null);
-    }
+    await handoffMutation
+      .mutateAsync({ dn, financeRef: financeRefInput.trim() || undefined })
+      .catch(() => undefined);
   };
 
   const columns: Column<DebitNoteDto>[] = [

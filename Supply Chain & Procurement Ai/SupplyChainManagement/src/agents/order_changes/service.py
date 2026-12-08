@@ -42,10 +42,21 @@ def _email_domain(addr: str) -> str:
     return m.group(1).lower() if m else ""
 
 
-def match_order(intent: ChangeIntent, sender: str) -> tuple[str | None, float, str]:
-    """Find the order the change refers to. Returns (order_id, confidence, basis)."""
+def _require_tenant_id(tenant_id: str | None) -> str:
+    clean = (tenant_id or "").strip()
+    if not clean:
+        raise AppError(ErrorCode.VALIDATION_ERROR, "Verified tenant_id is required for order change operations.")
+    return clean
+
+
+def match_order(intent: ChangeIntent, sender: str, *, tenant_id: str | None = None) -> tuple[str | None, float, str]:
+    """Find the order the change refers to within a single verified tenant. Returns (order_id, confidence, basis)."""
+    clean_tenant = _require_tenant_id(tenant_id)
     for ref in intent.order_refs:
-        row = fetch_one("SELECT order_id FROM scm.v_orders_unified WHERE UPPER(order_id) = %s LIMIT 1;", (ref,))
+        row = fetch_one(
+            "SELECT order_id FROM scm.v_orders_unified WHERE UPPER(order_id) = %s AND tenant_id = %s LIMIT 1;",
+            (ref, clean_tenant),
+        )
         if row:
             return row["order_id"], 0.98, "order_reference"
     sender_domain = _email_domain(sender)
@@ -55,17 +66,18 @@ def match_order(intent: ChangeIntent, sender: str) -> tuple[str | None, float, s
             SELECT {_OID} AS order_id, pe.sender
             FROM public.customer_orders co
             LEFT JOIN public.processed_emails pe ON pe.message_id = co.email_message_id
-            WHERE UPPER(COALESCE(NULLIF(co.customer_po_no, ''), co.po_number)) = %s
+            WHERE co.tenant_id = %s
+              AND UPPER(COALESCE(NULLIF(co.customer_po_no, ''), co.po_number)) = %s
               AND COALESCE(co.status, '') NOT IN ('cancelled', 'rejected')
             ORDER BY co.id DESC;
             """,
-            (po,),
+            (clean_tenant, po),
         )
         if not rows:
             rows = fetch_all(
-                "SELECT order_id, NULL AS sender FROM scm.customer_orders WHERE UPPER(customer_po_no) = %s "
-                "AND COALESCE(status, '') NOT IN ('cancelled', 'rejected');",
-                (po,),
+                "SELECT order_id, NULL AS sender FROM scm.customer_orders WHERE tenant_id = %s "
+                "AND UPPER(customer_po_no) = %s AND COALESCE(status, '') NOT IN ('cancelled', 'rejected');",
+                (clean_tenant, po),
             )
         if len(rows) == 1:
             same_domain = sender_domain and _email_domain(rows[0].get("sender") or "") == sender_domain
@@ -236,13 +248,18 @@ def _release_order_holds(cur: Any, order_id: str, reason: str) -> dict[str, int]
     return {"fg_released": len(fg), "rm_released": len(rm), "planning_holds_released": holds}
 
 
-def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
+def _apply(cur: Any, req: dict[str, Any], actor: str, *, tenant_id: str) -> dict[str, Any]:
     oid = req["order_id"]
     ctype = req["change_type"]
     changes = req["requested_changes"] or []
     impact = assess_impact(oid)
     result: dict[str, Any] = {"order_id": oid, "change_type": ctype}
-    is_intake = fetch_one("SELECT source FROM scm.v_orders_unified WHERE order_id=%s;", (oid,)) or {}
+    is_intake = fetch_one(
+        "SELECT source, tenant_id FROM scm.v_orders_unified WHERE order_id=%s AND tenant_id=%s;",
+        (oid, tenant_id),
+    ) or {}
+    if not is_intake:
+        raise AppError(ErrorCode.NOT_FOUND, f"Order '{oid}' not found for tenant '{tenant_id}'.")
     is_intake = is_intake.get("source") == "intake"
 
     if ctype == "cancel":
@@ -250,9 +267,15 @@ def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
             raise AppError(ErrorCode.INVALID_STATE, "Order is in production (hard reservations); cancel it manually.")
         result["released"] = _release_order_holds(cur, oid, "order_cancelled")
         if is_intake:
-            cur.execute(f"UPDATE public.customer_orders co SET status='cancelled' WHERE {_OID} = %s;", (oid,))
+            cur.execute(
+                f"UPDATE public.customer_orders co SET status='cancelled' WHERE {_OID} = %s AND co.tenant_id = %s;",
+                (oid, tenant_id),
+            )
         else:
-            cur.execute("UPDATE scm.customer_orders SET status='cancelled', updated_at=now() WHERE order_id=%s;", (oid,))
+            cur.execute(
+                "UPDATE scm.customer_orders SET status='cancelled', updated_at=now() WHERE order_id=%s AND tenant_id=%s;",
+                (oid, tenant_id),
+            )
         cur.execute(
             "UPDATE scm.order_date_proposals SET status='superseded', updated_at=now() "
             "WHERE order_id=%s AND status IN ('ready_for_review','provisional','needs_planner_attention');",
@@ -266,9 +289,15 @@ def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
             raise AppError(ErrorCode.VALIDATION_ERROR, "No new requested date in the change request.")
         new_d = date.fromisoformat(str(new)[:10])
         if is_intake:
-            cur.execute(f"UPDATE public.customer_orders co SET requested_date=%s WHERE {_OID} = %s;", (new_d.isoformat(), oid))
+            cur.execute(
+                f"UPDATE public.customer_orders co SET requested_date=%s WHERE {_OID} = %s AND co.tenant_id = %s;",
+                (new_d.isoformat(), oid, tenant_id),
+            )
         else:
-            cur.execute("UPDATE scm.customer_orders SET requested_date=%s, updated_at=now() WHERE order_id=%s;", (new_d, oid))
+            cur.execute(
+                "UPDATE scm.customer_orders SET requested_date=%s, updated_at=now() WHERE order_id=%s AND tenant_id=%s;",
+                (new_d, oid, tenant_id),
+            )
             cur.execute("SELECT scm.fn_enqueue_order_event('order_amended', %s, 'api', NULL, NULL, %s);",
                         (oid, f"order_amended:{oid}:{req['change_id']}"))
         result["requested_date"] = new_d.isoformat()
@@ -282,11 +311,11 @@ def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
             raise AppError(ErrorCode.INVALID_STATE, "Order is in production (hard reservations); change quantities manually.")
         items = fetch_all(
             f"SELECT coi.item_id, coi.product, coi.sku, coi.quantity FROM public.customer_order_items coi "
-            f"JOIN public.customer_orders co ON co.id = coi.order_fk_id WHERE {_OID} = %s ORDER BY coi.item_id;",
-            (oid,),
+            f"JOIN public.customer_orders co ON co.id = coi.order_fk_id WHERE {_OID} = %s AND co.tenant_id = %s ORDER BY coi.item_id;",
+            (oid, tenant_id),
         ) if is_intake else fetch_all(
-            "SELECT item_id, product_id AS product, NULL AS sku, quantity FROM scm.customer_order_items WHERE order_id=%s ORDER BY item_id;",
-            (oid,),
+            "SELECT item_id, product_id AS product, NULL AS sku, quantity FROM scm.customer_order_items WHERE order_id=%s AND tenant_id=%s ORDER BY item_id;",
+            (oid, tenant_id),
         )
         applied = []
         for c in qty_changes:
@@ -303,7 +332,7 @@ def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
             if new_q <= 0:
                 raise AppError(ErrorCode.VALIDATION_ERROR, "Quantity must be positive; use a cancel/line_remove request instead.")
             table = "public.customer_order_items" if is_intake else "scm.customer_order_items"
-            cur.execute(f"UPDATE {table} SET quantity=%s WHERE item_id=%s;", (new_q, target["item_id"]))
+            cur.execute(f"UPDATE {table} SET quantity=%s WHERE item_id=%s AND tenant_id=%s;", (new_q, target["item_id"], tenant_id))
             applied.append({"item_id": target["item_id"], "old": target["quantity"], "new": new_q})
         # Re-plan from a clean slate: release soft holds, then re-run the pipeline.
         result["released"] = _release_order_holds(cur, oid, "order_amended")
@@ -315,8 +344,10 @@ def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
     raise AppError(ErrorCode.INVALID_STATE, f"Change type '{ctype}' must be applied manually; mark it applied after editing.")
 
 
-def decide_change(*, change_id: str, approve: bool, actor: str, note: str = "") -> dict[str, Any]:
+def decide_change(*, change_id: str, approve: bool, actor: str, note: str = "", tenant_id: str | None = None) -> dict[str, Any]:
+    clean_tenant = _require_tenant_id(tenant_id)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (clean_tenant,))
         cur.execute("SELECT * FROM scm.order_change_requests WHERE change_id=%s FOR UPDATE;", (change_id,))
         req = cur.fetchone()
         if not req:
@@ -329,7 +360,7 @@ def decide_change(*, change_id: str, approve: bool, actor: str, note: str = "") 
             emit_event(cur, event_type="order_change.rejected", entity_type="order_change", entity_id=change_id,
                        order_id=req["order_id"], payload={"note": note}, actor=actor)
             return {"change_id": change_id, "status": "rejected"}
-        result = _apply(cur, dict(req), actor)
+        result = _apply(cur, dict(req), actor, tenant_id=clean_tenant)
         cur.execute("UPDATE scm.order_change_requests SET status='applied', decided_by=%s, decided_at=now(), applied_at=now(), "
                     "decision_note=%s WHERE change_id=%s;", (actor, note, change_id))
         emit_event(cur, event_type="order_change.applied", entity_type="order_change", entity_id=change_id,
@@ -337,12 +368,17 @@ def decide_change(*, change_id: str, approve: bool, actor: str, note: str = "") 
     return to_jsonable({"change_id": change_id, "status": "applied", "result": result})
 
 
-def assign_order(*, change_id: str, order_id: str, actor: str) -> dict[str, Any]:
-    """Resolve an 'unmatched' change request by pointing it at the right order."""
-    if not fetch_one("SELECT 1 AS x FROM scm.v_orders_unified WHERE order_id=%s;", (order_id,)):
+def assign_order(*, change_id: str, order_id: str, actor: str, tenant_id: str | None = None) -> dict[str, Any]:
+    """Resolve an 'unmatched' change request by pointing it at the right order within the verified tenant."""
+    clean_tenant = _require_tenant_id(tenant_id)
+    if not fetch_one(
+        "SELECT 1 AS x FROM scm.v_orders_unified WHERE order_id=%s AND tenant_id=%s;",
+        (order_id, clean_tenant),
+    ):
         raise AppError(ErrorCode.NOT_FOUND, f"Order '{order_id}' not found.")
     impact = assess_impact(order_id)
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
+        cur.execute("SELECT set_config('app.tenant_id', %s, true);", (clean_tenant,))
         cur.execute(
             "UPDATE scm.order_change_requests SET order_id=%s, status='pending_review', match_confidence=1.0, "
             "impact = COALESCE(impact,'{}'::jsonb) || %s::jsonb WHERE change_id=%s AND status='unmatched' RETURNING change_id;",

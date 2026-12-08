@@ -219,6 +219,9 @@ Procurement Officer, {client_name}
             self.end_headers()
 
 if __name__ == "__main__":
+    from src.platform.test_db_guard import require_isolated_test_db
+
+    require_isolated_test_db()
     with socketserver.TCPServer(("", PORT), DemoHandler) as httpd:
         print(f"============================================================")
         print(f"LIVE DEMO WEB CONSOLE RUNNING AT: http://localhost:{PORT}")

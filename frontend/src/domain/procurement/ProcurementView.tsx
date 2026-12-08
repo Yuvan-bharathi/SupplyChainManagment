@@ -36,6 +36,11 @@ export const ProcurementView: React.FC<{
   const [newMatId, setNewMatId] = useState('MAT-0001');
   const [newQty, setNewQty] = useState(1000);
   const [newDeadline, setNewDeadline] = useState('2026-12-20');
+  const [quoteRfqId, setQuoteRfqId] = useState<string | null>(null);
+  const [quoteSupplierId, setQuoteSupplierId] = useState('SUP-001');
+  const [quoteUnitPrice, setQuoteUnitPrice] = useState('560');
+  const [quoteLeadTime, setQuoteLeadTime] = useState('4');
+  const [quoteFreight, setQuoteFreight] = useState('5');
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
@@ -132,6 +137,27 @@ export const ProcurementView: React.FC<{
       await loadData();
     } catch (err: any) {
       setActionMsg(err?.message || 'Unable to create RFQ.');
+    }
+  };
+
+  const handleSubmitQuote = async (e: React.FormEvent, rfqId: string) => {
+    e.preventDefault();
+    setLoadingId(rfqId);
+    setActionMsg(null);
+    try {
+      const created = await procurementApi.submitQuote(rfqId, {
+        supplierId: quoteSupplierId.trim(),
+        unitPrice: Number(quoteUnitPrice),
+        leadTimeDays: Number(quoteLeadTime),
+        freight: Number(quoteFreight || 0),
+      });
+      setActionMsg(`Recorded quote ${created.quoteId} for ${rfqId} (landed cost ₹${created.landedCost}).`);
+      setQuoteRfqId(null);
+      await loadData();
+    } catch (err: any) {
+      setActionMsg(err?.message || 'Unable to record supplier quote.');
+    } finally {
+      setLoadingId(null);
     }
   };
 
@@ -297,8 +323,76 @@ export const ProcurementView: React.FC<{
                 <span className="text-xs text-[var(--text-muted)]">
                   {rfq.quotes.length} Verified Supplier Bids
                 </span>
+                {isBuyer && rfq.status.toUpperCase() === 'OPEN' && !rfq.linkedPoId && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setQuoteRfqId((prev) => (prev === rfq.id ? null : rfq.id))}
+                  >
+                    Record Quote
+                  </Button>
+                )}
               </div>
             </div>
+
+            {quoteRfqId === rfq.id && (
+              <form
+                onSubmit={(e) => handleSubmitQuote(e, rfq.id)}
+                className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs items-end"
+              >
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Supplier ID</label>
+                  <input
+                    value={quoteSupplierId}
+                    onChange={(e) => setQuoteSupplierId(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Unit Price (₹)</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={quoteUnitPrice}
+                    onChange={(e) => setQuoteUnitPrice(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Lead Time (Days)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={quoteLeadTime}
+                    onChange={(e) => setQuoteLeadTime(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Freight (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={quoteFreight}
+                    onChange={(e) => setQuoteFreight(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <Button type="submit" variant="primary" size="sm" loading={loadingId === rfq.id}>
+                    Save Quote
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setQuoteRfqId(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
 
             {/* Multi-Vendor Comparison Matrix */}
             <div className="overflow-x-auto">
