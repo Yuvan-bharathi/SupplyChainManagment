@@ -2,7 +2,11 @@ node_modules/
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 .env
 backend/.env
 dist/
+/backend/
+/backend_ts_backup/
+/frontend/
 

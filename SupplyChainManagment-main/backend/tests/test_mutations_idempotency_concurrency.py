@@ -103,7 +103,12 @@ def test_all_mutation_endpoints_and_business_rules(tmp_path: Path) -> None:
         rfq_res = client.post(
             "/api/v1/procurement/rfqs",
             headers=p01_buy,
-            json={"materialId": "MAT-0001", "quantity": 300, "deadline": "2026-12-30"},
+            json={
+                "materialId": "MAT-0001",
+                "quantity": 300,
+                "deadline": "2026-12-30",
+                "quotes": [{"supplierId": "SUP-0001", "unitPrice": 585, "leadTimeDays": 5, "freight": 3.5}],
+            },
         )
         assert rfq_res.status_code == 201
         rfq_id = rfq_res.json()["data"]["id"]
@@ -547,7 +552,12 @@ def test_mutation_restart_persistence_and_ts_contract_parity(tmp_path: Path) -> 
         rfq_id = client_a.post(
             "/api/v1/procurement/rfqs",
             headers=p01_admin,
-            json={"materialId": "MAT-0001", "quantity": 400, "deadline": "2026-12-31"},
+            json={
+                "materialId": "MAT-0001",
+                "quantity": 400,
+                "deadline": "2026-12-31",
+                "quotes": [{"supplierId": "SUP-0001", "unitPrice": 585, "leadTimeDays": 5, "freight": 3.5}],
+            },
         ).json()["data"]["id"]
         quote_id = next(
             r

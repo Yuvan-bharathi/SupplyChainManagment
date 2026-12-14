@@ -212,7 +212,8 @@ async def cancel_transfer(
 async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.create")
     body = await _read_json_body(request)
-    created = deps.service.create_rfq(body, deps.ctx)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_rfq(body, deps.ctx, idempotency_key=idem_key)
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
@@ -228,9 +229,10 @@ async def create_award(request: Request, deps: ScopedDeps = Depends(get_scoped_d
 
 
 @router.post("/procurement/purchase-orders/{po_id}/approve")
-def approve_purchase_order(po_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+def approve_purchase_order(po_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "purchase_order.draft.approve")
-    return {"ok": True, "data": deps.service.approve_purchase_order(po_id, deps.ctx)}
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.approve_purchase_order(po_id, deps.ctx, idempotency_key=idem_key)}
 
 
 # Approvals & Delegations

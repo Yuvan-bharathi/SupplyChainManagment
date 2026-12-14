@@ -46,6 +46,7 @@ def _setup_store_and_po(
             "quantity": po_qty,
             "deadline": "2026-12-31",
             "plantId": plant_id,
+            "quotes": [{"supplierId": "SUP-0001", "unitPrice": 585, "leadTimeDays": 5, "freight": 3.5}],
         },
         ctx,
     )
