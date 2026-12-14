@@ -362,6 +362,30 @@ def get_transfers(deps: ScopedDeps = Depends(get_scoped_deps)):
 
 
 # Procurement
+@router.get("/procurement/requisitions")
+def get_requisitions(
+    status: Optional[str] = Query(default=None),
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "rfq.view")
+    return {
+        "ok": True,
+        "data": deps.service.get_requisitions(
+            plant_id=deps.plant_id,
+            status=status,
+            page=deps.page,
+            limit=deps.limit,
+            ctx=deps.ctx,
+        ),
+    }
+
+
+@router.get("/procurement/requisitions/{pr_id}")
+def get_requisition_detail(pr_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {"ok": True, "data": deps.service.get_requisition_detail(pr_id, deps.ctx)}
+
+
 @router.get("/procurement/rfqs")
 def get_rfqs(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.view")
@@ -374,6 +398,12 @@ def get_rfqs(deps: ScopedDeps = Depends(get_scoped_deps)):
             ctx=deps.ctx,
         ),
     }
+
+
+@router.get("/procurement/rfqs/{rfq_id}/quotes")
+def get_rfq_quotes(rfq_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {"ok": True, "data": deps.service.get_rfq_quotes(rfq_id, deps.ctx)}
 
 
 @router.get("/procurement/purchase-orders")

@@ -372,6 +372,63 @@ export interface ShortageDto {
   createdAt: string;
 }
 
+export interface PurchaseRequisitionLineDto {
+  proposalId: string;
+  materialId: string;
+  materialName: string;
+  quantity: number;
+}
+
+export interface PurchaseRequisitionDto {
+  id: string;
+  prNumber: string;
+  plantId: string;
+  tenantId: string;
+  requester: string;
+  justification: string;
+  requiredDate: string;
+  status: string;
+  rfqId: string | null;
+  materialId: string;
+  materialName: string;
+  totalQuantity: number;
+  lines: PurchaseRequisitionLineDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupplierQuoteLineDto {
+  quoteLineId: string;
+  materialId: string;
+  materialName: string;
+  quantity: number;
+  unitPrice: number;
+  freight: number;
+  dutyTax: number;
+  landedCost: number;
+  lineTotal: number;
+}
+
+export interface SupplierQuoteDto {
+  quoteId: string;
+  rfqId: string;
+  supplierId: string;
+  supplierName: string;
+  unitPrice: number;
+  freight: number;
+  dutyTax: number;
+  landedCost: number;
+  quotedTotalAmount: number | null;
+  lines: SupplierQuoteLineDto[];
+  leadTimeDays: number;
+  currencyCode: string;
+  paymentTerms: string;
+  validUntil: string;
+  submissionTimestamp: string;
+  quoteStatus: string;
+  isSelected: boolean;
+}
+
 export interface RfqDto {
   id: string;
   rfqNumber: string;
@@ -380,6 +437,11 @@ export interface RfqDto {
   materialId: string;
   materialName: string;
   targetQuantity: number;
+  lines?: Array<{
+    materialId: string;
+    materialName: string;
+    quantity: number;
+  }>;
   requiredDate: string;
   status: string;
   quotes: Array<{

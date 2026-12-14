@@ -208,12 +208,47 @@ async def cancel_transfer(
 
 
 # Procurement
+@router.post("/procurement/requisitions", status_code=201)
+async def create_requisition(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.create_requisition(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.patch("/procurement/requisitions/{pr_id}")
+async def update_requisition(pr_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    return {"ok": True, "data": deps.service.update_requisition(pr_id, body, deps.ctx, idempotency_key=idem_key)}
+
+
+@router.post("/procurement/requisitions/{pr_id}/convert-to-rfq", status_code=201)
+async def convert_requisition_to_rfq(pr_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.convert_requisition_to_rfq(pr_id, body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
 @router.post("/procurement/rfqs", status_code=201)
 async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.create")
     body = await _read_json_body(request)
     idem_key = request.headers.get("idempotency-key")
     created = deps.service.create_rfq(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/procurement/rfqs/{rfq_id}/quotes", status_code=201)
+async def submit_rfq_quote(rfq_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.submit_rfq_quote(rfq_id, body, deps.ctx, idempotency_key=idem_key)
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 

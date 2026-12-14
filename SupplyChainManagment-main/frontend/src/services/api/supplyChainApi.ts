@@ -18,6 +18,7 @@ import type {
   OrderDetailDto,
   OrderSummaryDto,
   PaginatedResponse,
+  PurchaseRequisitionDto,
   ReconciliationReportDto,
   RecordTrackingEventRequest,
   ResolvePodDisputeRequest,
@@ -26,6 +27,7 @@ import type {
   ShipmentDto,
   ShortageDto,
   SubmitPodRequest,
+  SupplierQuoteDto,
   WorkflowExceptionDto,
 } from './types';
 
@@ -125,14 +127,110 @@ export const inventoryApi = {
 
   getTransfers: (plantId?: string) => apiClient.get<any[]>('/inventory/transfers', { plant_id: plantId }),
 
-  createTransfer: (payload: { materialId: string; fromPlant: string; toPlant: string; quantity: number }) =>
-    apiClient.post<any>('/inventory/transfers', payload),
+  createTransfer: (
+    payload: { materialId: string; fromPlant: string; toPlant: string; quantity: number },
+    idempotencyKey?: string,
+  ) => apiClient.post<any>('/inventory/transfers', payload, idempotencyKey || makeIdempotencyKey()),
 
-  requestTransferExecution: (transferId: string) =>
-    apiClient.post<any>(`/inventory/transfers/${encodeURIComponent(transferId)}/request-execution`),
+  requestTransferExecution: (transferId: string, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/inventory/transfers/${encodeURIComponent(transferId)}/request-execution`,
+      {},
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  approveTransfer: (transferId: string, reason = 'Approved for inter-plant transfer', idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/inventory/transfers/${encodeURIComponent(transferId)}/approve`,
+      { reason },
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  rejectTransfer: (transferId: string, reason: string, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/inventory/transfers/${encodeURIComponent(transferId)}/reject`,
+      { reason },
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  dispatchTransfer: (transferId: string, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/inventory/transfers/${encodeURIComponent(transferId)}/dispatch`,
+      {},
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  receiveTransfer: (
+    transferId: string,
+    payload: { receivedQty?: number; discrepancyReason?: string } = {},
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>(
+      `/inventory/transfers/${encodeURIComponent(transferId)}/receive`,
+      payload,
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  cancelTransfer: (transferId: string, reason = 'Cancelled by warehouse', idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/inventory/transfers/${encodeURIComponent(transferId)}/cancel`,
+      { reason },
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+};
+
+const makeIdempotencyKey = (): string => {
+  const c = globalThis.crypto as Crypto | undefined;
+  if (c?.randomUUID) return `proc-${c.randomUUID()}`;
+  return `proc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
 export const procurementApi = {
+  listRequisitions: (params?: { plantId?: string; status?: string; page?: number; limit?: number }) =>
+    apiClient.get<PaginatedResponse<PurchaseRequisitionDto>>('/procurement/requisitions', {
+      plant_id: params?.plantId,
+      status: params?.status,
+      page: params?.page,
+      limit: params?.limit,
+    }),
+
+  getRequisition: (prId: string) =>
+    apiClient.get<PurchaseRequisitionDto>(`/procurement/requisitions/${encodeURIComponent(prId)}`),
+
+  createRequisition: (
+    payload: {
+      plantId?: string;
+      justification: string;
+      requiredDate: string;
+      materialId?: string;
+      quantity?: number;
+      lines?: Array<{ materialId: string; quantity: number }>;
+    },
+    idempotencyKey?: string,
+  ) => apiClient.post<PurchaseRequisitionDto>('/procurement/requisitions', payload, idempotencyKey || makeIdempotencyKey()),
+
+  updateRequisition: (
+    prId: string,
+    payload: { status?: string; justification?: string; requiredDate?: string },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.patch<PurchaseRequisitionDto>(
+      `/procurement/requisitions/${encodeURIComponent(prId)}`,
+      payload,
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  convertRequisitionToRfq: (
+    prId: string,
+    payload: { deadline?: string; supplierIds?: string[] },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<{ requisition: PurchaseRequisitionDto; rfq: RfqDto }>(
+      `/procurement/requisitions/${encodeURIComponent(prId)}/convert-to-rfq`,
+      payload,
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
   listRfqs: (params?: { plantId?: string; page?: number; limit?: number }) =>
     apiClient.get<PaginatedResponse<RfqDto>>('/procurement/rfqs', {
       plant_id: params?.plantId,
@@ -140,11 +238,52 @@ export const procurementApi = {
       limit: params?.limit,
     }),
 
-  createRfq: (payload: { materialId: string; quantity: number; deadline: string; plantId?: string }) =>
-    apiClient.post<any>('/procurement/rfqs', payload),
+  createRfq: (
+    payload: {
+      materialId?: string;
+      quantity?: number;
+      lines?: Array<{ materialId: string; quantity: number }>;
+      deadline: string;
+      plantId?: string;
+      supplierIds?: string[];
+    },
+    idempotencyKey?: string,
+  ) => apiClient.post<RfqDto>('/procurement/rfqs', payload, idempotencyKey || makeIdempotencyKey()),
 
-  createAward: (payload: { rfqId: string; quoteId: string; reason: string }) =>
-    apiClient.post<any>('/procurement/awards', payload),
+  listRfqQuotes: (rfqId: string) =>
+    apiClient.get<SupplierQuoteDto[]>(`/procurement/rfqs/${encodeURIComponent(rfqId)}/quotes`),
+
+  submitRfqQuote: (
+    rfqId: string,
+    payload: {
+      supplierId: string;
+      leadTimeDays: number;
+      currencyCode?: string;
+      validUntil: string;
+      paymentTerms?: string;
+      unitPrice?: number;
+      freight?: number;
+      dutyTax?: number;
+      lines?: Array<{
+        materialId: string;
+        quantity?: number;
+        unitPrice: number;
+        freight?: number;
+        dutyTax?: number;
+      }>;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<SupplierQuoteDto>(
+      `/procurement/rfqs/${encodeURIComponent(rfqId)}/quotes`,
+      payload,
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
+  createAward: (
+    payload: { rfqId: string; quoteId: string; reason: string; awardedQuantity?: number },
+    idempotencyKey?: string,
+  ) => apiClient.post<any>('/procurement/awards', payload, idempotencyKey || makeIdempotencyKey()),
 
   listPurchaseOrders: (params?: { plantId?: string; page?: number; limit?: number }) =>
     apiClient.get<PaginatedResponse<any>>('/procurement/purchase-orders', {
@@ -153,8 +292,12 @@ export const procurementApi = {
       limit: params?.limit,
     }),
 
-  approvePurchaseOrder: (poId: string) =>
-    apiClient.post<any>(`/procurement/purchase-orders/${encodeURIComponent(poId)}/approve`),
+  approvePurchaseOrder: (poId: string, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/procurement/purchase-orders/${encodeURIComponent(poId)}/approve`,
+      {},
+      idempotencyKey || makeIdempotencyKey(),
+    ),
 };
 
 export const approvalsApi = {
@@ -188,11 +331,29 @@ export const inboundApi = {
 
   listAsns: (plantId?: string) => apiClient.get<Array<Record<string, string>>>('/inbound/asns', { plant_id: plantId }),
 
-  recordReceipt: (payload: { poId: string; asnId?: string; receivedQty: number; rejectedQty?: number; qcResult?: 'pass' | 'conditional' | 'fail' }) =>
-    apiClient.post<InboundReceiptDto>('/inbound/receipts', payload),
+  recordReceipt: (
+    payload: {
+      poId: string;
+      poLineId?: string;
+      materialId?: string;
+      plantId?: string;
+      asnId?: string;
+      receivedQty: number;
+      rejectedQty?: number;
+      qcResult?: 'pass' | 'conditional' | 'fail';
+      passedQty?: number;
+      conditionalQty?: number;
+      failedQty?: number;
+    },
+    idempotencyKey?: string,
+  ) => apiClient.post<InboundReceiptDto>('/inbound/receipts', payload, idempotencyKey || makeIdempotencyKey()),
 
-  releaseQuarantine: (grnId: string) =>
-    apiClient.post<any>(`/inbound/receipts/${encodeURIComponent(grnId)}/qms-release`),
+  releaseQuarantine: (grnId: string, releasedQty?: number, idempotencyKey?: string) =>
+    apiClient.post<any>(
+      `/inbound/receipts/${encodeURIComponent(grnId)}/qms-release`,
+      releasedQty !== undefined ? { releasedQty } : {},
+      idempotencyKey || makeIdempotencyKey(),
+    ),
 };
 
 export const logisticsApi = {

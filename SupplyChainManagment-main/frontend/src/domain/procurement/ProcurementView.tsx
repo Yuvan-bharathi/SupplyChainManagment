@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -127,7 +127,7 @@ export const ProcurementView: React.FC<{
         deadline: newDeadline,
         plantId: currentPlant,
       });
-      setActionMsg(`Created ${created.rfqNumber} with ${created.quotesCount} supplier bids.`);
+      setActionMsg(`Created ${created.rfqNumber} with ${created.quotes?.length ?? 0} supplier bids.`);
       setShowNewRfq(false);
       await loadData();
     } catch (err: any) {

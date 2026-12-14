@@ -467,6 +467,17 @@ class PersistenceStore:
         try:
             affected_tables: set[str] = set()
             for m in batch.row_mutations:
+                if m.table_name == "supplier_quote_lines":
+                    cols = [
+                        "quote_line_id", "quote_id", "rfq_id", "material_id", "quantity",
+                        "unit_price", "freight", "duty_tax", "landed_cost",
+                        "tenant_id", "plant_id", "created_at", "updated_at",
+                    ]
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO table_meta (table_name, pk_column, columns_json, row_count) "
+                        "VALUES (?, ?, ?, 0)",
+                        (m.table_name, "quote_line_id", json.dumps(cols)),
+                    )
                 self.db.execute(
                     "INSERT OR REPLACE INTO runtime_rows "
                     "(table_name, pk_id, seq_order, tenant_id, plant_id, row_json, updated_at) "

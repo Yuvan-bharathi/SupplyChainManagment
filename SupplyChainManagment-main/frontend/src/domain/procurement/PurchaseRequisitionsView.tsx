@@ -1,273 +1,436 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  LayoutGrid,
-  List,
   RefreshCw,
-  Filter,
-  Flag,
-  Package,
-  Tag,
-  AlertCircle,
+  Plus,
+  Send,
+  XCircle,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  Trash2,
 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
-
-interface RequisitionLine {
-  id: string;
-  dueDays: number;
-  dueDate: string;
-  lineText?: string;
-  description: string;
-  itemCode: string;
-  requester: string;
-  qty: string;
-  price: string;
-  supplier: string;
-  convType: 'PO' | 'RFQ';
-  office: string;
-  hasWarning?: boolean;
-}
-
-const INITIAL_LINES: RequisitionLine[] = [
-  { id: '901000196 - 5', dueDays: 6, dueDate: '2026-12-16', description: 'Electronic Chip', itemCode: 'PN5002A4', requester: 'planner - Martin', qty: '50 pcs', price: '205 EUR', supplier: 'PN1000014', convType: 'PO', office: 'PDN OFFICE' },
-  { id: '901000198 - 5', dueDays: 6, dueDate: '2026-12-16', description: 'Electronic Chip', itemCode: 'PN5002A4', requester: 'planner - Martin', qty: '1 pcs', price: '210 EUR', supplier: 'PN1000008', convType: 'RFQ', office: 'PDN OFFICE' },
-  { id: '901000205 - 5', dueDays: -20, dueDate: '2026-11-20', description: 'pur NP FTP for REQ no supp def', itemCode: 'PN5002A6', requester: 'planner - Martin', qty: '1 pcs', price: '255 EUR', supplier: 'PN1000008', convType: 'PO', office: 'PDN OFFICE' },
-  { id: '901000271 - 5', dueDays: 4, dueDate: '2026-12-14', lineText: 'need a DVD case ...', description: 'DVD Case', itemCode: 'PN5002A4', requester: 'PM - Harry', qty: '1 pcs', price: '0 EUR', supplier: 'PN1000014', convType: 'RFQ', office: 'PDN OFFICE', hasWarning: true },
-  { id: '901000298 - 10', dueDays: -8, dueDate: '2026-12-02', description: 'pur NP FTP for REQ no supp def', itemCode: 'PN5002A6', requester: 'planner - Martin', qty: '1 pcs', price: '255 EUR', supplier: 'PN1000014', convType: 'PO', office: 'PDN OFFICE' },
-  { id: '901000309 - 5', dueDays: 1, dueDate: '2026-12-11', lineText: 'NEW TEXT', description: 'power supply', itemCode: 'PN5002A5', requester: 'planner - Martin', qty: '1 pcs', price: '210 EUR', supplier: 'PN1000001', convType: 'PO', office: 'PDN OFFICE' },
-];
+import { Button } from '@/components/primitives/Button';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { useAuth } from '@/core/auth/AuthContext';
+import { useRouter } from '@/core/router/RouterContext';
+import { procurementApi } from '@/services/api/supplyChainApi';
+import type { PurchaseRequisitionDto } from '@/services/api/types';
 
 export const PurchaseRequisitionsView: React.FC = () => {
-  const [viewMode, setViewMode] = useState<'card' | 'grid'>('card');
-  const [officeFilter, setOfficeFilter] = useState('PDN OFFICE');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'leadtime' | 'overdue'>('all');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const { currentPlant, currentUser } = useAuth();
+  const { navigate } = useRouter();
+  const [items, setItems] = useState<PurchaseRequisitionDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Create Requisition state
+  const [showCreate, setShowCreate] = useState(false);
+  const [justification, setJustification] = useState('');
+  const [requiredDate, setRequiredDate] = useState('2026-12-30');
+  const [lines, setLines] = useState<Array<{ materialId: string; quantity: number }>>([
+    { materialId: 'MAT-0001', quantity: 100 },
+  ]);
+
+  // Convert to RFQ modal/inline state
+  const [convertingPr, setConvertingPr] = useState<PurchaseRequisitionDto | null>(null);
+  const [rfqDeadline, setRfqDeadline] = useState('2026-12-30');
+  const [supplierIdsText, setSupplierIdsText] = useState('SUP-0001,SUP-0002');
+
+  const canMutate =
+    currentUser.permissions.includes('system.all') || currentUser.permissions.includes('rfq.create');
+
+  const loadRequisitions = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await procurementApi.listRequisitions({
+        plantId: currentPlant,
+        status: statusFilter === 'ALL' ? undefined : statusFilter,
+        page: 1,
+        limit: 50,
+      });
+      setItems(res.items || []);
+    } catch (err) {
+      setItems([]);
+      setLoadError(classifyApiError(err, 'Unable to load purchase requisitions.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [currentPlant, statusFilter]);
+
+  useEffect(() => {
+    void loadRequisitions();
+  }, [loadRequisitions]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return INITIAL_LINES.filter((l) => {
-      if (officeFilter !== 'All' && l.office !== officeFilter) return false;
-      if (statusFilter === 'leadtime' && l.dueDays < 0) return false;
-      if (statusFilter === 'overdue' && l.dueDays >= 0) return false;
-      if (q && !`${l.id} ${l.description} ${l.itemCode} ${l.requester} ${l.supplier}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [officeFilter, statusFilter, search]);
+    if (!q) return items;
+    return items.filter((pr) =>
+      `${pr.id} ${pr.materialId} ${pr.materialName} ${pr.justification} ${pr.requester} ${pr.rfqId || ''}`
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [items, search]);
 
-  const openCount = INITIAL_LINES.length;
-  const leadTimeCount = INITIAL_LINES.filter((l) => l.dueDays >= 0).length;
-  const overdueCount = INITIAL_LINES.filter((l) => l.dueDays < 0).length;
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyId('create');
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const created = await procurementApi.createRequisition({
+        plantId: currentPlant,
+        justification: justification.trim(),
+        requiredDate,
+        lines: lines.map((l) => ({ materialId: l.materialId.trim(), quantity: Number(l.quantity) })),
+      });
+      setActionMsg(`Created Purchase Requisition ${created.id} (${created.totalQuantity} units across ${created.lines.length} line(s)).`);
+      setShowCreate(false);
+      setJustification('');
+      setLines([{ materialId: 'MAT-0001', quantity: 100 }]);
+      await loadRequisitions();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to create purchase requisition.');
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const handleConvert = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!convertingPr) return;
+    setBusyId(convertingPr.id);
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const supIds = supplierIdsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await procurementApi.convertRequisitionToRfq(convertingPr.id, {
+        deadline: rfqDeadline || undefined,
+        supplierIds: supIds.length > 0 ? supIds : undefined,
+      });
+      setActionMsg(`Converted ${res.requisition.id} into RFQ ${res.rfq.id}.`);
+      setConvertingPr(null);
+      await loadRequisitions();
+    } catch (err: any) {
+      setActionError(err?.message || `Unable to convert ${convertingPr.id} to RFQ.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCancelPr = async (prId: string) => {
+    setBusyId(prId);
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      await procurementApi.updateRequisition(prId, { status: 'cancelled' });
+      setActionMsg(`Requisition ${prId} cancelled.`);
+      await loadRequisitions();
+    } catch (err: any) {
+      setActionError(err?.message || `Unable to cancel ${prId}.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const statusBadgeVariant = (status: string): 'green' | 'purple' | 'orange' | 'red' | 'neutral' => {
+    const u = status.toUpperCase();
+    if (u === 'CONVERTED_TO_RFQ') return 'green';
+    if (u === 'OPEN') return 'purple';
+    if (u === 'DRAFT') return 'orange';
+    if (u === 'CANCELLED') return 'red';
+    return 'neutral';
   };
 
   return (
-    <div className="space-y-4 text-xs">
-      {/* Top Toolbar */}
+    <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-base font-bold text-slate-900 mr-2">Requisition Lines</h1>
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            <Filter className="w-3.5 h-3.5" />
-            <span>Office:</span>
-            <select
-              value={officeFilter}
-              onChange={(e) => setOfficeFilter(e.target.value)}
-              className="h-7 px-2 rounded border border-slate-200 bg-white text-slate-800 font-medium"
-            >
-              <option value="PDN OFFICE">PDN OFFICE</option>
-              <option value="All">All Offices</option>
-            </select>
-          </div>
+        <div>
+          <h1 className="text-xl font-bold text-[var(--text-primary)]">Purchase Requisitions</h1>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            Create multi-line material requisitions and convert them into supplier RFQs for Plant {currentPlant}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter line, item, requester..."
-            className="h-7 px-2.5 rounded border border-slate-200 text-xs w-48"
+            placeholder="Search PR, material, RFQ..."
+            className="h-8 px-3 rounded-lg border border-[var(--border-line)] text-xs bg-[var(--surface)]"
           />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
-              statusFilter === 'all' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200'
-            }`}
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="h-8 px-2.5 rounded-lg border border-[var(--border-line)] text-xs bg-[var(--surface)]"
           >
-            {openCount} Open Items
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter(statusFilter === 'leadtime' ? 'all' : 'leadtime')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
-              statusFilter === 'leadtime' ? 'bg-violet-600 text-white border-violet-600' : 'bg-violet-50 text-violet-700 border-violet-200'
-            }`}
-          >
-            {leadTimeCount} Items with Lead Time
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter(statusFilter === 'overdue' ? 'all' : 'overdue')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
-              statusFilter === 'overdue' ? 'bg-rose-600 text-white border-rose-600' : 'bg-rose-50 text-rose-700 border-rose-200'
-            }`}
-          >
-            {overdueCount} Overdue Items
-          </button>
-
-          <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden ml-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              title="Grid View"
-              className={`p-1.5 ${viewMode === 'grid' ? 'bg-violet-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
-            >
-              <List className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('card')}
-              title="Card View"
-              className={`p-1.5 ${viewMode === 'card' ? 'bg-violet-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setStatusFilter('all');
-              setSearch('');
-            }}
-            className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-            title="Refresh"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
+            <option value="ALL">All Statuses</option>
+            <option value="OPEN">OPEN</option>
+            <option value="DRAFT">DRAFT</option>
+            <option value="CONVERTED_TO_RFQ">CONVERTED_TO_RFQ</option>
+            <option value="CANCELLED">CANCELLED</option>
+          </select>
+          <Button variant="outline" size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={() => void loadRequisitions()} loading={loading}>
+            Refresh
+          </Button>
+          {canMutate && (
+            <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowCreate((v) => !v)}>
+              New Requisition
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* Card View */}
-      {viewMode === 'card' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((line) => {
-            const isOverdue = line.dueDays < 0;
-            const checked = selectedIds.includes(line.id);
-            return (
-              <div
-                key={line.id}
-                className={`bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col justify-between border-l-4 ${
-                  isOverdue ? 'border-l-rose-500' : 'border-l-violet-600'
-                }`}
-              >
-                <div className="p-3.5 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSelect(line.id)}
-                        className="rounded border-slate-300 text-violet-600"
-                      />
-                      <span className="font-mono font-bold text-sm text-violet-700">{line.id}</span>
-                    </label>
-                    <div className="text-right">
-                      <div className="text-[11px] text-slate-500">{line.requester}</div>
-                      <div className={`text-[11px] font-bold flex items-center justify-end gap-1 ${isOverdue ? 'text-rose-600' : 'text-violet-600'}`}>
-                        {line.dueDays} {Math.abs(line.dueDays) === 1 ? 'day' : 'days'}
-                        <Flag className="w-3 h-3" />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="text-sm font-semibold text-slate-900">{line.description}</div>
-                    {line.hasWarning && (
-                      <div className="text-[11px] text-rose-600 flex items-center gap-1 mt-0.5">
-                        <AlertCircle className="w-3.5 h-3.5" /> Missing supplier quote
-                      </div>
-                    )}
-                    {line.lineText && (
-                      <div className="text-[11px] text-slate-400 italic mt-0.5">i {line.lineText}</div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between text-[11px] text-slate-600 pt-1">
-                    <span className="font-mono text-slate-500">{line.itemCode}</span>
-                    <div className="flex items-center gap-3">
-                      <span className="inline-flex items-center gap-1"><Package className="w-3 h-3 text-slate-400" /> {line.qty}</span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-slate-800"><Tag className="w-3 h-3 text-slate-400" /> {line.price}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                  <span className="font-mono font-medium text-slate-700">{line.supplier}</span>
-                  <Badge variant={line.convType === 'PO' ? 'blue' : 'orange'}>{line.convType}</Badge>
-                </div>
-              </div>
-            );
-          })}
+      {actionMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{actionMsg}</span>
         </div>
+      )}
+      {actionError && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {showCreate && canMutate && (
+        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">Create Purchase Requisition (Plant {currentPlant})</h2>
+          <form onSubmit={handleCreate} className="flex flex-col gap-3 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="md:col-span-2">
+                <label className="font-semibold text-[var(--text-secondary)]">Business Justification</label>
+                <input
+                  required
+                  value={justification}
+                  onChange={(e) => setJustification(e.target.value)}
+                  placeholder="e.g. BOM replenishment for Q4 customer orders"
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-[var(--text-secondary)]">Required-By Date</label>
+                <input
+                  required
+                  type="date"
+                  value={requiredDate}
+                  onChange={(e) => setRequiredDate(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--text-secondary)]">Material Lines</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  icon={<Plus className="w-3 h-3" />}
+                  onClick={() => setLines((prev) => [...prev, { materialId: 'MAT-0002', quantity: 50 }])}
+                >
+                  Add Line
+                </Button>
+              </div>
+              {lines.map((line, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                  <input
+                    required
+                    value={line.materialId}
+                    onChange={(e) =>
+                      setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, materialId: e.target.value } : l)))
+                    }
+                    placeholder="Material ID (e.g. MAT-0001)"
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                  />
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={line.quantity}
+                    onChange={(e) =>
+                      setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, quantity: Number(e.target.value) } : l)))
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                  />
+                  {lines.length > 1 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      icon={<Trash2 className="w-3.5 h-3.5" />}
+                      onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm" loading={busyId === 'create'}>
+                Submit Requisition
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowCreate(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {convertingPr && canMutate && (
+        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-blue)]/30">
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">
+            Convert {convertingPr.id} to RFQ ({convertingPr.lines.length} material line(s), {convertingPr.totalQuantity} units)
+          </h2>
+          <form onSubmit={handleConvert} className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs items-end">
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Quote Deadline</label>
+              <input
+                required
+                type="date"
+                value={rfqDeadline}
+                onChange={(e) => setRfqDeadline(e.target.value)}
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+              />
+            </div>
+            <div>
+              <label className="font-semibold text-[var(--text-secondary)]">Invited Supplier IDs (comma-separated)</label>
+              <input
+                value={supplierIdsText}
+                onChange={(e) => setSupplierIdsText(e.target.value)}
+                placeholder="SUP-0001,SUP-0002"
+                className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+              />
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm" loading={busyId === convertingPr.id} icon={<Send className="w-3.5 h-3.5" />}>
+                Convert to RFQ
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setConvertingPr(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={() => void loadRequisitions()} />
+      ) : loading ? (
+        <div className="h-56 rounded-xl border border-[var(--border-line)] bg-[var(--surface)] animate-pulse" />
+      ) : filtered.length === 0 ? (
+        <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
+          No purchase requisitions found for Plant {currentPlant}. Create a new requisition above to begin the PR → RFQ → PO flow.
+        </Card>
       ) : (
-        /* Grid View */
-        <Card className="p-4 overflow-x-auto">
-          <table className="w-full text-left text-xs whitespace-nowrap">
-            <thead className="border-b border-slate-200 text-slate-500 bg-slate-50">
-              <tr>
-                <th className="py-2 px-2"></th>
-                <th className="py-2 px-2">Due Days</th>
-                <th className="py-2 px-2">Due Date</th>
-                <th className="py-2 px-2">Requisition Line</th>
-                <th className="py-2 px-2">Line Text</th>
-                <th className="py-2 px-2">Item Description</th>
-                <th className="py-2 px-2">Requester</th>
-                <th className="py-2 px-2">Source / Supplier</th>
-                <th className="py-2 px-2">Conv. Type</th>
-                <th className="py-2 px-2">Item</th>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="bg-[var(--kg-bg-2)] border-b border-[var(--border-line)] text-[11px] uppercase text-[var(--text-secondary)]">
+                <th className="px-4 py-2.5">Requisition</th>
+                <th className="px-4 py-2.5">Materials &amp; Quantities</th>
+                <th className="px-4 py-2.5">Justification</th>
+                <th className="px-4 py-2.5">Required Date</th>
+                <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {filtered.map((line) => (
-                <tr key={line.id} className="hover:bg-slate-50">
-                  <td className="py-2 px-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(line.id)}
-                      onChange={() => toggleSelect(line.id)}
-                      className="rounded border-slate-300 text-violet-600"
-                    />
-                  </td>
-                  <td className={`py-2 px-2 font-bold ${line.dueDays < 0 ? 'text-rose-600' : 'text-violet-700'}`}>
-                    {line.dueDays}
-                  </td>
-                  <td className="py-2 px-2">{line.dueDate}</td>
-                  <td className="py-2 px-2 font-mono font-semibold text-violet-700">{line.id}</td>
-                  <td className="py-2 px-2 text-slate-500 italic">{line.lineText || '-'}</td>
-                  <td className="py-2 px-2 font-medium text-slate-800">{line.description}</td>
-                  <td className="py-2 px-2">{line.requester}</td>
-                  <td className="py-2 px-2 font-mono">{line.supplier}</td>
-                  <td className="py-2 px-2">
-                    <Badge variant={line.convType === 'PO' ? 'blue' : 'orange'}>{line.convType}</Badge>
-                  </td>
-                  <td className="py-2 px-2 font-mono">{line.itemCode}</td>
-                </tr>
-              ))}
+            <tbody className="divide-y divide-[var(--border-line)]">
+              {filtered.map((pr) => {
+                const st = pr.status.toUpperCase();
+                return (
+                  <tr key={pr.id}>
+                    <td className="px-4 py-3">
+                      <div className="font-mono font-bold text-[var(--brand-purple)]">{pr.id}</div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {pr.requester} &bull; Plant {pr.plantId}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-[var(--text-primary)]">
+                        Total: {pr.totalQuantity.toLocaleString()} units ({pr.lines.length} line{pr.lines.length === 1 ? '' : 's'})
+                      </div>
+                      <div className="text-[11px] font-mono text-[var(--text-secondary)]">
+                        {pr.lines.map((l) => `${l.materialId}: ${l.quantity}`).join(' | ')}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 max-w-xs truncate">{pr.justification || '-'}</td>
+                    <td className="px-4 py-3 font-mono">{pr.requiredDate || '-'}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-1 items-start">
+                        <Badge variant={statusBadgeVariant(pr.status)} size="sm">
+                          {st}
+                        </Badge>
+                        {pr.rfqId && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/app/procurement/rfqs/${encodeURIComponent(pr.rfqId!)}`)}
+                            className="text-[11px] font-mono text-[var(--brand-purple)] underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {pr.rfqId} <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="flex justify-end gap-1.5">
+                        {canMutate && (st === 'OPEN' || st === 'DRAFT') && !pr.rfqId && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              onClick={() => {
+                                setConvertingPr(pr);
+                                setRfqDeadline(pr.requiredDate || '2026-12-30');
+                              }}
+                            >
+                              Convert to RFQ
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              loading={busyId === pr.id}
+                              icon={<XCircle className="w-3.5 h-3.5" />}
+                              onClick={() => void handleCancelPr(pr.id)}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        )}
+                        {pr.rfqId && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => navigate(`/app/procurement/rfqs/${encodeURIComponent(pr.rfqId!)}`)}
+                          >
+                            Open RFQ
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </Card>
       )}
-
-      {/* Footer */}
-      <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-        <span>Displaying: 1 - {filtered.length} of {filtered.length}</span>
-        <span>Page 1 of 1</span>
-      </div>
     </div>
   );
 };

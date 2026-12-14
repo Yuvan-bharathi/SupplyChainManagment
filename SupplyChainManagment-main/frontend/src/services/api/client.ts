@@ -131,8 +131,8 @@ class HttpApiClient {
     return this.request<T>('POST', path, { body, idempotencyKey });
   }
 
-  public patch<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PATCH', path, { body });
+  public patch<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
+    return this.request<T>('PATCH', path, { body, idempotencyKey });
   }
 
   public delete<T>(path: string): Promise<T> {
