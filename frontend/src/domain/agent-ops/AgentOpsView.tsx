@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
-import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
+import { AgentFlowView } from '@/domain/agent-flow/AgentFlowView';
 import { agentOpsApi } from '@/services/api/supplyChainApi';
 import type { AgentOperationsDto, AgentPipelineDto, IntegrationHealthDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -135,8 +135,8 @@ export const AgentOpsView: React.FC<{ initialTab?: 'overview' | 'integrations' }
         </div>
       ) : (
         <>
-          {/* Interactive Agent Orchestration Pipeline Topology */}
-          <AgentPipelineDiagram pipeline={pipeline} onNavigate={navigate} />
+          {/* Updated Order-to-Delivery Agent Orchestration Flow */}
+          <AgentFlowView initialMode="live" embedded />
 
           {/* Specialist Agents Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

@@ -189,9 +189,15 @@ class RelationalDataStore:
         )
         resolved_dataset = dataset_dir if dataset_dir is not None else (os.environ.get("DATASET_DIR") or str(default_dataset))
         self.dataset_dir = str(resolved_dataset)
-        resolved_dsn = database_url if database_url is not None else os.environ.get("DATABASE_URL")
+        resolved_dsn = (database_url if database_url is not None else (os.environ.get("DATABASE_URL") or "")).strip()
+        db_backend = (os.environ.get("DB_BACKEND") or "").strip().lower()
+        local_qa_mode = (os.environ.get("LOCAL_QA_MODE") or "").strip().lower() in {"1", "true", "yes"}
+        if local_qa_mode and db_backend != "sqlite":
+            raise RuntimeError("LOCAL_QA_MODE requires DB_BACKEND=sqlite to prevent accidental cloud database connections.")
         if db_path is not None:
             self.persistence: Any = PersistenceStore(db_path)
+        elif db_backend == "sqlite":
+            self.persistence = PersistenceStore(None)
         elif resolved_dsn:
             self.persistence = PostgresPersistenceStore(resolved_dsn)
         else:
@@ -777,6 +783,17 @@ class RelationalDataStore:
 
     def get_live_row(self, table_name: str, pk_id: str) -> Optional[CsvRow]:
         return self._row_ref_by_key.get(f"{table_name}:{pk_id}")
+
+    def exists_for_other_tenant(self, table_name: str, pk_id: str, tenant_id: str) -> bool:
+        """
+        Presence-only check indicating whether a primary key exists under a different
+        or missing tenant_id, without exposing any record fields.
+        """
+        row = self._row_ref_by_key.get(f"{table_name}:{pk_id}")
+        if row is None:
+            return False
+        row_tid = str(row.get("tenant_id") or "").strip()
+        return row_tid != tenant_id
 
     def close(self) -> None:
         self.persistence.close()

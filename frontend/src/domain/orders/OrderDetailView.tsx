@@ -4,6 +4,8 @@ import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/components/status/StatusBadge';
 import { ordersApi, approvalsApi } from '@/services/api/supplyChainApi';
+import { agentLiveApi } from '@/services/api/agentLiveApi';
+import { AgentActionPanel, type AgentPanelStatus } from '@/components/agents/AgentActionPanel';
 import type { OrderDetailDto } from '@/services/api/types';
 import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
 import { useAuth } from '@/core/auth/AuthContext';
@@ -63,6 +65,30 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
   const [splitDate, setSplitDate] = useState('');
   const [splitRationale, setSplitRationale] = useState('');
   const [acceptedByInput, setAcceptedByInput] = useState('');
+  const [liveAgentStatus, setLiveAgentStatus] = useState<AgentPanelStatus>('idle');
+  const [liveAgentSummary, setLiveAgentSummary] = useState<string | null>(null);
+  const [liveAgentError, setLiveAgentError] = useState<string | null>(null);
+  const [liveAgentRanAt, setLiveAgentRanAt] = useState<string | null>(null);
+
+  const canRunOrderAgent =
+    currentUser.permissions.includes('system.all') ||
+    ['Supply Chain Manager', 'Inventory Manager', 'Order Commitment Approver'].includes(currentUser.role);
+
+  const handleRunInventoryAgent = async () => {
+    setLiveAgentStatus('running');
+    setLiveAgentError(null);
+    try {
+      const res = await agentLiveApi.triggerInventoryCheck(orderId, currentPlant, true);
+      setLiveAgentStatus('completed');
+      setLiveAgentRanAt(new Date().toLocaleTimeString());
+      setLiveAgentSummary(
+        `Inventory Agent completed (${res?.overall_route || res?.status || 'checked'}).`,
+      );
+    } catch (err: any) {
+      setLiveAgentStatus(err?.statusCode === 503 || err?.code === 'AGENT_NOT_CONFIGURED' ? 'unavailable' : 'failed');
+      setLiveAgentError(err?.message || 'Live Inventory Agent unavailable.');
+    }
+  };
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -603,6 +629,19 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
       {/* TAB 2: WORKFLOW & AGENT TASKS */}
       {activeTab === 'workflow' && (
         <div className="flex flex-col gap-4">
+          <AgentActionPanel
+            agentName="Order Orchestrator & Inventory Agent (AGT-18 / AGT-09)"
+            triggerType="Manual + Automatic"
+            status={liveAgentStatus}
+            referenceId={order.orderNumber}
+            executedAt={liveAgentRanAt}
+            actionLabel="Run Live Inventory Check"
+            canTrigger={canRunOrderAgent}
+            onTrigger={handleRunInventoryAgent}
+            summary={liveAgentSummary}
+            errorMessage={liveAgentError}
+            approvalNote="Delivery date commitments and donor reallocations require planner approval."
+          />
           <AgentPipelineDiagram
             orderTrace={order}
             onNavigate={navigate}

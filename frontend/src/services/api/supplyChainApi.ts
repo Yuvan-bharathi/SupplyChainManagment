@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { newIdempotencyKey } from './agentLiveApi';
 import type {
   AgentOperationsDto,
   AgentPipelineDto,
@@ -30,28 +31,28 @@ import type {
 } from './types';
 
 export const systemApi = {
-  getDatasetHealth: () => apiClient.get<DatasetHealthDto>('/system/dataset-health'),
-  getNotifications: () => apiClient.get<Array<Record<string, string>>>('/me/notifications'),
-  getWorkspaces: () =>
-    apiClient.get<{ tenantId: string; plants: Array<Record<string, string>>; allowedPlants: string[] }>('/workspaces'),
+  getDatasetHealth: (signal?: AbortSignal) => apiClient.get<DatasetHealthDto>('/system/dataset-health', undefined, signal),
+  getNotifications: (signal?: AbortSignal) => apiClient.get<Array<Record<string, string>>>('/me/notifications', undefined, signal),
+  getWorkspaces: (signal?: AbortSignal) =>
+    apiClient.get<{ tenantId: string; plants: Array<Record<string, string>>; allowedPlants: string[] }>('/workspaces', undefined, signal),
 };
 
 export const dashboardApi = {
-  getDashboard: (plantId?: string) => apiClient.get<DashboardDto>('/dashboard', { plant_id: plantId }),
+  getDashboard: (plantId?: string, signal?: AbortSignal) => apiClient.get<DashboardDto>('/dashboard', { plant_id: plantId }, signal),
 };
 
 export const ordersApi = {
-  list: (params?: { plantId?: string; status?: string; search?: string; page?: number; limit?: number }) =>
+  list: (params?: { plantId?: string; status?: string; search?: string; page?: number; limit?: number }, signal?: AbortSignal) =>
     apiClient.get<PaginatedResponse<OrderSummaryDto>>('/orders', {
       plant_id: params?.plantId,
       status: params?.status,
       search: params?.search,
       page: params?.page,
       limit: params?.limit,
-    }),
+    }, signal),
 
-  getById: (orderId: string, plantId?: string) =>
-    apiClient.get<OrderDetailDto>(`/orders/${encodeURIComponent(orderId)}`, { plant_id: plantId }),
+  getById: (orderId: string, plantId?: string, signal?: AbortSignal) =>
+    apiClient.get<OrderDetailDto>(`/orders/${encodeURIComponent(orderId)}`, { plant_id: plantId }, signal),
 
   create: (payload: {
     customerId?: string;
@@ -130,6 +131,20 @@ export const inventoryApi = {
 
   requestTransferExecution: (transferId: string) =>
     apiClient.post<any>(`/inventory/transfers/${encodeURIComponent(transferId)}/request-execution`),
+
+  getCycleCounts: (plantId?: string) =>
+    apiClient.get<any>('/inventory/cycle-counts', { plant_id: plantId }),
+
+  createCycleCount: (payload: {
+    materialId: string;
+    locationId: string;
+    countedQty: number;
+    lotId?: string;
+    plantId?: string;
+  }) => apiClient.post<any>('/inventory/cycle-counts', payload),
+
+  getForecasts: (plantId?: string) =>
+    apiClient.get<any>('/inventory/forecasts', { plant_id: plantId }),
 };
 
 export const procurementApi = {
@@ -143,6 +158,31 @@ export const procurementApi = {
   createRfq: (payload: { materialId: string; quantity: number; deadline: string; plantId?: string }) =>
     apiClient.post<any>('/procurement/rfqs', payload),
 
+  createAgentDraftRfq: (payload: {
+    plantId?: string;
+    materialId: string;
+    quantity?: number;
+    needByDate?: string;
+    agentRationale?: string;
+    recommendedSupplierId?: string;
+  }) => apiClient.post<RfqDto>('/procurement/rfqs/agent-draft', payload, newIdempotencyKey()),
+
+  decideAgentDraftRfq: (rfqId: string, payload: { decision: 'APPROVE' | 'REJECT'; reason?: string }) =>
+    apiClient.post<any>(`/procurement/rfqs/${encodeURIComponent(rfqId)}/approve-draft`, payload, newIdempotencyKey()),
+
+  submitQuote: (
+    rfqId: string,
+    payload: {
+      supplierId: string;
+      unitPrice: number;
+      leadTimeDays: number;
+      freight?: number;
+      dutyTax?: number;
+      paymentTerms?: string;
+      validUntil?: string;
+    },
+  ) => apiClient.post<any>(`/procurement/rfqs/${encodeURIComponent(rfqId)}/quotes`, payload),
+
   createAward: (payload: { rfqId: string; quoteId: string; reason: string }) =>
     apiClient.post<any>('/procurement/awards', payload),
 
@@ -155,6 +195,24 @@ export const procurementApi = {
 
   approvePurchaseOrder: (poId: string) =>
     apiClient.post<any>(`/procurement/purchase-orders/${encodeURIComponent(poId)}/approve`),
+};
+
+export const poIntakeApi = {
+  uploadDocument: (file: File, plantId?: string, idempotencyKey?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (plantId) fd.append('plant_id', plantId);
+    return apiClient.postForm<any>('/po-intake/upload', fd, idempotencyKey || newIdempotencyKey());
+  },
+  listDocuments: () => apiClient.get<any[]>('/po-intake/documents'),
+  getDocument: (documentId: string) => apiClient.get<any>(`/po-intake/documents/${encodeURIComponent(documentId)}`),
+  getExtraction: (documentId: string) => apiClient.get<any>(`/po-intake/documents/${encodeURIComponent(documentId)}/extraction`),
+  submitCorrections: (documentId: string, payload: Record<string, unknown>) =>
+    apiClient.post<any>(`/po-intake/documents/${encodeURIComponent(documentId)}/corrections`, payload),
+  handoffToOrder: (documentId: string) =>
+    apiClient.post<any>(`/po-intake/documents/${encodeURIComponent(documentId)}/handoff`, {}, newIdempotencyKey()),
+  processOutboxNext: () =>
+    apiClient.post<any>('/po-intake/outbox/process', { maxJobs: 1, maxConcurrency: 1 }),
 };
 
 export const approvalsApi = {
@@ -293,9 +351,12 @@ export const productionApi = {
 };
 
 export const agentOpsApi = {
-  getOperations: (plantId?: string) => apiClient.get<AgentOperationsDto>('/agent-operations/runs', { plant_id: plantId }),
-  getPipeline: (plantId?: string) => apiClient.get<AgentPipelineDto>('/agent-operations/pipeline', { plant_id: plantId }),
-  getIntegrations: (plantId?: string) => apiClient.get<IntegrationHealthDto>('/agent-operations/integrations', { plant_id: plantId }),
+  getOperations: (plantId?: string, signal?: AbortSignal) =>
+    apiClient.get<AgentOperationsDto>('/agent-operations/runs', { plant_id: plantId }, signal),
+  getPipeline: (plantId?: string, signal?: AbortSignal) =>
+    apiClient.get<AgentPipelineDto>('/agent-operations/pipeline', { plant_id: plantId }, signal),
+  getIntegrations: (plantId?: string, signal?: AbortSignal) =>
+    apiClient.get<IntegrationHealthDto>('/agent-operations/integrations', { plant_id: plantId }, signal),
   retryRun: (taskId: string) => apiClient.post<any>(`/agent-operations/runs/${encodeURIComponent(taskId)}/retry`),
 };
 
@@ -319,7 +380,7 @@ export const adminApi = {
 };
 
 export const returnsApi = {
-  list: (params?: { returnType?: string; status?: string; page?: number; limit?: number }) => {
+  list: (params?: { returnType?: string; status?: string; page?: number; limit?: number }, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (params?.returnType && params.returnType !== 'ALL') query.set('return_type', params.returnType);
     if (params?.status && params.status !== 'ALL') query.set('status', params.status);
@@ -328,10 +389,12 @@ export const returnsApi = {
     const qs = query.toString();
     return apiClient.get<PaginatedResponse<import('./types').ReturnAuthorizationDto>>(
       `/returns${qs ? `?${qs}` : ''}`,
+      undefined,
+      signal,
     );
   },
-  getDetail: (rmaId: string) =>
-    apiClient.get<import('./types').ReturnAuthorizationDto>(`/returns/${encodeURIComponent(rmaId)}`),
+  getDetail: (rmaId: string, signal?: AbortSignal) =>
+    apiClient.get<import('./types').ReturnAuthorizationDto>(`/returns/${encodeURIComponent(rmaId)}`, undefined, signal),
   create: (payload: {
     returnType: 'customer' | 'supplier';
     orderId?: string;
@@ -401,7 +464,7 @@ export const returnsApi = {
 };
 
 export const debitNotesApi = {
-  list: (params?: { status?: string; supplierId?: string; page?: number; limit?: number }) => {
+  list: (params?: { status?: string; supplierId?: string; page?: number; limit?: number }, signal?: AbortSignal) => {
     const query = new URLSearchParams();
     if (params?.status && params.status !== 'ALL') query.set('status', params.status);
     if (params?.supplierId && params.supplierId !== 'ALL') query.set('supplier_id', params.supplierId);
@@ -410,10 +473,12 @@ export const debitNotesApi = {
     const qs = query.toString();
     return apiClient.get<PaginatedResponse<import('./types').DebitNoteDto>>(
       `/debit-notes${qs ? `?${qs}` : ''}`,
+      undefined,
+      signal,
     );
   },
-  getDetail: (debitNoteId: string) =>
-    apiClient.get<import('./types').DebitNoteDto>(`/debit-notes/${encodeURIComponent(debitNoteId)}`),
+  getDetail: (debitNoteId: string, signal?: AbortSignal) =>
+    apiClient.get<import('./types').DebitNoteDto>(`/debit-notes/${encodeURIComponent(debitNoteId)}`, undefined, signal),
   create: (payload: {
     rmaId: string;
     grnId?: string;

@@ -283,3 +283,164 @@ def test_reject_needs_a_note_and_approve_needs_an_option(setup):
     res = client.post("/api/v1/agent-live/proposals/AP-1/approve", json={"optionId": "opt-2", "note": "ok"}, headers=hdr)
     assert res.status_code == 200
     assert json.loads(agent.requests[-1].content) == {"option_id": "opt-2", "note": "ok"}
+
+
+def test_specialist_agent_triggers_rbac_and_paths(setup):
+    client, agent, state = setup
+    hdr = {"Idempotency-Key": "spec-0001-abcd"}
+
+    # Inventory check proxies to /v1/inventory/check
+    r_inv = client.post("/api/v1/agent-live/inventory/check", json={"orderId": "SO-1001"}, headers=hdr)
+    assert r_inv.status_code == 200
+    assert agent.requests[-1].url.path == "/v1/inventory/check"
+
+    # Allocation scan proxies to /v1/allocation/scan
+    r_alloc = client.post("/api/v1/agent-live/allocation/scan", json={"plant_id": "P01"}, headers=hdr)
+    assert r_alloc.status_code == 200
+    assert agent.requests[-1].url.path == "/v1/allocation/scan"
+
+    # Risk scan & Copilot ask
+    r_risk = client.post("/api/v1/agent-live/risk/scan", json={}, headers=hdr)
+    assert r_risk.status_code == 200
+    assert agent.requests[-1].url.path == "/api/v1/risk/scan"
+
+    r_cop = client.post("/api/v1/agent-live/copilot/ask", json={"question": "Which orders are delayed?"})
+    assert r_cop.status_code == 200
+    assert agent.requests[-1].url.path == "/api/v1/copilot/ask"
+    assert client.post("/api/v1/agent-live/copilot/ask", json={"question": "hi"}).status_code == 422
+
+    # Buyer can trigger RFQ recommend, Auditor cannot
+    state["ctx"] = _ctx("Buyer / Procurement User", user="USR-BUYER")
+    r_rfq = client.post("/api/v1/agent-live/rfq/recommend", json={"plant_id": "P01"}, headers=hdr)
+    assert r_rfq.status_code == 200
+    assert agent.requests[-1].url.path == "/v1/rfq/recommend"
+
+    state["ctx"] = _ctx("Auditor", user="USR-AUD")
+    assert client.post("/api/v1/agent-live/rfq/recommend", json={"plant_id": "P01"}, headers=hdr).status_code == 403
+    assert client.post("/api/v1/agent-live/inventory/check", json={"orderId": "SO-1001"}, headers=hdr).status_code == 403
+
+
+def test_agent_proxy_blocks_tenant_override_and_cross_tenant_orders(setup):
+    client, agent, state = setup
+    hdr = {"Idempotency-Key": "tenant-sec-0001"}
+
+    # 1. Query param tenant_id override is rejected before touching agent
+    r_q = client.get("/api/v1/agent-live/orders?tenant_id=T002")
+    assert r_q.status_code == 403
+    assert r_q.json()["error"]["code"] == "TENANT_OVERRIDE_FORBIDDEN"
+
+    # 2. Body tenant_id / nested tenantId override is rejected before touching agent
+    r_b1 = client.post("/api/v1/agent-live/allocation/scan", json={"tenant_id": "T002"}, headers=hdr)
+    assert r_b1.status_code == 403
+    assert r_b1.json()["error"]["code"] == "TENANT_OVERRIDE_FORBIDDEN"
+
+    r_b2 = client.post("/api/v1/agent-live/simulations", json={"nested": {"tenantId": "T002"}})
+    assert r_b2.status_code == 403
+    assert r_b2.json()["error"]["code"] == "TENANT_OVERRIDE_FORBIDDEN"
+    assert agent.requests == []
+
+    # 3. Cross-tenant order lookup/mutation returns 403 TENANT_ACCESS_DENIED before forwarding
+    prev_store = getattr(client.app.state, "store", None)
+    client.app.state.store = type(
+        "FakeStore",
+        (),
+        {"exists_for_other_tenant": lambda self, table, eid, tid: table == "customer_orders" and eid == "SO-T002-01" and tid != "T002"},
+    )()
+    try:
+        r_ord = client.get("/api/v1/agent-live/orders/SO-T002-01")
+        assert r_ord.status_code == 403
+        assert r_ord.json()["error"]["code"] == "TENANT_ACCESS_DENIED"
+
+        r_rep = client.post("/api/v1/agent-live/orders/SO-T002-01/reprocess", headers=hdr)
+        assert r_rep.status_code == 403
+        assert r_rep.json()["error"]["code"] == "TENANT_ACCESS_DENIED"
+
+        r_chk = client.post("/api/v1/agent-live/inventory/check", json={"orderId": "SO-T002-01"}, headers=hdr)
+        assert r_chk.status_code == 403
+        assert r_chk.json()["error"]["code"] == "TENANT_ACCESS_DENIED"
+        assert agent.requests == []
+    finally:
+        client.app.state.store = prev_store
+
+    # 4. Outbound request carries verified JWT tenant_id and X-Tenant-Id header
+    state["ctx"] = _ctx("Supply Chain Manager", user="USR-SCM-1")
+    r_ok = client.get("/api/v1/agent-live/orders/SO-T001-01")
+    assert r_ok.status_code == 200
+    assert agent.requests[-1].headers["x-tenant-id"] == "T001"
+
+
+def test_agent_proxy_restricts_non_allowlisted_tenants(setup):
+    client, agent, state = setup
+    hdr = {"Idempotency-Key": "tenant-allow-0001"}
+    state["ctx"] = RequestContext(
+        user_id="USR-T002-1",
+        role="Supply Chain Manager",
+        tenant_id="T002",
+        plant_id="P03",
+        allowed_tenants=("T002",),
+        allowed_plants=("P03",),
+        permissions=frozenset({"platform.dashboard.view", "order.view", "shipment.view"}),
+    )
+
+    for method, path, body in (
+        ("GET", "/api/v1/agent-live/orders", None),
+        ("GET", "/api/v1/agent-live/allocation-proposals", None),
+        ("GET", "/api/v1/agent-live/events", None),
+        ("GET", "/api/v1/agent-live/risk/briefing", None),
+        ("POST", "/api/v1/agent-live/allocation/scan", {}),
+        ("POST", "/api/v1/agent-live/copilot/ask", {"question": "What is delayed?"}),
+        ("POST", "/api/v1/agent-live/simulations", {}),
+        ("POST", "/api/v1/agent-live/risk/scan", {}),
+    ):
+        res = client.request(method, path, json=body, headers=hdr)
+        assert res.status_code == 403, f"Expected 403 for {method} {path}, got {res.status_code}"
+        assert res.json()["error"]["code"] == "AGENT_TENANT_RESTRICTED"
+    assert agent.requests == []
+
+
+def test_intake_hitl_proxy_routes_and_rfq_request_contract(setup):
+    client, agent, state = setup
+    state["ctx"] = _ctx("Supply Chain Manager", user="USR-SCM-1")
+    hdr = {"Idempotency-Key": "hitl-0001-abcd"}
+
+    assert client.get("/api/v1/agent-live/intake/emails?classification=needs_review").status_code == 200
+    assert agent.requests[-1].url.path == "/api/v1/intake/emails"
+
+    r_rec = client.post(
+        "/api/v1/agent-live/intake/emails/MSG-1/reclassify",
+        json={"classification": "order", "reason": "Verified PO attachment"},
+        headers=hdr,
+    )
+    assert r_rec.status_code == 200
+    assert agent.requests[-1].url.path == "/api/v1/intake/emails/MSG-1/reclassify"
+
+    r_cor = client.post(
+        "/api/v1/agent-live/intake/orders/SO-E0001/corrections",
+        json={"header": {"po_number": "PO-999"}, "reason": "Corrected PO number"},
+        headers=hdr,
+    )
+    assert r_cor.status_code == 200
+    assert agent.requests[-1].url.path == "/api/v1/intake/orders/SO-E0001/corrections"
+
+    assert client.get("/api/v1/agent-live/intake/unmapped-products?status=open").status_code == 200
+    r_map = client.post(
+        "/api/v1/agent-live/intake/unmapped-products/map",
+        json={"productId": "PRD-001", "sku": "SKU-X1"},
+        headers=hdr,
+    )
+    assert r_map.status_code == 200
+    assert agent.requests[-1].url.path == "/api/v1/intake/unmapped-products/map"
+    assert client.get("/api/v1/agent-live/review-queue?status=open").status_code == 200
+
+    # Verify RFQ recommend forwards canonical RFQRequest fields (request_id, order_id, lot_id, plant_id)
+    state["ctx"] = _ctx("Buyer / Procurement User", user="USR-BUYER")
+    r_rfq = client.post(
+        "/api/v1/agent-live/rfq/recommend",
+        json={"plantId": "P01", "shortfalls": [{"material_id": "MAT-0001", "qty": 50, "need_by_date": "2026-12-30"}]},
+        headers=hdr,
+    )
+    assert r_rfq.status_code == 200
+    sent_body = json.loads(agent.requests[-1].content)
+    assert sent_body["request_id"] == hdr["Idempotency-Key"]
+    assert sent_body["plant_id"] == "P01"
+    assert sent_body["lot_id"] == "LOT-A"

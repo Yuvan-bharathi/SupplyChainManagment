@@ -46,6 +46,7 @@ class AgentApiConfig:
     audience: str = "scm-agent-api"
     issuer: str = ""
     timeout_seconds: float = 20.0
+    allowed_tenants: Tuple[str, ...] = ("T001",)
 
 
 def load_agent_config() -> Optional[AgentApiConfig]:
@@ -60,12 +61,15 @@ def load_agent_config() -> Optional[AgentApiConfig]:
         timeout = float(os.environ.get("AGENT_API_TIMEOUT_SECONDS", "20"))
     except ValueError:
         timeout = 20.0
+    raw_tenants = os.environ.get("AGENT_ALLOWED_TENANTS", "T001").strip()
+    allowed = tuple(t.strip() for t in raw_tenants.split(",") if t.strip()) or ("T001",)
     return AgentApiConfig(
         base_url=base_url,
         jwt_secret=secret,
         audience=os.environ.get("AGENT_API_AUDIENCE", "scm-agent-api").strip(),
         issuer=os.environ.get("AGENT_API_ISSUER", "").strip(),
         timeout_seconds=max(1.0, timeout),
+        allowed_tenants=allowed,
     )
 
 
@@ -79,16 +83,17 @@ def can_decide(ctx: RequestContext) -> bool:
 
 
 def mint_agent_token(cfg: AgentApiConfig, ctx: RequestContext, now: Optional[int] = None) -> str:
+    if not ctx.tenant_id:
+        raise HttpError(403, "TENANT_REQUIRED", "Authenticated tenant context is required for agent calls.")
     issued = int(now if now is not None else time.time())
     payload: Dict[str, Any] = {
         "sub": ctx.user_id,
         "name": f"{ctx.user_id} ({ctx.role})",
         "roles": agent_roles_for(ctx),
+        "tenant_id": ctx.tenant_id,
         "iat": issued,
         "exp": issued + TOKEN_TTL_SECONDS,
     }
-    if ctx.tenant_id:
-        payload["tenant_id"] = ctx.tenant_id
     if cfg.audience:
         payload["aud"] = cfg.audience
     if cfg.issuer:
@@ -135,7 +140,17 @@ class AgentClient:
         )
 
     def _headers(self, ctx: RequestContext, idempotency_key: Optional[str] = None) -> Dict[str, str]:
-        headers = {"Authorization": f"Bearer {mint_agent_token(self.cfg, ctx)}", "Accept": "application/json"}
+        if ctx.tenant_id not in self.cfg.allowed_tenants:
+            raise HttpError(
+                403,
+                "AGENT_TENANT_RESTRICTED",
+                f'Live agent integration is restricted to isolated tenant(s) {", ".join(self.cfg.allowed_tenants)}.',
+            )
+        headers = {
+            "Authorization": f"Bearer {mint_agent_token(self.cfg, ctx)}",
+            "Accept": "application/json",
+            "X-Tenant-Id": ctx.tenant_id,
+        }
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         return headers
@@ -149,14 +164,15 @@ class AgentClient:
         params: Optional[Dict[str, Any]] = None,
         json_body: Optional[Dict[str, Any]] = None,
         idempotency_key: Optional[str] = None,
+        api_prefix: str = "/api/v1",
     ) -> Tuple[Any, Dict[str, Any]]:
-        """Calls ``/api/v1{path}`` and returns ``(data, meta)`` from the agent envelope."""
+        """Calls ``{api_prefix}{path}`` and returns ``(data, meta)`` from the agent envelope."""
         clean_params = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
         try:
             async with self._client() as client:
                 response = await client.request(
                     method,
-                    f"/api/v1{path}",
+                    f"{api_prefix}{path}",
                     params=clean_params,
                     json=json_body,
                     headers=self._headers(ctx, idempotency_key),
@@ -176,7 +192,9 @@ class AgentClient:
         if not isinstance(body, dict):
             raise HttpError(502, "AGENT_BAD_RESPONSE", "The agent API returned an unexpected response shape.")
         meta = body.get("meta") if isinstance(body.get("meta"), dict) else {}
-        return body.get("data"), meta
+        if "data" in body:
+            return body.get("data"), meta
+        return body, meta
 
     async def health(self) -> Dict[str, Any]:
         """Unauthenticated deep health check (/healthz): orchestrator heartbeat age and outbox backlog."""

@@ -382,6 +382,9 @@ export interface RfqDto {
   targetQuantity: number;
   requiredDate: string;
   status: string;
+  agentGenerated?: boolean;
+  agentRationale?: string | null;
+  recommendedSupplierId?: string | null;
   quotes: Array<{
     quoteId: string;
     supplierId: string;

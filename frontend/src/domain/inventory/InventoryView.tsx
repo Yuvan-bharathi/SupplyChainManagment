@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
-import { inventoryApi } from '@/services/api/supplyChainApi';
+import { inventoryApi, procurementApi } from '@/services/api/supplyChainApi';
+import { agentLiveApi } from '@/services/api/agentLiveApi';
+import { AgentActionPanel, type AgentPanelStatus } from '@/components/agents/AgentActionPanel';
 import type { InventorySummaryDto, ShortageDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
@@ -14,13 +17,105 @@ import {
 } from 'lucide-react';
 
 export const InventoryView: React.FC = () => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const [inventory, setInventory] = useState<InventorySummaryDto[]>([]);
   const [shortages, setShortages] = useState<ShortageDto[]>([]);
   const [deductSafetyStock, setDeductSafetyStock] = useState(true);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [agentStatus, setAgentStatus] = useState<AgentPanelStatus>('idle');
+  const [agentSummary, setAgentSummary] = useState<string | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [agentRanAt, setAgentRanAt] = useState<string | null>(null);
+  const [rfqDraftBusyKey, setRfqDraftBusyKey] = useState<string | null>(null);
+  const [rfqDraftMsg, setRfqDraftMsg] = useState<string | null>(null);
+  const [rfqDraftError, setRfqDraftError] = useState<string | null>(null);
+
+  const canTriggerAgent =
+    currentUser.permissions.includes('system.all') ||
+    ['Supply Chain Manager', 'Inventory Manager', 'Order Commitment Approver'].includes(currentUser.role);
+
+  const canTriggerRfqAgent =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('rfq.create') ||
+    ['Supply Chain Manager', 'Inventory Manager', 'Buyer / Procurement User', 'Order Commitment Approver'].includes(currentUser.role);
+
+  const handleGenerateRfqDraft = async (
+    materialId: string,
+    materialName: string,
+    qty: number,
+    needByDate?: string,
+    orderId?: string,
+  ) => {
+    const busyKey = `${materialId}:${orderId || 'low'}`;
+    setRfqDraftBusyKey(busyKey);
+    setRfqDraftMsg(null);
+    setRfqDraftError(null);
+    const targetQty = Math.max(1, Math.round(qty));
+    const due = needByDate || new Date(Date.now() + 14 * 86400_000).toISOString().slice(0, 10);
+    let rationale = `Low inventory / shortage triggered for ${materialName} (${materialId}), qty ${targetQty} at Plant ${currentPlant}.`;
+    let recSupplier: string | undefined;
+    try {
+      const agentRes = await agentLiveApi.triggerRfqRecommend({
+        order_id: orderId || `INV-${materialId}`,
+        plant_id: currentPlant,
+        shortfalls: [{ material_id: materialId, qty: targetQty, need_by_date: due }],
+        mode: 'deterministic',
+      });
+      if (agentRes?.rationale) rationale = String(agentRes.rationale);
+      if (agentRes?.recommended_supplier_id) recSupplier = String(agentRes.recommended_supplier_id);
+      else if (Array.isArray(agentRes?.candidates) && agentRes.candidates[0]?.supplier_id) {
+        recSupplier = String(agentRes.candidates[0].supplier_id);
+      }
+    } catch {
+      // Fall back to deterministic platform draft creation when agent RBAC/endpoint is unavailable.
+    }
+    try {
+      const draft = await procurementApi.createAgentDraftRfq({
+        plantId: currentPlant,
+        materialId,
+        quantity: targetQty,
+        needByDate: due,
+        agentRationale: rationale,
+        recommendedSupplierId: recSupplier,
+      });
+      setRfqDraftMsg(
+        `Agent Draft RFQ ${draft?.rfqNumber || draft?.id || ''} created for ${materialId} in PENDING_HUMAN_APPROVAL. Approve in RFQ & Sourcing before issuing to suppliers.`,
+      );
+    } catch (err: any) {
+      setRfqDraftError(err?.message || `Unable to create RFQ draft for ${materialId}.`);
+    } finally {
+      setRfqDraftBusyKey(null);
+    }
+  };
+
+  const handleRunAllocationScan = async () => {
+    setAgentStatus('running');
+    setAgentError(null);
+    try {
+      const res = await agentLiveApi.triggerAllocationScan({ plant_id: currentPlant });
+      setAgentStatus('completed');
+      setAgentRanAt(new Date().toLocaleTimeString());
+      const results = Array.isArray(res?.results) ? res.results : [];
+      const processed = res?.conflicts_processed ?? results.length ?? (Array.isArray(res?.proposals) ? res.proposals.length : res?.proposals_created ?? 0);
+      const summaryItems = results
+        .slice(0, 3)
+        .map((r: { proposal_id?: string; conflict_id?: string; status?: string }) =>
+          `${r.proposal_id || r.conflict_id || 'conflict'} (${r.status || 'processed'})`,
+        )
+        .join(', ');
+      setAgentSummary(
+        summaryItems
+          ? `Allocation scan completed for Plant ${currentPlant}: ${processed} conflict(s) processed — ${summaryItems}.`
+          : `Allocation scan completed for Plant ${currentPlant}: ${processed} conflict(s) processed.`,
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Agent service unavailable.';
+      setAgentStatus(err?.statusCode === 503 || err?.code === 'AGENT_NOT_CONFIGURED' ? 'unavailable' : 'failed');
+      setAgentError(msg);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -145,8 +240,10 @@ export const InventoryView: React.FC = () => {
       sortable: true,
       render: (row) => {
         const isDeficit = row.currentNetAvailable < 0;
+        const isLow = isDeficit || row.currentNetAvailable < row.buckets.safetyStock;
+        const needed = Math.max(1, row.buckets.safetyStock - row.currentNetAvailable);
         return (
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span
               className={`font-mono font-bold text-xs ${
                 isDeficit ? 'text-rose-700' : 'text-emerald-700'
@@ -155,6 +252,17 @@ export const InventoryView: React.FC = () => {
               {row.currentNetAvailable.toLocaleString()} {row.unit}
             </span>
             {isDeficit && <Badge variant="red" size="sm">Deficit</Badge>}
+            {!isDeficit && isLow && <Badge variant="orange" size="sm">Low Stock</Badge>}
+            {isLow && canTriggerRfqAgent && (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={rfqDraftBusyKey === `${row.materialId}:low`}
+                onClick={() => void handleGenerateRfqDraft(row.materialId, row.materialName, needed)}
+              >
+                Generate RFQ (Agent)
+              </Button>
+            )}
           </div>
         );
       },
@@ -211,6 +319,16 @@ export const InventoryView: React.FC = () => {
       </div>
 
       {/* Master Inventory Grid */}
+      {rfqDraftMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          {rfqDraftMsg}
+        </div>
+      )}
+      {rfqDraftError && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {rfqDraftError}
+        </div>
+      )}
       {loadError ? (
         <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
       ) : (
@@ -261,11 +379,43 @@ export const InventoryView: React.FC = () => {
                 <div className="text-[10px] text-[var(--text-muted)]">
                   Need by: {s.shortageDate} &bull; Alert {s.id}
                 </div>
+                {canTriggerRfqAgent && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    loading={rfqDraftBusyKey === `${s.materialId}:${s.orderId}`}
+                    onClick={() =>
+                      void handleGenerateRfqDraft(
+                        s.materialId,
+                        s.materialName,
+                        s.deficitQuantity,
+                        s.shortageDate,
+                        s.orderId,
+                      )
+                    }
+                  >
+                    Generate RFQ Draft (Agent)
+                  </Button>
+                )}
               </div>
             ))}
           </div>
         </Card>
       )}
+
+      <AgentActionPanel
+        agentName="Scarce Material Allocation Agent (AGT-09)"
+        triggerType="Manual + Automatic"
+        status={agentStatus}
+        referenceId={`Plant ${currentPlant}`}
+        executedAt={agentRanAt}
+        actionLabel="Run Allocation Scan"
+        canTrigger={canTriggerAgent}
+        onTrigger={handleRunAllocationScan}
+        summary={agentSummary}
+        errorMessage={agentError}
+        approvalNote="Donor lot reallocations require planner approval before modifying reservations."
+      />
     </div>
   );
 };

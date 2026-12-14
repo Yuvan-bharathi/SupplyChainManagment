@@ -5,6 +5,8 @@ import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { Drawer } from '@/components/drawer/Drawer';
 import { logisticsApi } from '@/services/api/supplyChainApi';
+import { agentLiveApi } from '@/services/api/agentLiveApi';
+import { AgentActionPanel, type AgentPanelStatus } from '@/components/agents/AgentActionPanel';
 import type {
   RecordTrackingEventRequest,
   ResolvePodDisputeRequest,
@@ -98,6 +100,40 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
 
   const [disputeOutcome, setDisputeOutcome] = useState<ResolvePodDisputeRequest['outcome']>('CLEARED');
   const [disputeReason, setDisputeReason] = useState('');
+  const [transportAgentStatus, setTransportAgentStatus] = useState<AgentPanelStatus>('idle');
+  const [transportSummary, setTransportSummary] = useState<string | null>(null);
+  const [transportError, setTransportError] = useState<string | null>(null);
+  const [transportRanAt, setTransportRanAt] = useState<string | null>(null);
+
+  const handleEstimateTransport = async () => {
+    setTransportAgentStatus('running');
+    setTransportError(null);
+    try {
+      const target = shipments[0] as { orderNumber?: string; lotId?: string; destination?: string; shipTo?: string; totalUnits?: number; dispatchDate?: string } | undefined;
+      if (!target?.orderNumber || !target?.lotId) {
+        setTransportAgentStatus('failed');
+        setTransportError('Cannot estimate transit: active shipment record has no linked orderNumber and lotId.');
+        return;
+      }
+      const res = await agentLiveApi.triggerTransportEstimate({
+        order_id: target.orderNumber,
+        lot_id: target.lotId,
+        origin: currentPlant,
+        destination: target.destination || target.shipTo || 'Mumbai',
+        ready_to_ship_date: target.dispatchDate || new Date().toISOString().slice(0, 10),
+        qty: target.totalUnits || 100,
+        mode: 'estimate',
+      });
+      setTransportAgentStatus('completed');
+      setTransportRanAt(new Date().toLocaleTimeString());
+      setTransportSummary(
+        `Recommended ${res?.carrier_name || res?.carrier_id || 'carrier'} (${res?.mode || 'road'}): P50=${res?.transit_days_p50 ?? '—'}d, P80=${res?.transit_days_p80 ?? '—'}d, ETA ${res?.delivery_date || '—'}.`,
+      );
+    } catch (err: any) {
+      setTransportAgentStatus(err?.statusCode === 503 || err?.code === 'AGENT_NOT_CONFIGURED' ? 'unavailable' : 'failed');
+      setTransportError(err?.message || 'Transport agent unavailable.');
+    }
+  };
 
   const perms = currentUser.permissions;
   const hasPerm = (p: string) => perms.includes('system.all') || perms.includes(p);
@@ -315,6 +351,20 @@ export const LogisticsView: React.FC<{ focusShipmentId?: string; focusPodId?: st
       </div>
 
       {detailError && <ApiErrorState error={detailError} compact />}
+
+      <AgentActionPanel
+        agentName="Transport & Carrier Agent (AGT-12)"
+        triggerType="Manual + Automatic"
+        status={transportAgentStatus}
+        referenceId={`Plant ${currentPlant}`}
+        executedAt={transportRanAt}
+        actionLabel="Estimate Transit"
+        canTrigger={hasPerm('shipment.view')}
+        onTrigger={handleEstimateTransport}
+        summary={transportSummary}
+        errorMessage={transportError}
+        approvalNote="Carrier estimates are advisory; truck booking requires Logistics Lead approval."
+      />
 
       {loadError ? (
         <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />

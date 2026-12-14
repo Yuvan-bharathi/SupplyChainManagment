@@ -24,7 +24,7 @@ import { LivePanel } from './LivePanel';
 import type { LiveStep } from './liveModel';
 import { useAgentLive } from './useAgentLive';
 
-const AGENT_REPO = 'Supply Chain & Procurement Ai/SupplyChainManagement/';
+const AGENT_REPO = 'backend/agent_service/';
 const PLAY_MS = 2800;
 
 const TYPE_STYLE: Record<NodeType, { fill: string; stroke: string; ink: string; dash?: string }> = {
@@ -540,7 +540,10 @@ const LadderPlayground: React.FC = () => {
 // Page
 // ---------------------------------------------------------------------------
 
-export const AgentFlowView: React.FC = () => {
+export const AgentFlowView: React.FC<{ initialMode?: 'demo' | 'live'; embedded?: boolean }> = ({
+  initialMode = 'demo',
+  embedded = false,
+}) => {
   const [scenarioId, setScenarioId] = useState<string>(SCENARIOS[0].id);
   const [decisions, setDecisions] = useState<string[]>([]);
   const [step, setStep] = useState(0);
@@ -548,7 +551,7 @@ export const AgentFlowView: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview');
   const [filter, setFilter] = useState<NodeType | null>(null);
   const [playRequested, setPlaying] = useState(false);
-  const [mode, setMode] = useState<'demo' | 'live'>('demo');
+  const [mode, setMode] = useState<'demo' | 'live'>(initialMode);
   const isLive = mode === 'live';
   const live = useAgentLive(isLive);
   const trace = isLive ? live.trace : null;
@@ -650,10 +653,17 @@ export const AgentFlowView: React.FC = () => {
       {/* Title */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
-            <Workflow className="w-5 h-5 text-[var(--brand-purple)]" />
-            Order-to-delivery agent flow
-          </h1>
+          {embedded ? (
+            <h2 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Workflow className="w-4 h-4 text-[var(--brand-purple)]" />
+              Order-to-delivery agent flow
+            </h2>
+          ) : (
+            <h1 className="text-xl font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Workflow className="w-5 h-5 text-[var(--brand-purple)]" />
+              Order-to-delivery agent flow
+            </h1>
+          )}
           <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-[80ch]">
             {isLive
               ? 'Live: orders arriving by email, as the agents process them right now. Pick an order to see the path it took, what each agent returned, and decide where a planner is needed.'
@@ -679,6 +689,14 @@ export const AgentFlowView: React.FC = () => {
 
       {/* Scenario + transport controls */}
       <div className={clsx('flex flex-col gap-3', isLive && 'hidden')}>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--brand-orange)]/40 bg-[var(--brand-orange-soft)] px-3 py-2 text-xs text-[var(--text-primary)]">
+          <span>
+            <b>Illustrative Demo Mode:</b> Playing this walkthrough steps through static sample slides. For real agent execution, switch to <b>Live agent</b> or use the manual triggers on Order, Inventory, Procurement, and Mail Intake pages.
+          </span>
+          <Button size="sm" variant="primary" icon={<Radio className="w-3.5 h-3.5" />} onClick={() => switchMode('live')}>
+            Switch to Live agent
+          </Button>
+        </div>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Scenario">
           {SCENARIOS.map((s) => (
             <Button key={s.id} size="sm" variant={scenarioId === s.id ? 'primary' : 'outline'} aria-pressed={scenarioId === s.id} onClick={() => chooseScenario(s.id)}>
@@ -723,7 +741,7 @@ export const AgentFlowView: React.FC = () => {
                     onClick={() => setPlaying(!playing)}
                     icon={playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
                   >
-                    {playing ? 'Pause' : 'Play'}
+                    {playing ? 'Pause Demo' : 'Play Demo Walkthrough'}
                   </Button>
                   <Button size="sm" variant="outline" aria-label="Next step" disabled={atEnd || waitingHere} onClick={() => { setPlaying(false); goTo(step + 1); }} icon={<ChevronRight className="w-3.5 h-3.5" />} />
                   <Button size="sm" variant="ghost" aria-label="Restart scenario" onClick={() => chooseScenario(scenarioId)} icon={<RotateCcw className="w-3.5 h-3.5" />} />

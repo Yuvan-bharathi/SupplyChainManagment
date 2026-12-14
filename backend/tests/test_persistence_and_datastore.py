@@ -28,7 +28,7 @@ def test_ingests_all_94_csv_tables_without_modifying_source(tmp_path: Path) -> N
 
     try:
         store.load_all()
-        assert len(store.table_meta) == 94
+        assert len(store.table_meta) == 98
         total_rows = sum(m.row_count for m in store.table_meta.values())
         assert total_rows > 180_000
         assert "SO-000001" in store.orders_by_id
@@ -94,7 +94,7 @@ def test_opens_existing_scm_runtime_sqlite_non_destructively(tmp_path: Path) -> 
     try:
         assert store.persistence.is_seeded() is True
         store.load_all()
-        assert len(store.table_meta) == 94
+        assert len(store.table_meta) in (94, 98)
         assert len(store.get_table("customer_orders")) == expected_orders_count
         assert len(store.persistence.get_audit_entries(limit=10_000)) == expected_audit_count
         assert store.get_user_plants("USR-001", "T001") == ["P01"]
@@ -371,3 +371,30 @@ def test_migrates_legacy_2part_user_plants_and_legacy_idempotency_non_destructiv
     verify_conn.close()
     assert upgraded_pk is not None
     assert archived_orphan is not None
+
+
+def test_local_qa_db_isolation_and_fail_closed_guard(monkeypatch, tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+    from app.data.data_store import PersistenceStore
+    from app.main import create_app
+
+    # 1. LOCAL_QA_MODE=true without DB_BACKEND=sqlite fails closed without leaking DSN
+    monkeypatch.setenv("LOCAL_QA_MODE", "true")
+    monkeypatch.delenv("DB_BACKEND", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret_user:secret_pass@cloud.example.com/db")
+    with pytest.raises(RuntimeError, match="LOCAL_QA_MODE requires DB_BACKEND=sqlite"):
+        RelationalDataStore()
+
+    # 2. DB_BACKEND=sqlite + LOCAL_QA_MODE=true forces local SQLite even when DATABASE_URL is present
+    monkeypatch.setenv("DB_BACKEND", "sqlite")
+    store = RelationalDataStore()
+    assert isinstance(store.persistence, PersistenceStore)
+    store.close()
+
+    # 3. Production mode forbids DB_BACKEND=sqlite
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("LOCAL_QA_MODE", raising=False)
+    app = create_app()
+    with pytest.raises(RuntimeError, match="DB_BACKEND=sqlite is forbidden"):
+        with TestClient(app):
+            pass

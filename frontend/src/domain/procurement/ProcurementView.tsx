@@ -3,6 +3,8 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { procurementApi } from '@/services/api/supplyChainApi';
+import { agentLiveApi } from '@/services/api/agentLiveApi';
+import { AgentActionPanel, type AgentPanelStatus } from '@/components/agents/AgentActionPanel';
 import type { RfqDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
@@ -36,8 +38,64 @@ export const ProcurementView: React.FC<{
   const [newMatId, setNewMatId] = useState('MAT-0001');
   const [newQty, setNewQty] = useState(1000);
   const [newDeadline, setNewDeadline] = useState('2026-12-20');
+  const [quoteRfqId, setQuoteRfqId] = useState<string | null>(null);
+  const [quoteSupplierId, setQuoteSupplierId] = useState('SUP-001');
+  const [quoteUnitPrice, setQuoteUnitPrice] = useState('560');
+  const [quoteLeadTime, setQuoteLeadTime] = useState('4');
+  const [quoteFreight, setQuoteFreight] = useState('5');
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [rfqAgentStatus, setRfqAgentStatus] = useState<AgentPanelStatus>('idle');
+  const [rfqAgentSummary, setRfqAgentSummary] = useState<string | null>(null);
+  const [rfqAgentError, setRfqAgentError] = useState<string | null>(null);
+  const [rfqAgentRanAt, setRfqAgentRanAt] = useState<string | null>(null);
+
+  const handleRunRfqAgent = async () => {
+    const openRfq = rfqs.find((r) => r.status.toUpperCase() === 'OPEN') || rfqs[0];
+    if (!openRfq) return;
+    setRfqAgentStatus('running');
+    setRfqAgentError(null);
+    try {
+      const res = await agentLiveApi.triggerRfqRecommend({
+        order_id: openRfq.rfqNumber,
+        plant_id: currentPlant,
+        shortfalls: [{ material_id: openRfq.materialId, qty: openRfq.targetQuantity, need_by_date: openRfq.requiredDate }],
+        mode: 'deterministic',
+      });
+      setRfqAgentStatus('completed');
+      setRfqAgentRanAt(new Date().toLocaleTimeString());
+      setRfqAgentSummary(
+        res?.rationale || `RFQ Agent evaluated ${openRfq.rfqNumber} (${openRfq.materialId}): status ${res?.status || 'proposed'}.`,
+      );
+    } catch (err: any) {
+      setRfqAgentStatus(err?.statusCode === 503 || err?.code === 'AGENT_NOT_CONFIGURED' ? 'unavailable' : 'failed');
+      setRfqAgentError(err?.message || 'RFQ Agent unavailable.');
+    }
+  };
+
+  const handleDecideAgentDraftRfq = async (rfqId: string, decision: 'APPROVE' | 'REJECT') => {
+    setLoadingId(rfqId);
+    setActionMsg(null);
+    try {
+      await procurementApi.decideAgentDraftRfq(rfqId, {
+        decision,
+        reason:
+          decision === 'APPROVE'
+            ? 'Human approved agent-generated RFQ for supplier issuance'
+            : 'Human rejected agent-generated RFQ draft',
+      });
+      setActionMsg(
+        decision === 'APPROVE'
+          ? `RFQ ${rfqId} approved by human and issued (status: OPEN).`
+          : `RFQ ${rfqId} draft rejected.`,
+      );
+      await loadData();
+    } catch (err: any) {
+      setActionMsg(err?.message || `Unable to ${decision.toLowerCase()} RFQ draft.`);
+    } finally {
+      setLoadingId(null);
+    }
+  };
 
   useEffect(() => {
     setPage(1);
@@ -135,6 +193,27 @@ export const ProcurementView: React.FC<{
     }
   };
 
+  const handleSubmitQuote = async (e: React.FormEvent, rfqId: string) => {
+    e.preventDefault();
+    setLoadingId(rfqId);
+    setActionMsg(null);
+    try {
+      const created = await procurementApi.submitQuote(rfqId, {
+        supplierId: quoteSupplierId.trim(),
+        unitPrice: Number(quoteUnitPrice),
+        leadTimeDays: Number(quoteLeadTime),
+        freight: Number(quoteFreight || 0),
+      });
+      setActionMsg(`Recorded quote ${created.quoteId} for ${rfqId} (landed cost ₹${created.landedCost}).`);
+      setQuoteRfqId(null);
+      await loadData();
+    } catch (err: any) {
+      setActionMsg(err?.message || 'Unable to record supplier quote.');
+    } finally {
+      setLoadingId(null);
+    }
+  };
+
   const handleApprovePo = async (poId: string) => {
     setLoadingId(poId);
     setActionMsg(null);
@@ -190,6 +269,20 @@ export const ProcurementView: React.FC<{
           <span>{actionMsg}</span>
         </div>
       )}
+
+      <AgentActionPanel
+        agentName="RFQ Supplier Selection Agent (AGT-11)"
+        triggerType="Manual + Automatic"
+        status={rfqAgentStatus}
+        referenceId={rfqs[0]?.rfqNumber || `Plant ${currentPlant}`}
+        executedAt={rfqAgentRanAt}
+        actionLabel="Run Supplier Recommendation"
+        canTrigger={isBuyer && rfqs.length > 0}
+        onTrigger={handleRunRfqAgent}
+        summary={rfqAgentSummary}
+        errorMessage={rfqAgentError}
+        approvalNote="Buyer approval is mandatory for every supplier award and draft PO (Decision 8)."
+      />
 
       {showNewRfq && (
         <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
@@ -278,9 +371,14 @@ export const ProcurementView: React.FC<{
                     <h2 className="text-sm font-bold text-[var(--text-primary)]">
                       {rfq.rfqNumber}: {rfq.materialName}
                     </h2>
-                    <Badge variant="blue" size="sm">
+                    <Badge variant={rfq.status.toUpperCase() === 'PENDING_HUMAN_APPROVAL' ? 'orange' : 'blue'} size="sm">
                       {rfq.status}
                     </Badge>
+                    {rfq.agentGenerated && (
+                      <Badge variant="purple" size="sm">
+                        Agent Generated
+                      </Badge>
+                    )}
                     {rfq.linkedPoId && (
                       <Badge variant="green" size="sm">
                         PO: {rfq.linkedPoId}
@@ -290,6 +388,12 @@ export const ProcurementView: React.FC<{
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
                     Target: {rfq.targetQuantity.toLocaleString()} PCS &bull; Required by {rfq.requiredDate} &bull; Plant {rfq.plantId}
                   </p>
+                  {rfq.agentRationale && (
+                    <p className="text-[11px] text-[var(--brand-purple)] mt-1">
+                      Agent rationale: {rfq.agentRationale}
+                      {rfq.recommendedSupplierId ? ` (Suggested supplier: ${rfq.recommendedSupplierId})` : ''}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -297,8 +401,96 @@ export const ProcurementView: React.FC<{
                 <span className="text-xs text-[var(--text-muted)]">
                   {rfq.quotes.length} Verified Supplier Bids
                 </span>
+                {isBuyer && rfq.status.toUpperCase() === 'PENDING_HUMAN_APPROVAL' && (
+                  <>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      loading={loadingId === rfq.id}
+                      onClick={() => void handleDecideAgentDraftRfq(rfq.id, 'APPROVE')}
+                    >
+                      Approve &amp; Issue RFQ
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      loading={loadingId === rfq.id}
+                      onClick={() => void handleDecideAgentDraftRfq(rfq.id, 'REJECT')}
+                    >
+                      Reject Draft
+                    </Button>
+                  </>
+                )}
+                {isBuyer && rfq.status.toUpperCase() === 'OPEN' && !rfq.linkedPoId && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setQuoteRfqId((prev) => (prev === rfq.id ? null : rfq.id))}
+                  >
+                    Record Quote
+                  </Button>
+                )}
               </div>
             </div>
+
+            {quoteRfqId === rfq.id && (
+              <form
+                onSubmit={(e) => handleSubmitQuote(e, rfq.id)}
+                className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--kg-bg-2)] grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs items-end"
+              >
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Supplier ID</label>
+                  <input
+                    value={quoteSupplierId}
+                    onChange={(e) => setQuoteSupplierId(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Unit Price (₹)</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={quoteUnitPrice}
+                    onChange={(e) => setQuoteUnitPrice(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Lead Time (Days)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={quoteLeadTime}
+                    onChange={(e) => setQuoteLeadTime(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-[var(--text-secondary)]">Freight (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={quoteFreight}
+                    onChange={(e) => setQuoteFreight(e.target.value)}
+                    className="mt-1 w-full px-2.5 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <Button type="submit" variant="primary" size="sm" loading={loadingId === rfq.id}>
+                    Save Quote
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setQuoteRfqId(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              </form>
+            )}
 
             {/* Multi-Vendor Comparison Matrix */}
             <div className="overflow-x-auto">

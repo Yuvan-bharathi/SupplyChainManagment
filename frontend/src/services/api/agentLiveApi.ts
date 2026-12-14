@@ -194,6 +194,40 @@ export const agentLiveApi = {
     apiClient.post<unknown>(`${BASE}/proposals/${id(proposalId)}/approve`, { optionId, note }, key),
   rejectProposal: (proposalId: string, note: string, key: string) =>
     apiClient.post<unknown>(`${BASE}/proposals/${id(proposalId)}/reject`, { note }, key),
+
+  listAllocationProposals: (status?: string) =>
+    apiClient.get<any>(`${BASE}/allocation-proposals`, status ? { status } : undefined),
+  triggerInventoryCheck: (orderId: string, plantId?: string, noLlm = true) =>
+    apiClient.post<any>(`${BASE}/inventory/check`, { orderId, plantId, noLlm }, newIdempotencyKey()),
+  triggerAllocationScan: (payload: Record<string, unknown> = {}) =>
+    apiClient.post<any>(`${BASE}/allocation/scan`, payload, newIdempotencyKey()),
+  triggerRfqRecommend: (payload: Record<string, unknown>) =>
+    apiClient.post<any>(`${BASE}/rfq/recommend`, payload, newIdempotencyKey()),
+  triggerTransportEstimate: (payload: Record<string, unknown>) =>
+    apiClient.post<any>(`${BASE}/transport/estimate`, payload, newIdempotencyKey()),
+  reprocessOrder: (orderId: string) =>
+    apiClient.post<any>(`${BASE}/orders/${id(orderId)}/reprocess`, {}, newIdempotencyKey()),
+  getRiskBriefing: (plantId?: string) =>
+    apiClient.get<any>(`${BASE}/risk/briefing`, plantId ? { plant_id: plantId } : undefined),
+  getRiskAlerts: (status?: string) =>
+    apiClient.get<any>(`${BASE}/risk/alerts`, status ? { status } : undefined),
+  triggerRiskScan: () => apiClient.post<any>(`${BASE}/risk/scan`, {}, newIdempotencyKey()),
+  actOnRiskAlert: (alertId: string, action: string, note?: string) =>
+    apiClient.post<any>(`${BASE}/risk/alerts/${id(alertId)}/action`, { action, note }, newIdempotencyKey()),
+  runSimulation: (scenario: Record<string, unknown>) => apiClient.post<any>(`${BASE}/simulations`, scenario),
+  askCopilot: (question: string) => apiClient.post<any>(`${BASE}/copilot/ask`, { question }),
+
+  // Mail Intake & Human-in-the-Loop review queue
+  intakeEmails: (params?: { classification?: string; limit?: number }) =>
+    apiClient.get<IntakeEmail[]>(`${BASE}/intake/emails`, params),
+  reclassifyEmail: (messageId: string, classification: string, note?: string) =>
+    apiClient.post<any>(`${BASE}/intake/emails/${id(messageId)}/reclassify`, { classification, note }, newIdempotencyKey()),
+  submitIntakeOrderCorrections: (orderId: string, corrections: Record<string, unknown>) =>
+    apiClient.post<any>(`${BASE}/intake/orders/${id(orderId)}/corrections`, corrections, newIdempotencyKey()),
+  unmappedProducts: () => apiClient.get<any[]>(`${BASE}/intake/unmapped-products`),
+  mapUnmappedProduct: (payload: { queue_id?: string; raw_text?: string; product_id: string; note?: string }) =>
+    apiClient.post<any>(`${BASE}/intake/unmapped-products/map`, payload, newIdempotencyKey()),
+  reviewQueue: () => apiClient.get<any[]>(`${BASE}/review-queue`),
 };
 
 /** Parses Server-Sent Events from a fetch body. Yields one event per blank-line-terminated block. */

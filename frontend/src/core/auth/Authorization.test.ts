@@ -289,4 +289,18 @@ describe('Granular Authorization & Data Scope Verification (Complete Suite)', ()
     expect(warehouseUser.allowedPlants).toEqual(['P01']);
     expect(orderManager.allowedPlants).toEqual(['P01', 'P02']);
   });
+
+  it('grants Supply Chain Manager access to Cycle Counts and Demand Forecasts while keeping Order Manager blocked', () => {
+    const scmManager = DEV_PLATFORM_PERSONAS.find((p) => p.role === 'Supply Chain Manager')!;
+    expect(scmManager).toBeDefined();
+
+    for (const route of ['/app/inventory/cycle-counts', '/app/inventory/forecasts']) {
+      const scmAccess = evaluateRouteAccess(scmManager, route);
+      expect(scmAccess.isAuthorized).toBe(true);
+      expect(scmAccess.missingPermissions).toEqual([]);
+
+      const orderMgrAccess = evaluateRouteAccess(orderManager, route);
+      expect(orderMgrAccess.isAuthorized).toBe(false);
+    }
+  });
 });

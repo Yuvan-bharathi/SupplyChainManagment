@@ -15,8 +15,14 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.middleware.context import HttpError, RequestContext, assert_permission, resolve_request_context
-from app.services.agent_client import AgentClient, can_decide, load_agent_config
+from app.middleware.context import (
+    HttpError,
+    RequestContext,
+    assert_permission,
+    resolve_query_plant_scope,
+    resolve_request_context,
+)
+from app.services.agent_client import AgentClient, agent_roles_for, can_decide, load_agent_config
 
 router = APIRouter(prefix="/api/v1/agent-live", tags=["agent-live"])
 
@@ -31,7 +37,29 @@ _PROPOSAL_ACTIONS = {"approve", "reject"}
 def _ctx(request: Request) -> RequestContext:
     ctx = resolve_request_context(request, request.app.state.store)
     assert_permission(ctx, READ_PERMISSION)
+    if "tenant_id" in request.query_params or "tenantId" in request.query_params:
+        raise HttpError(403, "TENANT_OVERRIDE_FORBIDDEN", "Tenant identity cannot be overridden in query parameters.")
     return ctx
+
+
+def _reject_tenant_override(obj: Any) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("tenant_id", "tenantId"):
+                raise HttpError(403, "TENANT_OVERRIDE_FORBIDDEN", "Tenant identity cannot be overridden in request payload.")
+            _reject_tenant_override(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            _reject_tenant_override(item)
+
+
+def _assert_order_tenant(request: Request, ctx: RequestContext, order_id: Optional[str]) -> None:
+    if not order_id:
+        return
+    store = getattr(request.app.state, "store", None)
+    exists_fn = getattr(store, "exists_for_other_tenant", None)
+    if callable(exists_fn) and exists_fn("customer_orders", order_id, ctx.tenant_id):
+        raise HttpError(403, "TENANT_ACCESS_DENIED", f'Access denied: Order "{order_id}" belongs to another tenant.')
 
 
 def _client(request: Request) -> AgentClient:
@@ -68,6 +96,7 @@ async def _json_body(request: Request) -> Dict[str, Any]:
         raise HttpError(400, "INVALID_JSON", "Request body must be valid JSON.") from exc
     if not isinstance(body, dict):
         raise HttpError(400, "INVALID_JSON", "Request body must be a JSON object.")
+    _reject_tenant_override(body)
     return body
 
 
@@ -131,6 +160,7 @@ async def live_orders(
 @router.get("/orders/{order_id}")
 async def live_order(order_id: str, request: Request):
     ctx = _ctx(request)
+    _assert_order_tenant(request, ctx, order_id)
     data, meta = await _client(request).call("GET", f"/orders/{_safe_id(order_id, 'Order id')}", ctx)
     return _ok(data, meta)
 
@@ -138,6 +168,7 @@ async def live_order(order_id: str, request: Request):
 @router.get("/orders/{order_id}/audit")
 async def live_order_audit(order_id: str, request: Request, limit: int = Query(default=200, ge=1, le=200)):
     ctx = _ctx(request)
+    _assert_order_tenant(request, ctx, order_id)
     data, meta = await _client(request).call("GET", f"/orders/{_safe_id(order_id, 'Order id')}/audit", ctx, params={"limit": limit})
     return _ok(data, meta)
 
@@ -146,6 +177,7 @@ async def live_order_audit(order_id: str, request: Request, limit: int = Query(d
 async def live_order_explanation(order_id: str, request: Request):
     """The 'why this date?' breakdown. Returns data=null while no date proposal exists yet."""
     ctx = _ctx(request)
+    _assert_order_tenant(request, ctx, order_id)
     try:
         data, meta = await _client(request).call("GET", f"/orders/{_safe_id(order_id, 'Order id')}/explanation", ctx)
     except HttpError as exc:
@@ -174,6 +206,7 @@ async def live_events(
     ctx = _ctx(request)
     if order_id:
         _safe_id(order_id, "Order id")
+        _assert_order_tenant(request, ctx, order_id)
     if types and not _EVENT_TYPES_RE.match(types):
         raise HttpError(400, "INVALID_EVENT_TYPES", "types must be a comma list such as order.*,date.*")
     data, meta = await _client(request).call(
@@ -188,6 +221,7 @@ async def live_event_stream(request: Request, order_id: Optional[str] = Query(de
     ctx = _ctx(request)
     if order_id:
         _safe_id(order_id, "Order id")
+        _assert_order_tenant(request, ctx, order_id)
     if types and not _EVENT_TYPES_RE.match(types):
         raise HttpError(400, "INVALID_EVENT_TYPES", "types must be a comma list such as order.*,date.*")
     chunks, close = await _client(request).open_event_stream(
@@ -213,6 +247,7 @@ async def decide_date_proposal(order_id: str, action: str, request: Request):
     ctx = _ctx(request)
     if action not in _DATE_ACTIONS:
         raise HttpError(404, "NOT_FOUND", "Unknown date proposal action.")
+    _assert_order_tenant(request, ctx, order_id)
     key = _require_decider(ctx, request)
     body = await _json_body(request)
     payload: Dict[str, Any]
@@ -232,6 +267,7 @@ async def decide_date_proposal(order_id: str, action: str, request: Request):
 async def approve_intake_order(order_id: str, request: Request):
     """Releases a needs_review intake order into the agent pipeline (the running orchestrator picks it up)."""
     ctx = _ctx(request)
+    _assert_order_tenant(request, ctx, order_id)
     key = _require_decider(ctx, request)
     body = await _json_body(request)
     note = str(body.get("note") or "").strip() or None
@@ -264,5 +300,316 @@ async def decide_allocation_proposal(proposal_id: str, action: str, request: Req
         ctx,
         json_body=payload,
         idempotency_key=key,
+    )
+    return _ok(data, meta)
+
+
+# ---------------------------------------------------------------------------
+# Specialist agent triggers & insights (Inventory, Allocation, RFQ, Transport, Risk, Simulation, Copilot)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/allocation-proposals")
+async def list_allocation_proposals(
+    request: Request,
+    status: Optional[str] = Query(default=None, pattern="^[a-z_]{1,40}$"),
+    limit: int = Query(default=25, ge=1, le=100),
+):
+    ctx = _ctx(request)
+    data, meta = await _client(request).call(
+        "GET", "/allocation-proposals", ctx, params={"status": status, "limit": limit}
+    )
+    return _ok(data, meta)
+
+
+@router.post("/orders/{order_id}/reprocess")
+async def reprocess_order(order_id: str, request: Request):
+    ctx = _ctx(request)
+    _assert_order_tenant(request, ctx, order_id)
+    key = _require_decider(ctx, request)
+    data, meta = await _client(request).call(
+        "POST", f"/orders/{_safe_id(order_id, 'Order id')}/reprocess", ctx, idempotency_key=key
+    )
+    return _ok(data, meta)
+
+
+@router.post("/inventory/check")
+async def trigger_inventory_check(request: Request):
+    ctx = _ctx(request)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    order_id = str(body.get("orderId") or body.get("order_id") or "").strip()
+    if not order_id:
+        raise HttpError(422, "VALIDATION_ERROR", "orderId is required.")
+    _safe_id(order_id, "Order id")
+    _assert_order_tenant(request, ctx, order_id)
+    plant_scope = resolve_query_plant_scope(ctx, body.get("plantId") or body.get("plant_id"))
+    payload = {
+        "request_id": str(body.get("requestId") or body.get("request_id") or key),
+        "order_id": order_id,
+        "source": str(body.get("source") or "dataset"),
+        "plant_id": plant_scope,
+        "no_llm": bool(body.get("noLlm", True)),
+        "force": bool(body.get("force", False)),
+    }
+    data, meta = await _client(request).call(
+        "POST", "/inventory/check", ctx, json_body=payload, idempotency_key=key, api_prefix="/v1"
+    )
+    return _ok(data, meta)
+
+
+@router.post("/allocation/scan")
+async def trigger_allocation_scan(request: Request):
+    ctx = _ctx(request)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    plant_scope = resolve_query_plant_scope(ctx, body.get("plantId") or body.get("plant_id"))
+    if plant_scope:
+        body["plant_id"] = plant_scope
+    data, meta = await _client(request).call(
+        "POST", "/allocation/scan", ctx, json_body=body, idempotency_key=key, api_prefix="/v1"
+    )
+    return _ok(data, meta)
+
+
+@router.post("/rfq/recommend")
+async def trigger_rfq_recommend(request: Request):
+    ctx = _ctx(request)
+    roles = agent_roles_for(ctx)
+    if not (can_decide(ctx) or "buyer" in roles):
+        raise HttpError(403, "PERMISSION_DENIED", f'Role "{ctx.role}" cannot trigger RFQ recommendations.')
+    key = (request.headers.get("idempotency-key") or "").strip()
+    if not _KEY_RE.match(key):
+        raise HttpError(400, "IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header (8-128 characters) is required.")
+    body = await _json_body(request)
+    order_id = str(body.get("orderId") or body.get("order_id") or "").strip()
+    if order_id:
+        _safe_id(order_id, "Order id")
+        _assert_order_tenant(request, ctx, order_id)
+    plant_scope = resolve_query_plant_scope(ctx, body.get("plantId") or body.get("plant_id")) or ctx.plant_id or "P01"
+    shortfalls = body.get("shortfalls") if isinstance(body.get("shortfalls"), list) else []
+    payload = {
+        "request_id": str(body.get("requestId") or body.get("request_id") or key),
+        "order_id": order_id or f"LOW-STOCK-{plant_scope}",
+        "lot_id": str(body.get("lotId") or body.get("lot_id") or "LOT-A").strip(),
+        "plant_id": plant_scope,
+        "shortfalls": shortfalls,
+        "mode": str(body.get("mode") or "deterministic"),
+    }
+    data, meta = await _client(request).call(
+        "POST", "/rfq/recommend", ctx, json_body=payload, idempotency_key=key, api_prefix="/v1"
+    )
+    return _ok(data, meta)
+
+
+@router.post("/transport/estimate")
+async def trigger_transport_estimate(request: Request):
+    ctx = _ctx(request)
+    assert_permission(ctx, "shipment.view")
+    key = (request.headers.get("idempotency-key") or "").strip()
+    if not _KEY_RE.match(key):
+        raise HttpError(400, "IDEMPOTENCY_KEY_REQUIRED", "An Idempotency-Key header (8-128 characters) is required.")
+    body = await _json_body(request)
+    order_id = str(body.get("orderId") or body.get("order_id") or "").strip()
+    lot_id = str(body.get("lotId") or body.get("lot_id") or "").strip()
+    if not order_id or not lot_id:
+        raise HttpError(
+            422,
+            "VALIDATION_ERROR",
+            "orderId and lotId are required for transport estimation.",
+        )
+    _safe_id(order_id, "Order id")
+    _assert_order_tenant(request, ctx, order_id)
+    payload = {
+        **body,
+        "request_id": str(body.get("requestId") or body.get("request_id") or key),
+        "order_id": order_id,
+        "lot_id": lot_id,
+    }
+    data, meta = await _client(request).call(
+        "POST", "/transport/estimate", ctx, json_body=payload, idempotency_key=key, api_prefix="/v1"
+    )
+    return _ok(data, meta)
+
+
+@router.get("/risk/briefing")
+async def get_risk_briefing(request: Request, plant_id: Optional[str] = Query(default=None)):
+    ctx = _ctx(request)
+    plant_scope = resolve_query_plant_scope(ctx, plant_id)
+    data, meta = await _client(request).call(
+        "GET", "/risk/briefing", ctx, params={"plant_id": plant_scope}
+    )
+    return _ok(data, meta)
+
+
+@router.get("/risk/alerts")
+async def get_risk_alerts(
+    request: Request,
+    status: Optional[str] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    ctx = _ctx(request)
+    data, meta = await _client(request).call(
+        "GET", "/risk/alerts", ctx, params={"status": status, "limit": limit}
+    )
+    return _ok(data, meta)
+
+
+@router.post("/risk/scan")
+async def trigger_risk_scan(request: Request):
+    ctx = _ctx(request)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    plant_scope = resolve_query_plant_scope(ctx, body.get("plantId") or body.get("plant_id"))
+    if plant_scope:
+        body["plant_id"] = plant_scope
+    data, meta = await _client(request).call(
+        "POST", "/risk/scan", ctx, json_body=body, idempotency_key=key
+    )
+    return _ok(data, meta)
+
+
+@router.post("/risk/alerts/{alert_id}/action")
+async def act_on_risk_alert(alert_id: str, request: Request):
+    ctx = _ctx(request)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    data, meta = await _client(request).call(
+        "POST",
+        f"/risk/alerts/{_safe_id(alert_id, 'Alert id')}/action",
+        ctx,
+        json_body=body,
+        idempotency_key=key,
+    )
+    return _ok(data, meta)
+
+
+@router.post("/simulations")
+async def run_simulation(request: Request):
+    ctx = _ctx(request)
+    body = await _json_body(request)
+    data, meta = await _client(request).call("POST", "/simulations", ctx, json_body=body)
+    return _ok(data, meta)
+
+
+@router.post("/copilot/ask")
+async def ask_copilot(request: Request):
+    ctx = _ctx(request)
+    body = await _json_body(request)
+    question = str(body.get("question") or "").strip()
+    if len(question) < 3:
+        raise HttpError(422, "VALIDATION_ERROR", "question must be at least 3 characters.")
+    data, meta = await _client(request).call(
+        "POST", "/copilot/ask", ctx, json_body={"question": question}
+    )
+    return _ok(data, meta)
+
+
+# ---------------------------------------------------------------------------
+# Sequential Mail PO Intake & Human-in-the-Loop Review Proxy
+# ---------------------------------------------------------------------------
+
+
+@router.get("/intake/emails")
+async def list_intake_emails(
+    request: Request,
+    classification: Optional[str] = Query(default=None, pattern="^(order|enquiry|not_order|needs_review|error)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    ctx = _ctx(request)
+    data, meta = await _client(request).call(
+        "GET", "/intake/emails", ctx, params={"classification": classification, "limit": limit}
+    )
+    return _ok(data, meta)
+
+
+@router.post("/intake/emails/{message_id}/reclassify")
+async def reclassify_intake_email(message_id: str, request: Request):
+    ctx = _ctx(request)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    classification = str(body.get("classification") or "").strip()
+    reason = str(body.get("reason") or "").strip()
+    if classification not in {"order", "enquiry", "not_order", "needs_review"}:
+        raise HttpError(422, "VALIDATION_ERROR", "classification must be order, enquiry, not_order, or needs_review.")
+    if len(reason) < 3:
+        raise HttpError(422, "VALIDATION_ERROR", "reason must be at least 3 characters.")
+    data, meta = await _client(request).call(
+        "POST",
+        f"/intake/emails/{_safe_id(message_id, 'Message id')}/reclassify",
+        ctx,
+        json_body={"classification": classification, "reason": reason},
+        idempotency_key=key,
+    )
+    return _ok(data, meta)
+
+
+@router.post("/intake/orders/{order_id}/corrections")
+async def correct_intake_order_fields(order_id: str, request: Request):
+    ctx = _ctx(request)
+    _assert_order_tenant(request, ctx, order_id)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    header = body.get("header") if isinstance(body.get("header"), dict) else {}
+    items = body.get("items") if isinstance(body.get("items"), list) else []
+    if not header and not items:
+        raise HttpError(422, "VALIDATION_ERROR", "Provide at least one header or item correction.")
+    data, meta = await _client(request).call(
+        "POST",
+        f"/intake/orders/{_safe_id(order_id, 'Order id')}/corrections",
+        ctx,
+        json_body={"header": header, "items": items, "reason": body.get("reason")},
+        idempotency_key=key,
+    )
+    return _ok(data, meta)
+
+
+@router.get("/intake/unmapped-products")
+async def list_unmapped_intake_products(
+    request: Request,
+    status: str = Query(default="open", pattern="^(open|mapped|ignored)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    ctx = _ctx(request)
+    data, meta = await _client(request).call(
+        "GET", "/intake/unmapped-products", ctx, params={"status": status, "limit": limit}
+    )
+    return _ok(data, meta)
+
+
+@router.post("/intake/unmapped-products/map")
+async def map_unmapped_intake_product(request: Request):
+    ctx = _ctx(request)
+    key = _require_decider(ctx, request)
+    body = await _json_body(request)
+    product_id = str(body.get("productId") or body.get("product_id") or "").strip()
+    sku = body.get("sku")
+    name = body.get("name")
+    if not product_id or (not sku and not name):
+        raise HttpError(422, "VALIDATION_ERROR", "productId and either sku or name are required.")
+    data, meta = await _client(request).call(
+        "POST",
+        "/intake/unmapped-products/map",
+        ctx,
+        json_body={
+            "product_id": product_id,
+            "sku": sku,
+            "name": name,
+            "customer_id": body.get("customerId") or body.get("customer_id"),
+        },
+        idempotency_key=key,
+    )
+    return _ok(data, meta)
+
+
+@router.get("/review-queue")
+async def list_agent_review_queue(
+    request: Request,
+    status: str = Query(default="open", pattern="^(open|in_review|resolved|dismissed)$"),
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    ctx = _ctx(request)
+    data, meta = await _client(request).call(
+        "GET", "/review-queue", ctx, params={"status": status, "limit": limit}
     )
     return _ok(data, meta)

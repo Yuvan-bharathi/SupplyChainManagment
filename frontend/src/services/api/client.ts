@@ -58,6 +58,7 @@ class HttpApiClient {
       query?: Record<string, string | number | boolean | undefined>;
       body?: unknown;
       idempotencyKey?: string;
+      signal?: AbortSignal;
     }
   ): Promise<T> {
     const url = new URL(`${this.baseUrl}${path}`, window.location.origin);
@@ -79,6 +80,7 @@ class HttpApiClient {
       credentials: 'include',
       headers: this.buildHeaders(extraHeaders),
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: options?.signal,
     });
 
     const json = await response.json().catch(() => null);
@@ -123,20 +125,55 @@ class HttpApiClient {
     return response;
   }
 
-  public get<T>(path: string, query?: Record<string, string | number | boolean | undefined>): Promise<T> {
-    return this.request<T>('GET', path, { query });
+  public get<T>(
+    path: string,
+    query?: Record<string, string | number | boolean | undefined>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.request<T>('GET', path, { query, signal });
   }
 
-  public post<T>(path: string, body?: unknown, idempotencyKey?: string): Promise<T> {
-    return this.request<T>('POST', path, { body, idempotencyKey });
+  public post<T>(
+    path: string,
+    body?: unknown,
+    idempotencyKey?: string,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    return this.request<T>('POST', path, { body, idempotencyKey, signal });
   }
 
-  public patch<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PATCH', path, { body });
+  public patch<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('PATCH', path, { body, signal });
   }
 
-  public delete<T>(path: string): Promise<T> {
-    return this.request<T>('DELETE', path);
+  public delete<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request<T>('DELETE', path, { signal });
+  }
+
+  public async postForm<T>(path: string, formData: FormData, idempotencyKey?: string): Promise<T> {
+    const url = new URL(`${this.baseUrl}${path}`, window.location.origin);
+    const headers = this.buildHeaders(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined);
+    delete headers['Content-Type'];
+    const response = await fetch(url.toString(), {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: formData,
+    });
+    const json = await response.json().catch(() => null);
+    if (!response.ok || (json && json.ok === false)) {
+      const errObj = json?.error;
+      throw new ApiError(
+        response.status,
+        errObj?.code || 'HTTP_ERROR',
+        errObj?.message || `Request failed with status ${response.status}`,
+        errObj?.details,
+      );
+    }
+    if (json && typeof json === 'object' && 'data' in json && json.data !== undefined) {
+      return json.data as T;
+    }
+    return json as T;
   }
 }
 

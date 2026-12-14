@@ -1,12 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { Button } from '@/components/primitives/Button';
 import type { DashboardDto, DatasetHealthDto, AgentPipelineDto } from '@/services/api/types';
 import { AgentPipelineDiagram } from '@/components/pipeline/AgentPipelineDiagram';
+import { agentLiveApi } from '@/services/api/agentLiveApi';
+import { AgentActionPanel, type AgentPanelStatus } from '@/components/agents/AgentActionPanel';
 import { useAuth } from '@/core/auth/AuthContext';
-import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { classifyApiError, isDemoMockEnabled } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { GearLoader } from '@/components/feedback/GearLoader';
+import { queryKeys } from '@/core/query/queryKeys';
+import { agentOpsApi, dashboardApi, systemApi } from '@/services/api/supplyChainApi';
 import { fetchCommandCentreData } from '@/domain/criticalViewActions';
 import {
   TrendingUp,
@@ -22,31 +28,68 @@ import {
 export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }> = ({
   onNavigate,
 }) => {
-  const { currentPlant, currentUser } = useAuth();
-  const [dashboard, setDashboard] = useState<DashboardDto | null>(null);
-  const [health, setHealth] = useState<DatasetHealthDto | null>(null);
-  const [pipeline, setPipeline] = useState<AgentPipelineDto | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
-  const [reloadSeq, setReloadSeq] = useState(0);
+  const { currentPlant, currentUser, tenantId } = useAuth();
+  const scope = { tenantId, plantId: currentPlant, userId: currentUser.id };
+  const [copilotQuestion, setCopilotQuestion] = useState('');
+  const [copilotStatus, setCopilotStatus] = useState<AgentPanelStatus>('idle');
+  const [copilotAnswer, setCopilotAnswer] = useState<string | null>(null);
+  const [copilotError, setCopilotError] = useState<string | null>(null);
+  const [copilotRanAt, setCopilotRanAt] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      setLoading(true);
-      setLoadError(null);
-      const res = await fetchCommandCentreData(currentPlant);
-      if (!active) return;
-      setDashboard(res.dashboard);
-      setHealth(res.health);
-      setPipeline(res.pipeline);
-      setLoadError(res.error);
-      setLoading(false);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [currentPlant, currentUser.id, currentUser.role, reloadSeq]);
+  const handleAskCopilot = async () => {
+    const q = copilotQuestion.trim();
+    if (q.length < 3) return;
+    setCopilotStatus('running');
+    setCopilotError(null);
+    try {
+      const res = await agentLiveApi.askCopilot(q);
+      setCopilotStatus('completed');
+      setCopilotRanAt(new Date().toLocaleTimeString());
+      setCopilotAnswer(res?.answer || 'Copilot returned no narrative.');
+    } catch (err: any) {
+      setCopilotStatus(err?.statusCode === 503 || err?.code === 'AGENT_NOT_CONFIGURED' ? 'unavailable' : 'failed');
+      setCopilotError(err?.message || 'Copilot Agent unavailable.');
+    }
+  };
+
+  const query = useQuery<{
+    dashboard: DashboardDto | null;
+    health: DatasetHealthDto | null;
+    pipeline: AgentPipelineDto | null;
+  }>({
+    queryKey: queryKeys.dashboard(scope),
+    queryFn: async ({ signal }) => {
+      try {
+        const [dashboard, health, pipeline] = await Promise.all([
+          dashboardApi.getDashboard(currentPlant, signal),
+          systemApi.getDatasetHealth(signal),
+          agentOpsApi.getPipeline(currentPlant, signal),
+        ]);
+        return { dashboard, health, pipeline };
+      } catch (err) {
+        if (isDemoMockEnabled()) {
+          const fallback = await fetchCommandCentreData(currentPlant);
+          if (!fallback.error) {
+            return {
+              dashboard: fallback.dashboard,
+              health: fallback.health,
+              pipeline: fallback.pipeline,
+            };
+          }
+        }
+        throw err;
+      }
+    },
+    staleTime: 30_000,
+  });
+
+  const dashboard = query.data?.dashboard ?? null;
+  const health = query.data?.health ?? null;
+  const pipeline = query.data?.pipeline ?? null;
+  const loading = query.isLoading;
+  const loadError = query.error
+    ? classifyApiError(query.error, 'Unable to load command centre telemetry.')
+    : null;
 
   const kpis = dashboard?.kpis;
 
@@ -79,10 +122,10 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
       {loading ? (
         <GearLoader label={`Loading live Plant ${currentPlant} metrics...`} />
       ) : loadError && !dashboard ? (
-        <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />
+        <ApiErrorState error={loadError} onRetry={() => void query.refetch()} />
       ) : (
         <>
-          {loadError && <ApiErrorState error={loadError} onRetry={() => setReloadSeq((n) => n + 1)} />}
+          {loadError && <ApiErrorState error={loadError} onRetry={() => void query.refetch()} />}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card depth={1} className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-xs text-[var(--text-secondary)] font-medium">
@@ -254,6 +297,29 @@ export const CommandCentreView: React.FC<{ onNavigate: (route: string) => void }
 
       {/* Live Agentic Orchestration Pipeline */}
       <AgentPipelineDiagram pipeline={pipeline} onNavigate={onNavigate} />
+
+      <AgentActionPanel
+        agentName="Supply Chain Copilot Agent (Read-Only Q&A)"
+        triggerType="Manual"
+        status={copilotStatus}
+        referenceId={`Plant ${currentPlant}`}
+        executedAt={copilotRanAt}
+        summary={copilotAnswer}
+        errorMessage={copilotError}
+        approvalNote="Copilot is strictly read-only and cites governed platform entities."
+      >
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={copilotQuestion}
+            onChange={(e) => setCopilotQuestion(e.target.value)}
+            placeholder="Ask about delayed orders, shortages, or pending decisions..."
+            className="flex-1 min-w-[240px] px-3 py-1.5 text-xs rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+          />
+          <Button variant="primary" size="sm" onClick={handleAskCopilot} disabled={copilotQuestion.trim().length < 3 || copilotStatus === 'running'}>
+            Ask Copilot
+          </Button>
+        </div>
+      </AgentActionPanel>
         </>
       )}
     </div>

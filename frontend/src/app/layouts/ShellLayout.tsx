@@ -32,6 +32,7 @@ import {
   Workflow,
   RotateCcw,
   FileText,
+  Mail,
 } from 'lucide-react';
 
 // Development persona toolbar is strictly isolated to DEV environments
@@ -91,6 +92,12 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           label: 'Order Workflows',
           route: '/app/orders',
           icon: <ShoppingCart className="w-4 h-4" />,
+          permission: 'order.view',
+        },
+        {
+          label: 'Mail & PO Intake',
+          route: '/app/intake',
+          icon: <Mail className="w-4 h-4" />,
           permission: 'order.view',
         },
         {

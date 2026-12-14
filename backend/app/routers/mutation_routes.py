@@ -207,12 +207,56 @@ async def cancel_transfer(
     return {"ok": True, "data": deps.service.cancel_transfer(transfer_id, reason, deps.ctx, idempotency_key=idem_key)}
 
 
+@router.post("/inventory/cycle-counts", status_code=201)
+async def create_cycle_count(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.cycle_count.request")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key") or body.get("idempotencyKey")
+    created = deps.service.create_cycle_count(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
 # Procurement
 @router.post("/procurement/rfqs", status_code=201)
 async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.create")
     body = await _read_json_body(request)
     created = deps.service.create_rfq(body, deps.ctx)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/procurement/rfqs/agent-draft", status_code=201)
+async def create_agent_draft_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    if not any(p in deps.ctx.permissions for p in ("system.all", "rfq.create", "inventory.transfer.propose")):
+        raise HttpError(403, "PERMISSION_DENIED", f'Role "{deps.ctx.role}" cannot generate agent RFQ drafts.')
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key") or body.get("idempotencyKey")
+    created = deps.service.create_agent_draft_rfq(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/procurement/rfqs/{rfq_id}/approve-draft")
+async def decide_agent_draft_rfq(rfq_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    if not any(p in deps.ctx.permissions for p in ("system.all", "rfq.create", "quotation.compare", "approval.decide")):
+        raise HttpError(403, "PERMISSION_DENIED", f'Role "{deps.ctx.role}" cannot approve agent-generated RFQs.')
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key") or body.get("idempotencyKey")
+    with _acquire_entity_lock(f"rfq-draft-decision:{deps.ctx.tenant_id}:{rfq_id}"):
+        decided = deps.service.decide_agent_draft_rfq(rfq_id, body, deps.ctx, idempotency_key=idem_key)
+    return {"ok": True, "data": decided}
+
+
+@router.post("/procurement/rfqs/{rfq_id}/quotes", status_code=201)
+async def submit_rfq_quote(
+    rfq_id: str,
+    request: Request,
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "quotation.submit")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key") or body.get("idempotencyKey")
+    with _acquire_entity_lock(f"rfq-quote:{deps.ctx.tenant_id}:{rfq_id}"):
+        created = deps.service.submit_rfq_quote(rfq_id, body, deps.ctx, idempotency_key=idem_key)
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
