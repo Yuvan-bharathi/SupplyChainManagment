@@ -1,0 +1,4 @@
+{"id": "gr-01", "text": "Your order PO-2026-0842 will be delivered complete by 18 Dec 2026.", "expect": {"grounded": true}}
+{"id": "gr-02", "text": "Your order ships 19 Dec 2026.", "expect": {"grounded": false}}
+{"id": "gr-03", "text": "We will deliver 600 units of Widget.", "expect": {"grounded": false}}
+{"id": "gr-04", "text": "500 units of Widget, first lot 10 Dec 2026, complete 18 Dec 2026.", "expect": {"grounded": true}}

@@ -1,0 +1,5 @@
+warehouse_id,name,location,tenant_id,plant_id,created_at,updated_at
+W01,Chennai Plant Raw Material Warehouse,"Sriperumbudur, Tamil Nadu",T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+W02,Chennai Plant Finished Goods Warehouse,"Sriperumbudur, Tamil Nadu",T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+W03,Noida Plant Raw Material Warehouse,"Noida, Uttar Pradesh",T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+W04,Noida Plant Finished Goods Warehouse,"Noida, Uttar Pradesh",T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00

@@ -1,0 +1,838 @@
+pod_id,shipment_id,document_id,delivered_at,signed_by,receiver_designation,receiver_organisation,discrepancy_status,tenant_id,plant_id,created_at,updated_at
+POD-000001,SHP-000001,DOC-000005,2025-12-10 11:44:00,"Warehouse Lead, Madurai Mobile Mart",Warehouse Lead,Madurai Mobile Mart,none,T001,P02,2025-12-10 11:44:00,2025-12-10 11:44:00
+POD-000002,SHP-000002,DOC-000010,2025-12-09 17:15:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2025-12-09 17:15:00,2025-12-09 17:15:00
+POD-000003,SHP-000003,DOC-000016,2025-12-11 10:56:00,"Purchase Officer, Gateway Gadgets India",Purchase Officer,Gateway Gadgets India,none,T001,P02,2025-12-11 10:56:00,2025-12-11 10:56:00
+POD-000004,SHP-000004,DOC-000022,2025-12-13 10:15:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P02,2025-12-13 10:15:00,2025-12-13 10:15:00
+POD-000005,SHP-000005,DOC-000027,2025-12-18 13:22:00,"Store Supervisor, Madurai Mobile Mart",Store Supervisor,Madurai Mobile Mart,none,T001,P02,2025-12-18 13:22:00,2025-12-18 13:22:00
+POD-000006,SHP-000006,DOC-000032,2025-12-22 17:25:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2025-12-22 17:25:00,2025-12-22 17:25:00
+POD-000007,SHP-000007,DOC-000038,2025-12-11 14:28:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2025-12-11 14:28:00,2025-12-11 14:28:00
+POD-000008,SHP-000008,DOC-000043,2026-01-02 14:34:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P02,2026-01-02 14:34:00,2026-01-02 14:34:00
+POD-000009,SHP-000009,DOC-000048,2025-12-15 13:57:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2025-12-15 13:57:00,2025-12-15 13:57:00
+POD-000010,SHP-000010,DOC-000054,2026-01-04 17:13:00,"Warehouse Lead, Pragati Mobile Mart",Warehouse Lead,Pragati Mobile Mart,none,T001,P02,2026-01-04 17:13:00,2026-01-04 17:13:00
+POD-000011,SHP-000011,DOC-000059,2025-12-14 12:07:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2025-12-14 12:07:00,2025-12-14 12:07:00
+POD-000012,SHP-000012,DOC-000065,2025-12-12 17:19:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2025-12-12 17:19:00,2025-12-12 17:19:00
+POD-000013,SHP-000013,DOC-000070,2025-12-12 16:55:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2025-12-12 16:55:00,2025-12-12 16:55:00
+POD-000014,SHP-000014,DOC-000075,2025-12-11 10:44:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P01,2025-12-11 10:44:00,2025-12-11 10:44:00
+POD-000015,SHP-000015,DOC-000081,2025-12-11 15:01:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2025-12-11 15:01:00,2025-12-11 15:01:00
+POD-000016,SHP-000016,DOC-000086,2025-12-25 16:25:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2025-12-25 16:25:00,2025-12-25 16:25:00
+POD-000017,SHP-000017,DOC-000091,2025-12-11 10:57:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2025-12-11 10:57:00,2025-12-11 10:57:00
+POD-000018,SHP-000018,DOC-000096,2025-12-13 14:51:00,"Dispatch Clerk, Indus Connect Retail",Dispatch Clerk,Indus Connect Retail,none,T001,P02,2025-12-13 14:51:00,2025-12-13 14:51:00
+POD-000019,SHP-000019,DOC-000101,2025-12-12 11:05:00,"Purchase Officer, Kaveri Cellular Hub",Purchase Officer,Kaveri Cellular Hub,none,T001,P01,2025-12-12 11:05:00,2025-12-12 11:05:00
+POD-000020,SHP-000020,DOC-000107,2025-12-14 14:00:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2025-12-14 14:00:00,2025-12-14 14:00:00
+POD-000021,SHP-000021,DOC-000113,2025-12-21 13:26:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2025-12-21 13:26:00,2025-12-21 13:26:00
+POD-000022,SHP-000022,DOC-000118,2025-12-17 15:52:00,"Warehouse Lead, Pragati Mobile Mart",Warehouse Lead,Pragati Mobile Mart,none,T001,P02,2025-12-17 15:52:00,2025-12-17 15:52:00
+POD-000023,SHP-000023,DOC-000123,2025-12-19 13:46:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P01,2025-12-19 13:46:00,2025-12-19 13:46:00
+POD-000024,SHP-000024,DOC-000129,2025-12-18 12:19:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P01,2025-12-18 12:19:00,2025-12-18 12:19:00
+POD-000025,SHP-000025,DOC-000134,2026-01-10 15:14:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P02,2026-01-10 15:14:00,2026-01-10 15:14:00
+POD-000026,SHP-000026,DOC-000139,2025-12-21 11:58:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P01,2025-12-21 11:58:00,2025-12-21 11:58:00
+POD-000027,SHP-000027,DOC-000144,2025-12-20 13:50:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2025-12-20 13:50:00,2025-12-20 13:50:00
+POD-000028,SHP-000028,DOC-000149,2025-12-20 14:37:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2025-12-20 14:37:00,2025-12-20 14:37:00
+POD-000029,SHP-000029,DOC-000154,2025-12-22 13:31:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P01,2025-12-22 13:31:00,2025-12-22 13:31:00
+POD-000030,SHP-000030,DOC-000160,2025-12-25 10:24:00,"Purchase Officer, Metro Telecom Retail",Purchase Officer,Metro Telecom Retail,none,T001,P01,2025-12-25 10:24:00,2025-12-25 10:24:00
+POD-000031,SHP-000031,DOC-000165,2026-01-12 17:20:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-01-12 17:20:00,2026-01-12 17:20:00
+POD-000032,SHP-000032,DOC-000170,2025-12-21 15:10:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2025-12-21 15:10:00,2025-12-21 15:10:00
+POD-000033,SHP-000033,DOC-000175,2025-12-22 11:08:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2025-12-22 11:08:00,2025-12-22 11:08:00
+POD-000034,SHP-000034,DOC-000180,2025-12-22 13:29:00,"Warehouse Lead, Madurai Mobile Mart",Warehouse Lead,Madurai Mobile Mart,none,T001,P01,2025-12-22 13:29:00,2025-12-22 13:29:00
+POD-000035,SHP-000035,DOC-000185,2025-12-24 16:08:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P01,2025-12-24 16:08:00,2025-12-24 16:08:00
+POD-000036,SHP-000036,DOC-000190,2025-12-26 17:47:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P02,2025-12-26 17:47:00,2025-12-26 17:47:00
+POD-000037,SHP-000037,DOC-000196,2025-12-27 13:10:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2025-12-27 13:10:00,2025-12-27 13:10:00
+POD-000038,SHP-000038,DOC-000201,2026-01-09 13:58:00,"Warehouse Lead, Kanpur Cell Point",Warehouse Lead,Kanpur Cell Point,none,T001,P02,2026-01-09 13:58:00,2026-01-09 13:58:00
+POD-000039,SHP-000039,DOC-000206,2025-12-26 13:59:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P01,2025-12-26 13:59:00,2025-12-26 13:59:00
+POD-000040,SHP-000040,DOC-000211,2026-01-11 16:51:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P01,2026-01-11 16:51:00,2026-01-11 16:51:00
+POD-000041,SHP-000041,DOC-000216,2025-12-27 12:21:00,"Dispatch Clerk, Capital Tech Wholesale",Dispatch Clerk,Capital Tech Wholesale,none,T001,P02,2025-12-27 12:21:00,2025-12-27 12:21:00
+POD-000042,SHP-000042,DOC-000221,2026-01-09 12:02:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-01-09 12:02:00,2026-01-09 12:02:00
+POD-000043,SHP-000043,DOC-000226,2025-12-29 14:54:00,"Dispatch Clerk, Kanpur Cell Point",Dispatch Clerk,Kanpur Cell Point,none,T001,P01,2025-12-29 14:54:00,2025-12-29 14:54:00
+POD-000044,SHP-000044,DOC-000231,2025-12-27 10:35:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2025-12-27 10:35:00,2025-12-27 10:35:00
+POD-000045,SHP-000045,DOC-000236,2025-12-27 10:17:00,"Dispatch Clerk, Gateway Gadgets India",Dispatch Clerk,Gateway Gadgets India,none,T001,P01,2025-12-27 10:17:00,2025-12-27 10:17:00
+POD-000046,SHP-000046,DOC-000242,2025-12-26 12:50:00,"Store Supervisor, Madurai Mobile Mart",Store Supervisor,Madurai Mobile Mart,none,T001,P01,2025-12-26 12:50:00,2025-12-26 12:50:00
+POD-000047,SHP-000047,DOC-000249,2026-01-02 14:52:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-01-02 14:52:00,2026-01-02 14:52:00
+POD-000048,SHP-000048,DOC-000254,2025-12-26 11:54:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P01,2025-12-26 11:54:00,2025-12-26 11:54:00
+POD-000049,SHP-000049,DOC-000259,2025-12-27 11:39:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2025-12-27 11:39:00,2025-12-27 11:39:00
+POD-000050,SHP-000050,DOC-000264,2025-12-26 10:39:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2025-12-26 10:39:00,2025-12-26 10:39:00
+POD-000051,SHP-000051,DOC-000270,2025-12-27 17:13:00,"Store Supervisor, Kanpur Cell Point",Store Supervisor,Kanpur Cell Point,none,T001,P02,2025-12-27 17:13:00,2025-12-27 17:13:00
+POD-000052,SHP-000052,DOC-000275,2025-12-27 17:07:00,"Warehouse Lead, Kanpur Cell Point",Warehouse Lead,Kanpur Cell Point,none,T001,P02,2025-12-27 17:07:00,2025-12-27 17:07:00
+POD-000053,SHP-000053,DOC-000280,2026-01-02 17:49:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P02,2026-01-02 17:49:00,2026-01-02 17:49:00
+POD-000054,SHP-000054,DOC-000285,2026-01-12 14:57:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-01-12 14:57:00,2026-01-12 14:57:00
+POD-000055,SHP-000055,DOC-000290,2026-01-08 14:54:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2026-01-08 14:54:00,2026-01-08 14:54:00
+POD-000056,SHP-000056,DOC-000296,2026-01-13 17:04:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-01-13 17:04:00,2026-01-13 17:04:00
+POD-000057,SHP-000057,DOC-000302,2025-12-31 14:49:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2025-12-31 14:49:00,2025-12-31 14:49:00
+POD-000058,SHP-000058,DOC-000307,2026-01-04 10:27:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-01-04 10:27:00,2026-01-04 10:27:00
+POD-000059,SHP-000059,DOC-000313,2026-01-05 12:40:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P01,2026-01-05 12:40:00,2026-01-05 12:40:00
+POD-000060,SHP-000060,DOC-000318,2026-01-01 17:22:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-01-01 17:22:00,2026-01-01 17:22:00
+POD-000061,SHP-000061,DOC-000323,2026-01-16 12:53:00,"Receiving Manager, Madurai Mobile Mart",Receiving Manager,Madurai Mobile Mart,none,T001,P01,2026-01-16 12:53:00,2026-01-16 12:53:00
+POD-000062,SHP-000062,DOC-000328,2026-01-05 10:08:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-01-05 10:08:00,2026-01-05 10:08:00
+POD-000063,SHP-000063,DOC-000333,2026-01-02 16:30:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-01-02 16:30:00,2026-01-02 16:30:00
+POD-000064,SHP-000064,DOC-000339,2026-01-03 13:00:00,"Warehouse Lead, Western Edge Telecom",Warehouse Lead,Western Edge Telecom,none,T001,P01,2026-01-03 13:00:00,2026-01-03 13:00:00
+POD-000065,SHP-000065,DOC-000344,2026-01-31 11:40:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P01,2026-01-31 11:40:00,2026-01-31 11:40:00
+POD-000066,SHP-000066,DOC-000349,2026-01-06 14:26:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-01-06 14:26:00,2026-01-06 14:26:00
+POD-000067,SHP-000067,DOC-000354,2026-01-05 11:18:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P01,2026-01-05 11:18:00,2026-01-05 11:18:00
+POD-000068,SHP-000068,DOC-000360,2026-01-05 17:18:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-01-05 17:18:00,2026-01-05 17:18:00
+POD-000069,SHP-000069,DOC-000366,2026-01-05 15:02:00,"Store Supervisor, Zenith Digital Stores",Store Supervisor,Zenith Digital Stores,none,T001,P01,2026-01-05 15:02:00,2026-01-05 15:02:00
+POD-000070,SHP-000070,DOC-000372,2026-01-08 16:02:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P01,2026-01-08 16:02:00,2026-01-08 16:02:00
+POD-000071,SHP-000071,DOC-000377,2026-01-23 13:28:00,"Receiving Manager, Coastal Communications",Receiving Manager,Coastal Communications,none,T001,P02,2026-01-23 13:28:00,2026-01-23 13:28:00
+POD-000072,SHP-000072,DOC-000382,2026-01-08 12:18:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-01-08 12:18:00,2026-01-08 12:18:00
+POD-000073,SHP-000073,DOC-000389,2026-01-06 15:40:00,"Receiving Manager, Sunrise Mobile Chain",Receiving Manager,Sunrise Mobile Chain,none,T001,P02,2026-01-06 15:40:00,2026-01-06 15:40:00
+POD-000074,SHP-000074,DOC-000395,2026-01-09 10:08:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-01-09 10:08:00,2026-01-09 10:08:00
+POD-000075,SHP-000075,DOC-000400,2026-01-09 15:33:00,"Receiving Manager, Sunrise Mobile Chain",Receiving Manager,Sunrise Mobile Chain,none,T001,P02,2026-01-09 15:33:00,2026-01-09 15:33:00
+POD-000076,SHP-000076,DOC-000405,2026-01-16 12:13:00,"Warehouse Lead, Coastal Communications",Warehouse Lead,Coastal Communications,none,T001,P02,2026-01-16 12:13:00,2026-01-16 12:13:00
+POD-000077,SHP-000077,DOC-000410,2026-01-28 12:20:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-01-28 12:20:00,2026-01-28 12:20:00
+POD-000078,SHP-000078,DOC-000416,2026-01-18 16:43:00,"Warehouse Lead, Kanpur Cell Point",Warehouse Lead,Kanpur Cell Point,none,T001,P01,2026-01-18 16:43:00,2026-01-18 16:43:00
+POD-000079,SHP-000079,DOC-000421,2026-01-18 12:40:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-01-18 12:40:00,2026-01-18 12:40:00
+POD-000080,SHP-000080,DOC-000426,2026-01-12 12:05:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-01-12 12:05:00,2026-01-12 12:05:00
+POD-000081,SHP-000081,DOC-000431,2026-01-12 15:03:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P02,2026-01-12 15:03:00,2026-01-12 15:03:00
+POD-000082,SHP-000082,DOC-000436,2026-01-14 15:28:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P01,2026-01-14 15:28:00,2026-01-14 15:28:00
+POD-000083,SHP-000083,DOC-000441,2026-01-13 17:41:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-01-13 17:41:00,2026-01-13 17:41:00
+POD-000084,SHP-000084,DOC-000446,2026-01-15 15:13:00,"Store Supervisor, Madurai Mobile Mart",Store Supervisor,Madurai Mobile Mart,none,T001,P02,2026-01-15 15:13:00,2026-01-15 15:13:00
+POD-000085,SHP-000085,DOC-000452,2026-01-13 12:22:00,"Receiving Manager, Lotus Mobility",Receiving Manager,Lotus Mobility,none,T001,P02,2026-01-13 12:22:00,2026-01-13 12:22:00
+POD-000086,SHP-000086,DOC-000458,2026-01-18 11:48:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P02,2026-01-18 11:48:00,2026-01-18 11:48:00
+POD-000087,SHP-000087,DOC-000463,2026-02-03 17:16:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-02-03 17:16:00,2026-02-03 17:16:00
+POD-000088,SHP-000088,DOC-000469,2026-01-17 13:54:00,"Warehouse Lead, Orbit Retail Chain",Warehouse Lead,Orbit Retail Chain,none,T001,P02,2026-01-17 13:54:00,2026-01-17 13:54:00
+POD-000089,SHP-000089,DOC-000474,2026-01-18 16:24:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2026-01-18 16:24:00,2026-01-18 16:24:00
+POD-000090,SHP-000090,DOC-000480,2026-01-18 13:07:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-01-18 13:07:00,2026-01-18 13:07:00
+POD-000091,SHP-000091,DOC-000485,2026-01-18 14:59:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-01-18 14:59:00,2026-01-18 14:59:00
+POD-000092,SHP-000092,DOC-000491,2026-01-24 11:42:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-01-24 11:42:00,2026-01-24 11:42:00
+POD-000093,SHP-000093,DOC-000496,2026-01-17 13:21:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-01-17 13:21:00,2026-01-17 13:21:00
+POD-000094,SHP-000094,DOC-000502,2026-01-19 12:44:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-01-19 12:44:00,2026-01-19 12:44:00
+POD-000095,SHP-000095,DOC-000507,2026-01-19 15:42:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P02,2026-01-19 15:42:00,2026-01-19 15:42:00
+POD-000096,SHP-000096,DOC-000512,2026-01-20 17:07:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-01-20 17:07:00,2026-01-20 17:07:00
+POD-000097,SHP-000097,DOC-000518,2026-01-18 11:43:00,"Dispatch Clerk, Kaveri Cellular Hub",Dispatch Clerk,Kaveri Cellular Hub,none,T001,P01,2026-01-18 11:43:00,2026-01-18 11:43:00
+POD-000098,SHP-000098,DOC-000523,2026-01-20 17:59:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P01,2026-01-20 17:59:00,2026-01-20 17:59:00
+POD-000099,SHP-000099,DOC-000529,2026-01-21 12:39:00,"Warehouse Lead, Deccan Handsets Co",Warehouse Lead,Deccan Handsets Co,none,T001,P01,2026-01-21 12:39:00,2026-01-21 12:39:00
+POD-000100,SHP-000100,DOC-000535,2026-01-24 16:45:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-01-24 16:45:00,2026-01-24 16:45:00
+POD-000101,SHP-000101,DOC-000541,2026-01-26 11:49:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P01,2026-01-26 11:49:00,2026-01-26 11:49:00
+POD-000102,SHP-000102,DOC-000547,2026-01-26 13:50:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P01,2026-01-26 13:50:00,2026-01-26 13:50:00
+POD-000103,SHP-000103,DOC-000553,2026-01-25 10:13:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P02,2026-01-25 10:13:00,2026-01-25 10:13:00
+POD-000104,SHP-000104,DOC-000558,2026-01-24 13:28:00,"Store Supervisor, Western Edge Telecom",Store Supervisor,Western Edge Telecom,none,T001,P01,2026-01-24 13:28:00,2026-01-24 13:28:00
+POD-000105,SHP-000105,DOC-000563,2026-01-26 14:05:00,"Purchase Officer, Metro Telecom Retail",Purchase Officer,Metro Telecom Retail,none,T001,P01,2026-01-26 14:05:00,2026-01-26 14:05:00
+POD-000106,SHP-000106,DOC-000569,2026-02-07 17:38:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P02,2026-02-07 17:38:00,2026-02-07 17:38:00
+POD-000107,SHP-000107,DOC-000574,2026-02-14 10:18:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-02-14 10:18:00,2026-02-14 10:18:00
+POD-000108,SHP-000108,DOC-000579,2026-01-28 17:28:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P01,2026-01-28 17:28:00,2026-01-28 17:28:00
+POD-000109,SHP-000109,DOC-000584,2026-01-27 12:32:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-01-27 12:32:00,2026-01-27 12:32:00
+POD-000110,SHP-000110,DOC-000590,2026-02-10 17:22:00,"Receiving Manager, Indus Connect Retail",Receiving Manager,Indus Connect Retail,none,T001,P02,2026-02-10 17:22:00,2026-02-10 17:22:00
+POD-000111,SHP-000111,DOC-000595,2026-01-28 13:35:00,"Dispatch Clerk, Kanpur Cell Point",Dispatch Clerk,Kanpur Cell Point,none,T001,P02,2026-01-28 13:35:00,2026-01-28 13:35:00
+POD-000112,SHP-000112,DOC-000601,2026-02-16 16:07:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P02,2026-02-16 16:07:00,2026-02-16 16:07:00
+POD-000113,SHP-000113,DOC-000606,2026-01-29 13:34:00,"Purchase Officer, Gateway Gadgets India",Purchase Officer,Gateway Gadgets India,none,T001,P01,2026-01-29 13:34:00,2026-01-29 13:34:00
+POD-000114,SHP-000114,DOC-000611,2026-01-29 17:17:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P02,2026-01-29 17:17:00,2026-01-29 17:17:00
+POD-000115,SHP-000115,DOC-000616,2026-02-17 15:43:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-02-17 15:43:00,2026-02-17 15:43:00
+POD-000116,SHP-000116,DOC-000621,2026-02-01 14:05:00,"Store Supervisor, Indus Connect Retail",Store Supervisor,Indus Connect Retail,none,T001,P01,2026-02-01 14:05:00,2026-02-01 14:05:00
+POD-000117,SHP-000117,DOC-000626,2026-02-03 16:38:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P01,2026-02-03 16:38:00,2026-02-03 16:38:00
+POD-000118,SHP-000118,DOC-000631,2026-01-31 17:33:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-01-31 17:33:00,2026-01-31 17:33:00
+POD-000119,SHP-000119,DOC-000636,2026-02-04 15:09:00,"Receiving Manager, Orbit Retail Chain",Receiving Manager,Orbit Retail Chain,none,T001,P01,2026-02-04 15:09:00,2026-02-04 15:09:00
+POD-000120,SHP-000120,DOC-000642,2026-02-03 13:14:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P01,2026-02-03 13:14:00,2026-02-03 13:14:00
+POD-000121,SHP-000121,DOC-000649,2026-02-04 15:08:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-02-04 15:08:00,2026-02-04 15:08:00
+POD-000122,SHP-000122,DOC-000654,2026-02-06 17:28:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-02-06 17:28:00,2026-02-06 17:28:00
+POD-000123,SHP-000123,DOC-000660,2026-02-24 14:04:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P01,2026-02-24 14:04:00,2026-02-24 14:04:00
+POD-000124,SHP-000124,DOC-000665,2026-02-05 16:51:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2026-02-05 16:51:00,2026-02-05 16:51:00
+POD-000125,SHP-000125,DOC-000670,2026-02-14 17:03:00,"Purchase Officer, Kanpur Cell Point",Purchase Officer,Kanpur Cell Point,none,T001,P02,2026-02-14 17:03:00,2026-02-14 17:03:00
+POD-000126,SHP-000126,DOC-000675,2026-02-07 15:35:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2026-02-07 15:35:00,2026-02-07 15:35:00
+POD-000127,SHP-000127,DOC-000680,2026-02-08 11:35:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P02,2026-02-08 11:35:00,2026-02-08 11:35:00
+POD-000128,SHP-000128,DOC-000686,2026-02-10 10:22:00,"Receiving Manager, Gateway Gadgets India",Receiving Manager,Gateway Gadgets India,none,T001,P01,2026-02-10 10:22:00,2026-02-10 10:22:00
+POD-000129,SHP-000129,DOC-000691,2026-02-16 12:40:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-02-16 12:40:00,2026-02-16 12:40:00
+POD-000130,SHP-000130,DOC-000696,2026-02-10 17:01:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P01,2026-02-10 17:01:00,2026-02-10 17:01:00
+POD-000131,SHP-000131,DOC-000702,2026-02-08 10:33:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-02-08 10:33:00,2026-02-08 10:33:00
+POD-000132,SHP-000132,DOC-000707,2026-02-06 13:51:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-02-06 13:51:00,2026-02-06 13:51:00
+POD-000133,SHP-000133,DOC-000713,2026-02-28 13:30:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-02-28 13:30:00,2026-02-28 13:30:00
+POD-000134,SHP-000134,DOC-000718,2026-02-08 11:21:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2026-02-08 11:21:00,2026-02-08 11:21:00
+POD-000135,SHP-000135,DOC-000724,2026-02-09 10:48:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-02-09 10:48:00,2026-02-09 10:48:00
+POD-000136,SHP-000136,DOC-000729,2026-02-09 12:15:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-02-09 12:15:00,2026-02-09 12:15:00
+POD-000137,SHP-000137,DOC-000735,2026-02-13 14:31:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-02-13 14:31:00,2026-02-13 14:31:00
+POD-000138,SHP-000138,DOC-000740,2026-02-12 17:25:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-02-12 17:25:00,2026-02-12 17:25:00
+POD-000139,SHP-000139,DOC-000746,2026-02-15 11:02:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2026-02-15 11:02:00,2026-02-15 11:02:00
+POD-000140,SHP-000140,DOC-000752,2026-02-14 14:29:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-02-14 14:29:00,2026-02-14 14:29:00
+POD-000141,SHP-000141,DOC-000757,2026-02-27 10:02:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-02-27 10:02:00,2026-02-27 10:02:00
+POD-000142,SHP-000142,DOC-000762,2026-02-15 17:08:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P01,2026-02-15 17:08:00,2026-02-15 17:08:00
+POD-000143,SHP-000143,DOC-000767,2026-02-13 11:03:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2026-02-13 11:03:00,2026-02-13 11:03:00
+POD-000144,SHP-000144,DOC-000773,2026-02-15 13:24:00,"Store Supervisor, Kanpur Cell Point",Store Supervisor,Kanpur Cell Point,none,T001,P02,2026-02-15 13:24:00,2026-02-15 13:24:00
+POD-000145,SHP-000145,DOC-000778,2026-03-12 11:01:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-03-12 11:01:00,2026-03-12 11:01:00
+POD-000146,SHP-000146,DOC-000783,2026-03-06 10:16:00,"Warehouse Lead, Deccan Handsets Co",Warehouse Lead,Deccan Handsets Co,none,T001,P01,2026-03-06 10:16:00,2026-03-06 10:16:00
+POD-000147,SHP-000147,DOC-000788,2026-02-15 14:48:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-02-15 14:48:00,2026-02-15 14:48:00
+POD-000148,SHP-000148,DOC-000793,2026-02-15 15:49:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-02-15 15:49:00,2026-02-15 15:49:00
+POD-000149,SHP-000149,DOC-000798,2026-02-18 10:37:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P01,2026-02-18 10:37:00,2026-02-18 10:37:00
+POD-000150,SHP-000150,DOC-000803,2026-02-15 12:40:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-02-15 12:40:00,2026-02-15 12:40:00
+POD-000151,SHP-000151,DOC-000809,2026-03-04 11:12:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-03-04 11:12:00,2026-03-04 11:12:00
+POD-000152,SHP-000152,DOC-000815,2026-02-18 13:59:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-02-18 13:59:00,2026-02-18 13:59:00
+POD-000153,SHP-000153,DOC-000820,2026-02-17 17:07:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-02-17 17:07:00,2026-02-17 17:07:00
+POD-000154,SHP-000154,DOC-000825,2026-02-19 15:20:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-02-19 15:20:00,2026-02-19 15:20:00
+POD-000155,SHP-000155,DOC-000830,2026-02-17 10:43:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-02-17 10:43:00,2026-02-17 10:43:00
+POD-000156,SHP-000156,DOC-000836,2026-02-22 12:16:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P01,2026-02-22 12:16:00,2026-02-22 12:16:00
+POD-000157,SHP-000157,DOC-000841,2026-02-19 11:56:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-02-19 11:56:00,2026-02-19 11:56:00
+POD-000158,SHP-000158,DOC-000847,2026-02-20 14:54:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2026-02-20 14:54:00,2026-02-20 14:54:00
+POD-000159,SHP-000159,DOC-000852,2026-02-19 16:59:00,"Purchase Officer, Kaveri Cellular Hub",Purchase Officer,Kaveri Cellular Hub,none,T001,P01,2026-02-19 16:59:00,2026-02-19 16:59:00
+POD-000160,SHP-000160,DOC-000858,2026-02-21 12:58:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-02-21 12:58:00,2026-02-21 12:58:00
+POD-000161,SHP-000161,DOC-000863,2026-02-24 10:43:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-02-24 10:43:00,2026-02-24 10:43:00
+POD-000162,SHP-000162,DOC-000868,2026-02-22 12:13:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2026-02-22 12:13:00,2026-02-22 12:13:00
+POD-000163,SHP-000163,DOC-000873,2026-02-23 10:48:00,"Receiving Manager, Kanpur Cell Point",Receiving Manager,Kanpur Cell Point,none,T001,P02,2026-02-23 10:48:00,2026-02-23 10:48:00
+POD-000164,SHP-000164,DOC-000879,2026-02-21 17:09:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-02-21 17:09:00,2026-02-21 17:09:00
+POD-000165,SHP-000165,DOC-000884,2026-02-28 10:35:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-02-28 10:35:00,2026-02-28 10:35:00
+POD-000166,SHP-000166,DOC-000890,2026-02-23 16:06:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-02-23 16:06:00,2026-02-23 16:06:00
+POD-000167,SHP-000167,DOC-000896,2026-02-26 11:10:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-02-26 11:10:00,2026-02-26 11:10:00
+POD-000168,SHP-000168,DOC-000902,2026-02-26 13:54:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-02-26 13:54:00,2026-02-26 13:54:00
+POD-000169,SHP-000169,DOC-000908,2026-02-26 12:50:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-02-26 12:50:00,2026-02-26 12:50:00
+POD-000170,SHP-000170,DOC-000913,2026-02-28 16:22:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-02-28 16:22:00,2026-02-28 16:22:00
+POD-000171,SHP-000171,DOC-000918,2026-02-28 11:07:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-02-28 11:07:00,2026-02-28 11:07:00
+POD-000172,SHP-000172,DOC-000924,2026-02-28 16:10:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P02,2026-02-28 16:10:00,2026-02-28 16:10:00
+POD-000173,SHP-000173,DOC-000929,2026-02-28 16:25:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-02-28 16:25:00,2026-02-28 16:25:00
+POD-000174,SHP-000174,DOC-000935,2026-03-19 10:45:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-03-19 10:45:00,2026-03-19 10:45:00
+POD-000175,SHP-000175,DOC-000940,2026-03-03 14:02:00,"Store Supervisor, Kaveri Cellular Hub",Store Supervisor,Kaveri Cellular Hub,none,T001,P02,2026-03-03 14:02:00,2026-03-03 14:02:00
+POD-000176,SHP-000176,DOC-000946,2026-03-03 15:44:00,"Receiving Manager, Gateway Gadgets India",Receiving Manager,Gateway Gadgets India,none,T001,P01,2026-03-03 15:44:00,2026-03-03 15:44:00
+POD-000177,SHP-000177,DOC-000951,2026-03-20 15:30:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-03-20 15:30:00,2026-03-20 15:30:00
+POD-000178,SHP-000178,DOC-000956,2026-03-04 10:26:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P01,2026-03-04 10:26:00,2026-03-04 10:26:00
+POD-000179,SHP-000179,DOC-000961,2026-03-21 15:35:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-03-21 15:35:00,2026-03-21 15:35:00
+POD-000180,SHP-000180,DOC-000967,2026-03-07 13:16:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-03-07 13:16:00,2026-03-07 13:16:00
+POD-000181,SHP-000181,DOC-000972,2026-03-06 17:48:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P02,2026-03-06 17:48:00,2026-03-06 17:48:00
+POD-000182,SHP-000182,DOC-000977,2026-03-14 11:38:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-03-14 11:38:00,2026-03-14 11:38:00
+POD-000183,SHP-000183,DOC-000982,2026-03-27 15:37:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P01,2026-03-27 15:37:00,2026-03-27 15:37:00
+POD-000184,SHP-000184,DOC-000987,2026-03-11 13:22:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-03-11 13:22:00,2026-03-11 13:22:00
+POD-000185,SHP-000185,DOC-000992,2026-03-07 12:36:00,"Receiving Manager, Kanpur Cell Point",Receiving Manager,Kanpur Cell Point,none,T001,P02,2026-03-07 12:36:00,2026-03-07 12:36:00
+POD-000186,SHP-000186,DOC-000997,2026-03-11 17:58:00,"Store Supervisor, Indus Connect Retail",Store Supervisor,Indus Connect Retail,none,T001,P01,2026-03-11 17:58:00,2026-03-11 17:58:00
+POD-000187,SHP-000187,DOC-001002,2026-03-10 12:48:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-03-10 12:48:00,2026-03-10 12:48:00
+POD-000188,SHP-000188,DOC-001007,2026-03-12 10:31:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-03-12 10:31:00,2026-03-12 10:31:00
+POD-000189,SHP-000189,DOC-001012,2026-03-15 17:18:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2026-03-15 17:18:00,2026-03-15 17:18:00
+POD-000190,SHP-000190,DOC-001017,2026-03-14 15:46:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P02,2026-03-14 15:46:00,2026-03-14 15:46:00
+POD-000191,SHP-000191,DOC-001022,2026-03-15 10:31:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-03-15 10:31:00,2026-03-15 10:31:00
+POD-000192,SHP-000192,DOC-001028,2026-03-26 16:30:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-03-26 16:30:00,2026-03-26 16:30:00
+POD-000193,SHP-000193,DOC-001033,2026-03-16 13:51:00,"Warehouse Lead, Coastal Communications",Warehouse Lead,Coastal Communications,none,T001,P02,2026-03-16 13:51:00,2026-03-16 13:51:00
+POD-000194,SHP-000194,DOC-001038,2026-03-17 14:11:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-03-17 14:11:00,2026-03-17 14:11:00
+POD-000195,SHP-000195,DOC-001043,2026-03-18 16:17:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P01,2026-03-18 16:17:00,2026-03-18 16:17:00
+POD-000196,SHP-000196,DOC-001049,2026-03-15 14:06:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-03-15 14:06:00,2026-03-15 14:06:00
+POD-000197,SHP-000197,DOC-001054,2026-03-17 12:40:00,"Purchase Officer, Gateway Gadgets India",Purchase Officer,Gateway Gadgets India,none,T001,P01,2026-03-17 12:40:00,2026-03-17 12:40:00
+POD-000198,SHP-000198,DOC-001060,2026-03-21 12:05:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-03-21 12:05:00,2026-03-21 12:05:00
+POD-000199,SHP-000199,DOC-001066,2026-03-30 16:59:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P02,2026-03-30 16:59:00,2026-03-30 16:59:00
+POD-000200,SHP-000200,DOC-001071,2026-03-17 16:08:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-03-17 16:08:00,2026-03-17 16:08:00
+POD-000201,SHP-000201,DOC-001077,2026-03-21 12:47:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P01,2026-03-21 12:47:00,2026-03-21 12:47:00
+POD-000202,SHP-000202,DOC-001082,2026-03-26 17:31:00,"Purchase Officer, Indus Connect Retail",Purchase Officer,Indus Connect Retail,none,T001,P02,2026-03-26 17:31:00,2026-03-26 17:31:00
+POD-000203,SHP-000203,DOC-001087,2026-03-19 10:16:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P02,2026-03-19 10:16:00,2026-03-19 10:16:00
+POD-000204,SHP-000204,DOC-001092,2026-03-20 11:42:00,"Warehouse Lead, Orbit Retail Chain",Warehouse Lead,Orbit Retail Chain,none,T001,P02,2026-03-20 11:42:00,2026-03-20 11:42:00
+POD-000205,SHP-000205,DOC-001097,2026-03-25 13:25:00,"Store Supervisor, Indus Connect Retail",Store Supervisor,Indus Connect Retail,none,T001,P01,2026-03-25 13:25:00,2026-03-25 13:25:00
+POD-000206,SHP-000206,DOC-001102,2026-03-23 10:41:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-03-23 10:41:00,2026-03-23 10:41:00
+POD-000207,SHP-000207,DOC-001107,2026-03-23 11:22:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P02,2026-03-23 11:22:00,2026-03-23 11:22:00
+POD-000208,SHP-000208,DOC-001112,2026-04-10 12:56:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-04-10 12:56:00,2026-04-10 12:56:00
+POD-000209,SHP-000209,DOC-001118,2026-03-27 16:53:00,"Receiving Manager, Coastal Communications",Receiving Manager,Coastal Communications,none,T001,P02,2026-03-27 16:53:00,2026-03-27 16:53:00
+POD-000210,SHP-000210,DOC-001124,2026-03-30 10:16:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-03-30 10:16:00,2026-03-30 10:16:00
+POD-000211,SHP-000211,DOC-001129,2026-03-27 17:11:00,"Receiving Manager, Madurai Mobile Mart",Receiving Manager,Madurai Mobile Mart,none,T001,P02,2026-03-27 17:11:00,2026-03-27 17:11:00
+POD-000212,SHP-000212,DOC-001135,2026-03-26 13:08:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-03-26 13:08:00,2026-03-26 13:08:00
+POD-000213,SHP-000213,DOC-001140,2026-03-28 11:21:00,"Receiving Manager, Sunrise Mobile Chain",Receiving Manager,Sunrise Mobile Chain,none,T001,P02,2026-03-28 11:21:00,2026-03-28 11:21:00
+POD-000214,SHP-000214,DOC-001146,2026-03-26 16:46:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P01,2026-03-26 16:46:00,2026-03-26 16:46:00
+POD-000215,SHP-000215,DOC-001151,2026-04-10 14:53:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P02,2026-04-10 14:53:00,2026-04-10 14:53:00
+POD-000216,SHP-000216,DOC-001157,2026-03-28 17:54:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P01,2026-03-28 17:54:00,2026-03-28 17:54:00
+POD-000217,SHP-000217,DOC-001162,2026-03-27 17:54:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-03-27 17:54:00,2026-03-27 17:54:00
+POD-000218,SHP-000218,DOC-001167,2026-03-29 10:10:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-03-29 10:10:00,2026-03-29 10:10:00
+POD-000219,SHP-000219,DOC-001172,2026-03-29 17:56:00,"Purchase Officer, Metro Telecom Retail",Purchase Officer,Metro Telecom Retail,none,T001,P01,2026-03-29 17:56:00,2026-03-29 17:56:00
+POD-000220,SHP-000220,DOC-001177,2026-03-30 10:26:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-03-30 10:26:00,2026-03-30 10:26:00
+POD-000221,SHP-000221,DOC-001182,2026-04-20 13:10:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P01,2026-04-20 13:10:00,2026-04-20 13:10:00
+POD-000222,SHP-000222,DOC-001188,2026-04-12 12:57:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-04-12 12:57:00,2026-04-12 12:57:00
+POD-000223,SHP-000223,DOC-001194,2026-04-03 14:13:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P01,2026-04-03 14:13:00,2026-04-03 14:13:00
+POD-000224,SHP-000224,DOC-001199,2026-04-02 17:43:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P02,2026-04-02 17:43:00,2026-04-02 17:43:00
+POD-000225,SHP-000225,DOC-001204,2026-03-30 10:22:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-03-30 10:22:00,2026-03-30 10:22:00
+POD-000226,SHP-000226,DOC-001210,2026-04-02 13:17:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-04-02 13:17:00,2026-04-02 13:17:00
+POD-000227,SHP-000227,DOC-001217,2026-04-04 15:10:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P01,2026-04-04 15:10:00,2026-04-04 15:10:00
+POD-000228,SHP-000228,DOC-001222,2026-04-04 14:34:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P02,2026-04-04 14:34:00,2026-04-04 14:34:00
+POD-000229,SHP-000229,DOC-001228,2026-04-05 10:13:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P01,2026-04-05 10:13:00,2026-04-05 10:13:00
+POD-000230,SHP-000230,DOC-001233,2026-04-02 16:00:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-04-02 16:00:00,2026-04-02 16:00:00
+POD-000231,SHP-000231,DOC-001238,2026-04-03 17:22:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-04-03 17:22:00,2026-04-03 17:22:00
+POD-000232,SHP-000232,DOC-001243,2026-04-07 10:33:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P02,2026-04-07 10:33:00,2026-04-07 10:33:00
+POD-000233,SHP-000233,DOC-001248,2026-04-06 17:52:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-04-06 17:52:00,2026-04-06 17:52:00
+POD-000234,SHP-000234,DOC-001253,2026-04-08 13:18:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-04-08 13:18:00,2026-04-08 13:18:00
+POD-000235,SHP-000235,DOC-001258,2026-04-17 10:25:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P01,2026-04-17 10:25:00,2026-04-17 10:25:00
+POD-000236,SHP-000236,DOC-001263,2026-04-12 16:03:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-04-12 16:03:00,2026-04-12 16:03:00
+POD-000237,SHP-000237,DOC-001268,2026-04-25 16:06:00,"Receiving Manager, Orbit Retail Chain",Receiving Manager,Orbit Retail Chain,none,T001,P02,2026-04-25 16:06:00,2026-04-25 16:06:00
+POD-000238,SHP-000238,DOC-001274,2026-04-10 12:41:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-04-10 12:41:00,2026-04-10 12:41:00
+POD-000239,SHP-000239,DOC-001280,2026-04-10 16:24:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-04-10 16:24:00,2026-04-10 16:24:00
+POD-000240,SHP-000240,DOC-001286,2026-04-09 13:29:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-04-09 13:29:00,2026-04-09 13:29:00
+POD-000241,SHP-000241,DOC-001292,2026-04-09 14:58:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P02,2026-04-09 14:58:00,2026-04-09 14:58:00
+POD-000242,SHP-000242,DOC-001297,2026-04-11 16:15:00,"Store Supervisor, Coastal Communications",Store Supervisor,Coastal Communications,none,T001,P02,2026-04-11 16:15:00,2026-04-11 16:15:00
+POD-000243,SHP-000243,DOC-001302,2026-04-14 13:43:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-04-14 13:43:00,2026-04-14 13:43:00
+POD-000244,SHP-000244,DOC-001307,2026-04-15 17:47:00,"Warehouse Lead, Orbit Retail Chain",Warehouse Lead,Orbit Retail Chain,none,T001,P02,2026-04-15 17:47:00,2026-04-15 17:47:00
+POD-000245,SHP-000245,DOC-001312,2026-05-02 14:10:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-05-02 14:10:00,2026-05-02 14:10:00
+POD-000246,SHP-000246,DOC-001317,2026-04-16 16:19:00,"Receiving Manager, Gateway Gadgets India",Receiving Manager,Gateway Gadgets India,none,T001,P02,2026-04-16 16:19:00,2026-04-16 16:19:00
+POD-000247,SHP-000247,DOC-001323,2026-04-16 14:24:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-04-16 14:24:00,2026-04-16 14:24:00
+POD-000248,SHP-000248,DOC-001328,2026-04-27 16:56:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-04-27 16:56:00,2026-04-27 16:56:00
+POD-000249,SHP-000249,DOC-001333,2026-04-16 11:11:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-04-16 11:11:00,2026-04-16 11:11:00
+POD-000250,SHP-000250,DOC-001339,2026-04-19 16:02:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-04-19 16:02:00,2026-04-19 16:02:00
+POD-000251,SHP-000251,DOC-001344,2026-04-18 10:22:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P02,2026-04-18 10:22:00,2026-04-18 10:22:00
+POD-000252,SHP-000252,DOC-001350,2026-05-06 16:16:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-05-06 16:16:00,2026-05-06 16:16:00
+POD-000253,SHP-000253,DOC-001355,2026-04-20 14:16:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-04-20 14:16:00,2026-04-20 14:16:00
+POD-000254,SHP-000254,DOC-001360,2026-04-16 13:49:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-04-16 13:49:00,2026-04-16 13:49:00
+POD-000255,SHP-000255,DOC-001365,2026-04-20 13:33:00,"Purchase Officer, Metro Telecom Retail",Purchase Officer,Metro Telecom Retail,none,T001,P02,2026-04-20 13:33:00,2026-04-20 13:33:00
+POD-000256,SHP-000256,DOC-001371,2026-04-25 11:18:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P01,2026-04-25 11:18:00,2026-04-25 11:18:00
+POD-000257,SHP-000257,DOC-001376,2026-04-25 12:36:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P01,2026-04-25 12:36:00,2026-04-25 12:36:00
+POD-000258,SHP-000258,DOC-001382,2026-04-25 16:15:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P02,2026-04-25 16:15:00,2026-04-25 16:15:00
+POD-000259,SHP-000259,DOC-001387,2026-04-22 14:59:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-04-22 14:59:00,2026-04-22 14:59:00
+POD-000260,SHP-000260,DOC-001392,2026-04-25 10:11:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-04-25 10:11:00,2026-04-25 10:11:00
+POD-000261,SHP-000261,DOC-001397,2026-04-26 17:27:00,"Purchase Officer, Indus Connect Retail",Purchase Officer,Indus Connect Retail,none,T001,P02,2026-04-26 17:27:00,2026-04-26 17:27:00
+POD-000262,SHP-000262,DOC-001402,2026-04-23 10:29:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-04-23 10:29:00,2026-04-23 10:29:00
+POD-000263,SHP-000263,DOC-001407,2026-04-26 16:23:00,"Warehouse Lead, Orbit Retail Chain",Warehouse Lead,Orbit Retail Chain,none,T001,P02,2026-04-26 16:23:00,2026-04-26 16:23:00
+POD-000264,SHP-000264,DOC-001413,2026-04-25 12:30:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-04-25 12:30:00,2026-04-25 12:30:00
+POD-000265,SHP-000265,DOC-001419,2026-04-27 13:35:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P01,2026-04-27 13:35:00,2026-04-27 13:35:00
+POD-000266,SHP-000266,DOC-001424,2026-04-23 13:07:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-04-23 13:07:00,2026-04-23 13:07:00
+POD-000267,SHP-000267,DOC-001429,2026-04-26 10:18:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-04-26 10:18:00,2026-04-26 10:18:00
+POD-000268,SHP-000268,DOC-001435,2026-04-27 15:18:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P01,2026-04-27 15:18:00,2026-04-27 15:18:00
+POD-000269,SHP-000269,DOC-001440,2026-04-28 13:44:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P02,2026-04-28 13:44:00,2026-04-28 13:44:00
+POD-000270,SHP-000270,DOC-001445,2026-04-25 10:59:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-04-25 10:59:00,2026-04-25 10:59:00
+POD-000271,SHP-000271,DOC-001451,2026-04-27 13:19:00,"Store Supervisor, Indus Connect Retail",Store Supervisor,Indus Connect Retail,none,T001,P01,2026-04-27 13:19:00,2026-04-27 13:19:00
+POD-000272,SHP-000272,DOC-001457,2026-05-11 10:15:00,"Store Supervisor, Bharat Digital Traders",Store Supervisor,Bharat Digital Traders,none,T001,P01,2026-05-11 10:15:00,2026-05-11 10:15:00
+POD-000273,SHP-000273,DOC-001462,2026-04-30 12:58:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P01,2026-04-30 12:58:00,2026-04-30 12:58:00
+POD-000274,SHP-000274,DOC-001468,2026-05-02 13:12:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-05-02 13:12:00,2026-05-02 13:12:00
+POD-000275,SHP-000275,DOC-001473,2026-05-26 14:31:00,"Store Supervisor, Bharat Digital Traders",Store Supervisor,Bharat Digital Traders,none,T001,P02,2026-05-26 14:31:00,2026-05-26 14:31:00
+POD-000276,SHP-000276,DOC-001479,2026-05-06 12:48:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-05-06 12:48:00,2026-05-06 12:48:00
+POD-000277,SHP-000277,DOC-001484,2026-05-04 16:13:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P01,2026-05-04 16:13:00,2026-05-04 16:13:00
+POD-000278,SHP-000278,DOC-001489,2026-05-06 12:27:00,"Dispatch Clerk, Vega E-Commerce Fulfilment",Dispatch Clerk,Vega E-Commerce Fulfilment,none,T001,P01,2026-05-06 12:27:00,2026-05-06 12:27:00
+POD-000279,SHP-000279,DOC-001494,2026-05-01 17:08:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2026-05-01 17:08:00,2026-05-01 17:08:00
+POD-000280,SHP-000280,DOC-001499,2026-05-01 12:27:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-05-01 12:27:00,2026-05-01 12:27:00
+POD-000281,SHP-000281,DOC-001504,2026-05-03 12:04:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2026-05-03 12:04:00,2026-05-03 12:04:00
+POD-000282,SHP-000282,DOC-001510,2026-05-07 17:13:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2026-05-07 17:13:00,2026-05-07 17:13:00
+POD-000283,SHP-000283,DOC-001515,2026-05-05 11:05:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-05-05 11:05:00,2026-05-05 11:05:00
+POD-000284,SHP-000284,DOC-001520,2026-05-06 16:12:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P01,2026-05-06 16:12:00,2026-05-06 16:12:00
+POD-000285,SHP-000285,DOC-001525,2026-05-23 17:45:00,"Receiving Manager, Lotus Mobility",Receiving Manager,Lotus Mobility,none,T001,P02,2026-05-23 17:45:00,2026-05-23 17:45:00
+POD-000286,SHP-000286,DOC-001531,2026-05-04 10:05:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-05-04 10:05:00,2026-05-04 10:05:00
+POD-000287,SHP-000287,DOC-001536,2026-05-06 15:24:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P01,2026-05-06 15:24:00,2026-05-06 15:24:00
+POD-000288,SHP-000288,DOC-001541,2026-05-07 12:50:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P02,2026-05-07 12:50:00,2026-05-07 12:50:00
+POD-000289,SHP-000289,DOC-001547,2026-05-09 11:35:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-05-09 11:35:00,2026-05-09 11:35:00
+POD-000290,SHP-000290,DOC-001552,2026-05-24 13:52:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-05-24 13:52:00,2026-05-24 13:52:00
+POD-000291,SHP-000291,DOC-001558,2026-05-18 15:27:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-05-18 15:27:00,2026-05-18 15:27:00
+POD-000292,SHP-000292,DOC-001563,2026-05-08 11:29:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-05-08 11:29:00,2026-05-08 11:29:00
+POD-000293,SHP-000293,DOC-001569,2026-05-09 15:45:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-05-09 15:45:00,2026-05-09 15:45:00
+POD-000294,SHP-000294,DOC-001574,2026-05-16 17:21:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P02,2026-05-16 17:21:00,2026-05-16 17:21:00
+POD-000295,SHP-000295,DOC-001579,2026-05-18 11:14:00,"Receiving Manager, Orbit Retail Chain",Receiving Manager,Orbit Retail Chain,none,T001,P01,2026-05-18 11:14:00,2026-05-18 11:14:00
+POD-000296,SHP-000296,DOC-001586,2026-05-11 17:32:00,"Warehouse Lead, Deccan Handsets Co",Warehouse Lead,Deccan Handsets Co,none,T001,P01,2026-05-11 17:32:00,2026-05-11 17:32:00
+POD-000297,SHP-000297,DOC-001591,2026-05-12 10:33:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P02,2026-05-12 10:33:00,2026-05-12 10:33:00
+POD-000298,SHP-000298,DOC-001596,2026-05-13 10:52:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-05-13 10:52:00,2026-05-13 10:52:00
+POD-000299,SHP-000299,DOC-001601,2026-05-14 15:29:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-05-14 15:29:00,2026-05-14 15:29:00
+POD-000300,SHP-000300,DOC-001606,2026-05-18 16:57:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P02,2026-05-18 16:57:00,2026-05-18 16:57:00
+POD-000301,SHP-000301,DOC-001611,2026-05-20 15:59:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-05-20 15:59:00,2026-05-20 15:59:00
+POD-000302,SHP-000302,DOC-001616,2026-06-13 15:19:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P02,2026-06-13 15:19:00,2026-06-13 15:19:00
+POD-000303,SHP-000303,DOC-001622,2026-05-17 14:01:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-05-17 14:01:00,2026-05-17 14:01:00
+POD-000304,SHP-000304,DOC-001627,2026-05-20 11:33:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P01,2026-05-20 11:33:00,2026-05-20 11:33:00
+POD-000305,SHP-000305,DOC-001632,2026-05-19 11:11:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-05-19 11:11:00,2026-05-19 11:11:00
+POD-000306,SHP-000306,DOC-001637,2026-05-19 10:19:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-05-19 10:19:00,2026-05-19 10:19:00
+POD-000307,SHP-000307,DOC-001642,2026-05-25 10:36:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-05-25 10:36:00,2026-05-25 10:36:00
+POD-000308,SHP-000308,DOC-001647,2026-05-26 15:02:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-05-26 15:02:00,2026-05-26 15:02:00
+POD-000309,SHP-000309,DOC-001652,2026-05-23 15:54:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P01,2026-05-23 15:54:00,2026-05-23 15:54:00
+POD-000310,SHP-000310,DOC-001657,2026-05-23 12:17:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P02,2026-05-23 12:17:00,2026-05-23 12:17:00
+POD-000311,SHP-000311,DOC-001662,2026-05-22 12:31:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-05-22 12:31:00,2026-05-22 12:31:00
+POD-000312,SHP-000312,DOC-001667,2026-05-23 14:20:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-05-23 14:20:00,2026-05-23 14:20:00
+POD-000313,SHP-000313,DOC-001673,2026-05-24 17:52:00,"Store Supervisor, Kaveri Cellular Hub",Store Supervisor,Kaveri Cellular Hub,none,T001,P01,2026-05-24 17:52:00,2026-05-24 17:52:00
+POD-000314,SHP-000314,DOC-001678,2026-05-28 11:09:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-05-28 11:09:00,2026-05-28 11:09:00
+POD-000315,SHP-000315,DOC-001684,2026-05-25 11:25:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-05-25 11:25:00,2026-05-25 11:25:00
+POD-000316,SHP-000316,DOC-001689,2026-05-27 15:24:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P01,2026-05-27 15:24:00,2026-05-27 15:24:00
+POD-000317,SHP-000317,DOC-001694,2026-05-30 15:27:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-05-30 15:27:00,2026-05-30 15:27:00
+POD-000318,SHP-000318,DOC-001699,2026-05-24 13:06:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P01,2026-05-24 13:06:00,2026-05-24 13:06:00
+POD-000319,SHP-000319,DOC-001705,2026-05-30 15:43:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-05-30 15:43:00,2026-05-30 15:43:00
+POD-000320,SHP-000320,DOC-001710,2026-05-30 14:54:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-05-30 14:54:00,2026-05-30 14:54:00
+POD-000321,SHP-000321,DOC-001715,2026-05-28 13:35:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-05-28 13:35:00,2026-05-28 13:35:00
+POD-000322,SHP-000322,DOC-001720,2026-06-07 12:32:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-06-07 12:32:00,2026-06-07 12:32:00
+POD-000323,SHP-000323,DOC-001725,2026-05-28 12:24:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-05-28 12:24:00,2026-05-28 12:24:00
+POD-000324,SHP-000324,DOC-001730,2026-05-28 12:12:00,"Dispatch Clerk, Kanpur Cell Point",Dispatch Clerk,Kanpur Cell Point,none,T001,P02,2026-05-28 12:12:00,2026-05-28 12:12:00
+POD-000325,SHP-000325,DOC-001736,2026-06-01 11:37:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P02,2026-06-01 11:37:00,2026-06-01 11:37:00
+POD-000326,SHP-000326,DOC-001741,2026-05-29 11:07:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P02,2026-05-29 11:07:00,2026-05-29 11:07:00
+POD-000327,SHP-000327,DOC-001746,2026-06-01 12:47:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P02,2026-06-01 12:47:00,2026-06-01 12:47:00
+POD-000328,SHP-000328,DOC-001751,2026-05-30 10:50:00,"Warehouse Lead, Western Edge Telecom",Warehouse Lead,Western Edge Telecom,none,T001,P01,2026-05-30 10:50:00,2026-05-30 10:50:00
+POD-000329,SHP-000329,DOC-001756,2026-06-13 11:50:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-06-13 11:50:00,2026-06-13 11:50:00
+POD-000330,SHP-000330,DOC-001761,2026-06-01 11:41:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P01,2026-06-01 11:41:00,2026-06-01 11:41:00
+POD-000331,SHP-000331,DOC-001766,2026-06-06 17:22:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P02,2026-06-06 17:22:00,2026-06-06 17:22:00
+POD-000332,SHP-000332,DOC-001772,2026-06-07 15:15:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-06-07 15:15:00,2026-06-07 15:15:00
+POD-000333,SHP-000333,DOC-001777,2026-05-31 17:19:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-05-31 17:19:00,2026-05-31 17:19:00
+POD-000334,SHP-000334,DOC-001782,2026-06-14 13:35:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-06-14 13:35:00,2026-06-14 13:35:00
+POD-000335,SHP-000335,DOC-001787,2026-05-31 13:46:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-05-31 13:46:00,2026-05-31 13:46:00
+POD-000336,SHP-000336,DOC-001792,2026-06-04 13:12:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-06-04 13:12:00,2026-06-04 13:12:00
+POD-000337,SHP-000337,DOC-001797,2026-06-03 11:45:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-06-03 11:45:00,2026-06-03 11:45:00
+POD-000338,SHP-000338,DOC-001803,2026-06-04 13:41:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-06-04 13:41:00,2026-06-04 13:41:00
+POD-000339,SHP-000339,DOC-001809,2026-06-05 17:15:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-06-05 17:15:00,2026-06-05 17:15:00
+POD-000340,SHP-000340,DOC-001815,2026-06-07 11:44:00,"Dispatch Clerk, Gateway Gadgets India",Dispatch Clerk,Gateway Gadgets India,none,T001,P01,2026-06-07 11:44:00,2026-06-07 11:44:00
+POD-000341,SHP-000341,DOC-001820,2026-06-24 13:00:00,"Receiving Manager, Orbit Retail Chain",Receiving Manager,Orbit Retail Chain,none,T001,P02,2026-06-24 13:00:00,2026-06-24 13:00:00
+POD-000342,SHP-000342,DOC-001825,2026-06-05 16:36:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-06-05 16:36:00,2026-06-05 16:36:00
+POD-000343,SHP-000343,DOC-001831,2026-06-19 15:16:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-06-19 15:16:00,2026-06-19 15:16:00
+POD-000344,SHP-000344,DOC-001836,2026-06-10 14:32:00,"Dispatch Clerk, Indus Connect Retail",Dispatch Clerk,Indus Connect Retail,none,T001,P01,2026-06-10 14:32:00,2026-06-10 14:32:00
+POD-000345,SHP-000345,DOC-001841,2026-06-09 11:45:00,"Purchase Officer, Lotus Mobility",Purchase Officer,Lotus Mobility,none,T001,P02,2026-06-09 11:45:00,2026-06-09 11:45:00
+POD-000346,SHP-000346,DOC-001847,2026-06-07 12:50:00,"Dispatch Clerk, Pragati Mobile Mart",Dispatch Clerk,Pragati Mobile Mart,none,T001,P02,2026-06-07 12:50:00,2026-06-07 12:50:00
+POD-000347,SHP-000347,DOC-001852,2026-06-08 10:12:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-06-08 10:12:00,2026-06-08 10:12:00
+POD-000348,SHP-000348,DOC-001857,2026-06-08 14:11:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P02,2026-06-08 14:11:00,2026-06-08 14:11:00
+POD-000349,SHP-000349,DOC-001862,2026-06-07 10:15:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-06-07 10:15:00,2026-06-07 10:15:00
+POD-000350,SHP-000350,DOC-001867,2026-06-10 10:45:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P01,2026-06-10 10:45:00,2026-06-10 10:45:00
+POD-000351,SHP-000351,DOC-001873,2026-06-16 16:15:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-06-16 16:15:00,2026-06-16 16:15:00
+POD-000352,SHP-000352,DOC-001879,2026-07-07 10:56:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-07-07 10:56:00,2026-07-07 10:56:00
+POD-000353,SHP-000353,DOC-001884,2026-06-14 11:17:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-06-14 11:17:00,2026-06-14 11:17:00
+POD-000354,SHP-000354,DOC-001890,2026-06-15 14:39:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P01,2026-06-15 14:39:00,2026-06-15 14:39:00
+POD-000355,SHP-000355,DOC-001895,2026-06-14 16:02:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P02,2026-06-14 16:02:00,2026-06-14 16:02:00
+POD-000356,SHP-000356,DOC-001901,2026-06-15 14:05:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-06-15 14:05:00,2026-06-15 14:05:00
+POD-000357,SHP-000357,DOC-001906,2026-06-16 17:10:00,"Warehouse Lead, Sunrise Mobile Chain",Warehouse Lead,Sunrise Mobile Chain,none,T001,P02,2026-06-16 17:10:00,2026-06-16 17:10:00
+POD-000358,SHP-000358,DOC-001911,2026-07-07 12:32:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P01,2026-07-07 12:32:00,2026-07-07 12:32:00
+POD-000359,SHP-000359,DOC-001916,2026-06-16 14:27:00,"Receiving Manager, Orbit Retail Chain",Receiving Manager,Orbit Retail Chain,none,T001,P02,2026-06-16 14:27:00,2026-06-16 14:27:00
+POD-000360,SHP-000360,DOC-001922,2026-06-15 14:54:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-06-15 14:54:00,2026-06-15 14:54:00
+POD-000361,SHP-000361,DOC-001927,2026-06-16 10:31:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-06-16 10:31:00,2026-06-16 10:31:00
+POD-000362,SHP-000362,DOC-001933,2026-06-17 16:56:00,"Dispatch Clerk, Capital Tech Wholesale",Dispatch Clerk,Capital Tech Wholesale,none,T001,P02,2026-06-17 16:56:00,2026-06-17 16:56:00
+POD-000363,SHP-000363,DOC-001938,2026-06-15 11:33:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-06-15 11:33:00,2026-06-15 11:33:00
+POD-000364,SHP-000364,DOC-001944,2026-06-17 16:17:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-06-17 16:17:00,2026-06-17 16:17:00
+POD-000365,SHP-000365,DOC-001949,2026-06-18 17:58:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-06-18 17:58:00,2026-06-18 17:58:00
+POD-000366,SHP-000366,DOC-001955,2026-06-26 14:08:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P01,2026-06-26 14:08:00,2026-06-26 14:08:00
+POD-000367,SHP-000367,DOC-001960,2026-06-18 16:52:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-06-18 16:52:00,2026-06-18 16:52:00
+POD-000368,SHP-000368,DOC-001966,2026-06-22 17:56:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-06-22 17:56:00,2026-06-22 17:56:00
+POD-000369,SHP-000369,DOC-001971,2026-07-02 12:29:00,"Purchase Officer, Kaveri Cellular Hub",Purchase Officer,Kaveri Cellular Hub,none,T001,P01,2026-07-02 12:29:00,2026-07-02 12:29:00
+POD-000370,SHP-000370,DOC-001976,2026-06-20 16:20:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-06-20 16:20:00,2026-06-20 16:20:00
+POD-000371,SHP-000371,DOC-001981,2026-06-20 10:06:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P02,2026-06-20 10:06:00,2026-06-20 10:06:00
+POD-000372,SHP-000372,DOC-001986,2026-06-25 13:51:00,"Store Supervisor, Indus Connect Retail",Store Supervisor,Indus Connect Retail,none,T001,P02,2026-06-25 13:51:00,2026-06-25 13:51:00
+POD-000373,SHP-000373,DOC-001991,2026-06-25 17:52:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P02,2026-06-25 17:52:00,2026-06-25 17:52:00
+POD-000374,SHP-000374,DOC-001996,2026-06-23 17:27:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-06-23 17:27:00,2026-06-23 17:27:00
+POD-000375,SHP-000375,DOC-002001,2026-06-28 11:09:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-06-28 11:09:00,2026-06-28 11:09:00
+POD-000376,SHP-000376,DOC-002007,2026-06-26 15:04:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-06-26 15:04:00,2026-06-26 15:04:00
+POD-000377,SHP-000377,DOC-002012,2026-06-26 15:48:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P01,2026-06-26 15:48:00,2026-06-26 15:48:00
+POD-000378,SHP-000378,DOC-002017,2026-07-08 17:17:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2026-07-08 17:17:00,2026-07-08 17:17:00
+POD-000379,SHP-000379,DOC-002022,2026-06-24 12:22:00,"Dispatch Clerk, Pragati Mobile Mart",Dispatch Clerk,Pragati Mobile Mart,none,T001,P02,2026-06-24 12:22:00,2026-06-24 12:22:00
+POD-000380,SHP-000380,DOC-002028,2026-06-28 17:30:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P02,2026-06-28 17:30:00,2026-06-28 17:30:00
+POD-000381,SHP-000381,DOC-002033,2026-06-26 11:41:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-06-26 11:41:00,2026-06-26 11:41:00
+POD-000382,SHP-000382,DOC-002038,2026-06-26 16:03:00,"Receiving Manager, Coastal Communications",Receiving Manager,Coastal Communications,none,T001,P02,2026-06-26 16:03:00,2026-06-26 16:03:00
+POD-000383,SHP-000383,DOC-002043,2026-06-25 14:22:00,"Receiving Manager, Lotus Mobility",Receiving Manager,Lotus Mobility,none,T001,P02,2026-06-25 14:22:00,2026-06-25 14:22:00
+POD-000384,SHP-000384,DOC-002048,2026-06-26 15:35:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-06-26 15:35:00,2026-06-26 15:35:00
+POD-000385,SHP-000385,DOC-002053,2026-06-28 12:47:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-06-28 12:47:00,2026-06-28 12:47:00
+POD-000386,SHP-000386,DOC-002058,2026-06-29 15:51:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-06-29 15:51:00,2026-06-29 15:51:00
+POD-000387,SHP-000387,DOC-002064,2026-06-29 15:37:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-06-29 15:37:00,2026-06-29 15:37:00
+POD-000388,SHP-000388,DOC-002070,2026-07-01 13:13:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-07-01 13:13:00,2026-07-01 13:13:00
+POD-000389,SHP-000389,DOC-002075,2026-07-10 14:18:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-07-10 14:18:00,2026-07-10 14:18:00
+POD-000390,SHP-000390,DOC-002081,2026-07-03 15:34:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P01,2026-07-03 15:34:00,2026-07-03 15:34:00
+POD-000391,SHP-000391,DOC-002086,2026-06-30 11:18:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-06-30 11:18:00,2026-06-30 11:18:00
+POD-000392,SHP-000392,DOC-002091,2026-07-04 14:42:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P02,2026-07-04 14:42:00,2026-07-04 14:42:00
+POD-000393,SHP-000393,DOC-002096,2026-07-03 14:12:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2026-07-03 14:12:00,2026-07-03 14:12:00
+POD-000394,SHP-000394,DOC-002101,2026-07-26 12:56:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P02,2026-07-26 12:56:00,2026-07-26 12:56:00
+POD-000395,SHP-000395,DOC-002106,2026-07-18 13:24:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-07-18 13:24:00,2026-07-18 13:24:00
+POD-000396,SHP-000396,DOC-002111,2026-07-01 16:33:00,"Warehouse Lead, Kanpur Cell Point",Warehouse Lead,Kanpur Cell Point,none,T001,P02,2026-07-01 16:33:00,2026-07-01 16:33:00
+POD-000397,SHP-000397,DOC-002117,2026-07-04 16:30:00,"Receiving Manager, Coastal Communications",Receiving Manager,Coastal Communications,none,T001,P02,2026-07-04 16:30:00,2026-07-04 16:30:00
+POD-000398,SHP-000398,DOC-002122,2026-07-04 12:39:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-07-04 12:39:00,2026-07-04 12:39:00
+POD-000399,SHP-000399,DOC-002127,2026-07-06 13:46:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P01,2026-07-06 13:46:00,2026-07-06 13:46:00
+POD-000400,SHP-000400,DOC-002133,2026-07-03 14:37:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-07-03 14:37:00,2026-07-03 14:37:00
+POD-000401,SHP-000401,DOC-002139,2026-07-05 17:47:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-07-05 17:47:00,2026-07-05 17:47:00
+POD-000402,SHP-000402,DOC-002144,2026-07-05 12:54:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-07-05 12:54:00,2026-07-05 12:54:00
+POD-000403,SHP-000403,DOC-002149,2026-07-25 16:28:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P01,2026-07-25 16:28:00,2026-07-25 16:28:00
+POD-000404,SHP-000404,DOC-002154,2026-07-07 17:15:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-07-07 17:15:00,2026-07-07 17:15:00
+POD-000405,SHP-000405,DOC-002159,2026-07-07 13:36:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-07-07 13:36:00,2026-07-07 13:36:00
+POD-000406,SHP-000406,DOC-002164,2026-07-05 12:52:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2026-07-05 12:52:00,2026-07-05 12:52:00
+POD-000407,SHP-000407,DOC-002170,2026-07-08 15:47:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-07-08 15:47:00,2026-07-08 15:47:00
+POD-000408,SHP-000408,DOC-002176,2026-07-09 10:14:00,"Dispatch Clerk, Zenith Digital Stores",Dispatch Clerk,Zenith Digital Stores,none,T001,P01,2026-07-09 10:14:00,2026-07-09 10:14:00
+POD-000409,SHP-000409,DOC-002182,2026-07-24 17:44:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-07-24 17:44:00,2026-07-24 17:44:00
+POD-000410,SHP-000410,DOC-002188,2026-07-13 14:05:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-07-13 14:05:00,2026-07-13 14:05:00
+POD-000411,SHP-000411,DOC-002193,2026-07-10 13:48:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-07-10 13:48:00,2026-07-10 13:48:00
+POD-000412,SHP-000412,DOC-002198,2026-07-09 12:55:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-07-09 12:55:00,2026-07-09 12:55:00
+POD-000413,SHP-000413,DOC-002203,2026-07-09 10:35:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-07-09 10:35:00,2026-07-09 10:35:00
+POD-000414,SHP-000414,DOC-002209,2026-07-13 11:16:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P01,2026-07-13 11:16:00,2026-07-13 11:16:00
+POD-000415,SHP-000415,DOC-002214,2026-07-12 13:27:00,"Receiving Manager, Indus Connect Retail",Receiving Manager,Indus Connect Retail,none,T001,P02,2026-07-12 13:27:00,2026-07-12 13:27:00
+POD-000416,SHP-000416,DOC-002219,2026-07-10 14:48:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-07-10 14:48:00,2026-07-10 14:48:00
+POD-000417,SHP-000417,DOC-002225,2026-07-13 17:05:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P02,2026-07-13 17:05:00,2026-07-13 17:05:00
+POD-000418,SHP-000418,DOC-002230,2026-07-12 10:45:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P02,2026-07-12 10:45:00,2026-07-12 10:45:00
+POD-000419,SHP-000419,DOC-002236,2026-07-12 12:51:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-07-12 12:51:00,2026-07-12 12:51:00
+POD-000420,SHP-000420,DOC-002242,2026-07-12 15:04:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-07-12 15:04:00,2026-07-12 15:04:00
+POD-000421,SHP-000421,DOC-002247,2026-07-12 10:46:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P01,2026-07-12 10:46:00,2026-07-12 10:46:00
+POD-000422,SHP-000422,DOC-002252,2026-07-11 12:37:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-07-11 12:37:00,2026-07-11 12:37:00
+POD-000423,SHP-000423,DOC-002257,2026-07-16 15:39:00,"Dispatch Clerk, Pragati Mobile Mart",Dispatch Clerk,Pragati Mobile Mart,none,T001,P01,2026-07-16 15:39:00,2026-07-16 15:39:00
+POD-000424,SHP-000424,DOC-002262,2026-07-14 12:00:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P02,2026-07-14 12:00:00,2026-07-14 12:00:00
+POD-000425,SHP-000425,DOC-002267,2026-07-17 13:26:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-07-17 13:26:00,2026-07-17 13:26:00
+POD-000426,SHP-000426,DOC-002272,2026-07-15 11:22:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-07-15 11:22:00,2026-07-15 11:22:00
+POD-000427,SHP-000427,DOC-002278,2026-07-14 10:13:00,"Store Supervisor, Kaveri Cellular Hub",Store Supervisor,Kaveri Cellular Hub,none,T001,P01,2026-07-14 10:13:00,2026-07-14 10:13:00
+POD-000428,SHP-000428,DOC-002283,2026-07-17 17:25:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-07-17 17:25:00,2026-07-17 17:25:00
+POD-000429,SHP-000429,DOC-002289,2026-07-26 14:41:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-07-26 14:41:00,2026-07-26 14:41:00
+POD-000430,SHP-000430,DOC-002294,2026-07-15 14:14:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-07-15 14:14:00,2026-07-15 14:14:00
+POD-000431,SHP-000431,DOC-002299,2026-07-22 13:24:00,"Dispatch Clerk, Indus Connect Retail",Dispatch Clerk,Indus Connect Retail,none,T001,P01,2026-07-22 13:24:00,2026-07-22 13:24:00
+POD-000432,SHP-000432,DOC-002304,2026-07-19 12:26:00,"Receiving Manager, Coastal Communications",Receiving Manager,Coastal Communications,none,T001,P02,2026-07-19 12:26:00,2026-07-19 12:26:00
+POD-000433,SHP-000433,DOC-002309,2026-07-31 10:39:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-07-31 10:39:00,2026-07-31 10:39:00
+POD-000434,SHP-000434,DOC-002315,2026-07-22 12:49:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P02,2026-07-22 12:49:00,2026-07-22 12:49:00
+POD-000435,SHP-000435,DOC-002320,2026-07-21 14:22:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-07-21 14:22:00,2026-07-21 14:22:00
+POD-000436,SHP-000436,DOC-002325,2026-07-21 17:37:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-07-21 17:37:00,2026-07-21 17:37:00
+POD-000437,SHP-000437,DOC-002330,2026-07-22 11:47:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-07-22 11:47:00,2026-07-22 11:47:00
+POD-000438,SHP-000438,DOC-002336,2026-08-06 16:19:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-08-06 16:19:00,2026-08-06 16:19:00
+POD-000439,SHP-000439,DOC-002342,2026-07-21 12:41:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-07-21 12:41:00,2026-07-21 12:41:00
+POD-000440,SHP-000440,DOC-002348,2026-07-21 15:48:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-07-21 15:48:00,2026-07-21 15:48:00
+POD-000441,SHP-000441,DOC-002354,2026-07-23 14:04:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-07-23 14:04:00,2026-07-23 14:04:00
+POD-000442,SHP-000442,DOC-002359,2026-07-24 12:44:00,"Dispatch Clerk, Vega E-Commerce Fulfilment",Dispatch Clerk,Vega E-Commerce Fulfilment,none,T001,P01,2026-07-24 12:44:00,2026-07-24 12:44:00
+POD-000443,SHP-000443,DOC-002364,2026-07-24 16:54:00,"Dispatch Clerk, Capital Tech Wholesale",Dispatch Clerk,Capital Tech Wholesale,none,T001,P02,2026-07-24 16:54:00,2026-07-24 16:54:00
+POD-000444,SHP-000444,DOC-002369,2026-07-25 14:38:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-07-25 14:38:00,2026-07-25 14:38:00
+POD-000445,SHP-000445,DOC-002374,2026-07-26 14:57:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P02,2026-07-26 14:57:00,2026-07-26 14:57:00
+POD-000446,SHP-000446,DOC-002379,2026-07-27 17:19:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P01,2026-07-27 17:19:00,2026-07-27 17:19:00
+POD-000447,SHP-000447,DOC-002385,2026-07-28 17:01:00,"Dispatch Clerk, Vega E-Commerce Fulfilment",Dispatch Clerk,Vega E-Commerce Fulfilment,none,T001,P02,2026-07-28 17:01:00,2026-07-28 17:01:00
+POD-000448,SHP-000448,DOC-002390,2026-07-26 14:18:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P02,2026-07-26 14:18:00,2026-07-26 14:18:00
+POD-000449,SHP-000449,DOC-002395,2026-07-26 11:54:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P02,2026-07-26 11:54:00,2026-07-26 11:54:00
+POD-000450,SHP-000450,DOC-002400,2026-07-30 12:08:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-07-30 12:08:00,2026-07-30 12:08:00
+POD-000451,SHP-000451,DOC-002405,2026-08-13 14:11:00,"Warehouse Lead, Madurai Mobile Mart",Warehouse Lead,Madurai Mobile Mart,none,T001,P01,2026-08-13 14:11:00,2026-08-13 14:11:00
+POD-000452,SHP-000452,DOC-002411,2026-08-02 15:55:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2026-08-02 15:55:00,2026-08-02 15:55:00
+POD-000453,SHP-000453,DOC-002416,2026-08-08 15:55:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-08-08 15:55:00,2026-08-08 15:55:00
+POD-000454,SHP-000454,DOC-002421,2026-07-29 16:42:00,"Receiving Manager, Kanpur Cell Point",Receiving Manager,Kanpur Cell Point,none,T001,P02,2026-07-29 16:42:00,2026-07-29 16:42:00
+POD-000455,SHP-000455,DOC-002426,2026-08-06 14:12:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-08-06 14:12:00,2026-08-06 14:12:00
+POD-000456,SHP-000456,DOC-002432,2026-07-30 13:14:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P01,2026-07-30 13:14:00,2026-07-30 13:14:00
+POD-000457,SHP-000457,DOC-002437,2026-07-30 12:01:00,"Receiving Manager, Kanpur Cell Point",Receiving Manager,Kanpur Cell Point,none,T001,P02,2026-07-30 12:01:00,2026-07-30 12:01:00
+POD-000458,SHP-000458,DOC-002442,2026-08-02 13:35:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-08-02 13:35:00,2026-08-02 13:35:00
+POD-000459,SHP-000459,DOC-002447,2026-08-20 13:57:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-08-20 13:57:00,2026-08-20 13:57:00
+POD-000460,SHP-000460,DOC-002452,2026-07-30 13:23:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2026-07-30 13:23:00,2026-07-30 13:23:00
+POD-000461,SHP-000461,DOC-002457,2026-08-01 14:01:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P02,2026-08-01 14:01:00,2026-08-01 14:01:00
+POD-000462,SHP-000462,DOC-002462,2026-07-31 12:23:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-07-31 12:23:00,2026-07-31 12:23:00
+POD-000463,SHP-000463,DOC-002467,2026-08-02 14:05:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P02,2026-08-02 14:05:00,2026-08-02 14:05:00
+POD-000464,SHP-000464,DOC-002473,2026-08-03 14:26:00,"Warehouse Lead, Sunrise Mobile Chain",Warehouse Lead,Sunrise Mobile Chain,none,T001,P02,2026-08-03 14:26:00,2026-08-03 14:26:00
+POD-000465,SHP-000465,DOC-002478,2026-08-02 12:06:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-08-02 12:06:00,2026-08-02 12:06:00
+POD-000466,SHP-000466,DOC-002483,2026-08-02 15:40:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-08-02 15:40:00,2026-08-02 15:40:00
+POD-000467,SHP-000467,DOC-002488,2026-08-23 16:36:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P02,2026-08-23 16:36:00,2026-08-23 16:36:00
+POD-000468,SHP-000468,DOC-002493,2026-08-04 11:12:00,"Warehouse Lead, Deccan Handsets Co",Warehouse Lead,Deccan Handsets Co,none,T001,P01,2026-08-04 11:12:00,2026-08-04 11:12:00
+POD-000469,SHP-000469,DOC-002498,2026-08-09 14:10:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-08-09 14:10:00,2026-08-09 14:10:00
+POD-000470,SHP-000470,DOC-002503,2026-08-02 14:37:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-08-02 14:37:00,2026-08-02 14:37:00
+POD-000471,SHP-000471,DOC-002509,2026-08-07 12:23:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P02,2026-08-07 12:23:00,2026-08-07 12:23:00
+POD-000472,SHP-000472,DOC-002515,2026-08-10 10:49:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-08-10 10:49:00,2026-08-10 10:49:00
+POD-000473,SHP-000473,DOC-002521,2026-08-05 15:44:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P01,2026-08-05 15:44:00,2026-08-05 15:44:00
+POD-000474,SHP-000474,DOC-002526,2026-08-03 10:05:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-08-03 10:05:00,2026-08-03 10:05:00
+POD-000475,SHP-000475,DOC-002531,2026-08-07 14:20:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-08-07 14:20:00,2026-08-07 14:20:00
+POD-000476,SHP-000476,DOC-002536,2026-08-07 15:03:00,"Receiving Manager, Gateway Gadgets India",Receiving Manager,Gateway Gadgets India,none,T001,P01,2026-08-07 15:03:00,2026-08-07 15:03:00
+POD-000477,SHP-000477,DOC-002541,2026-08-07 12:37:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-08-07 12:37:00,2026-08-07 12:37:00
+POD-000478,SHP-000478,DOC-002546,2026-08-05 13:55:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P01,2026-08-05 13:55:00,2026-08-05 13:55:00
+POD-000479,SHP-000479,DOC-002552,2026-08-06 17:13:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-08-06 17:13:00,2026-08-06 17:13:00
+POD-000480,SHP-000480,DOC-002558,2026-08-07 15:12:00,"Dispatch Clerk, Kanpur Cell Point",Dispatch Clerk,Kanpur Cell Point,none,T001,P02,2026-08-07 15:12:00,2026-08-07 15:12:00
+POD-000481,SHP-000481,DOC-002563,2026-08-09 10:07:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P02,2026-08-09 10:07:00,2026-08-09 10:07:00
+POD-000482,SHP-000482,DOC-002568,2026-08-07 17:43:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-08-07 17:43:00,2026-08-07 17:43:00
+POD-000483,SHP-000483,DOC-002573,2026-08-09 14:02:00,"Receiving Manager, Sunrise Mobile Chain",Receiving Manager,Sunrise Mobile Chain,none,T001,P02,2026-08-09 14:02:00,2026-08-09 14:02:00
+POD-000484,SHP-000484,DOC-002578,2026-08-08 15:49:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-08-08 15:49:00,2026-08-08 15:49:00
+POD-000485,SHP-000485,DOC-002583,2026-08-09 17:26:00,"Purchase Officer, Lotus Mobility",Purchase Officer,Lotus Mobility,none,T001,P02,2026-08-09 17:26:00,2026-08-09 17:26:00
+POD-000486,SHP-000486,DOC-002589,2026-08-30 16:33:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-08-30 16:33:00,2026-08-30 16:33:00
+POD-000487,SHP-000487,DOC-002595,2026-08-14 15:56:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-08-14 15:56:00,2026-08-14 15:56:00
+POD-000488,SHP-000488,DOC-002601,2026-08-14 16:35:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-08-14 16:35:00,2026-08-14 16:35:00
+POD-000489,SHP-000489,DOC-002606,2026-08-15 14:12:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2026-08-15 14:12:00,2026-08-15 14:12:00
+POD-000490,SHP-000490,DOC-002612,2026-08-13 12:09:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-08-13 12:09:00,2026-08-13 12:09:00
+POD-000491,SHP-000491,DOC-002618,2026-08-15 15:30:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-08-15 15:30:00,2026-08-15 15:30:00
+POD-000492,SHP-000492,DOC-002623,2026-08-30 10:47:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P02,2026-08-30 10:47:00,2026-08-30 10:47:00
+POD-000493,SHP-000493,DOC-002628,2026-08-16 17:50:00,"Purchase Officer, Lotus Mobility",Purchase Officer,Lotus Mobility,none,T001,P02,2026-08-16 17:50:00,2026-08-16 17:50:00
+POD-000494,SHP-000494,DOC-002634,2026-08-15 12:40:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-08-15 12:40:00,2026-08-15 12:40:00
+POD-000495,SHP-000495,DOC-002640,2026-08-18 12:50:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P02,2026-08-18 12:50:00,2026-08-18 12:50:00
+POD-000496,SHP-000496,DOC-002646,2026-08-19 14:13:00,"Purchase Officer, Kaveri Cellular Hub",Purchase Officer,Kaveri Cellular Hub,none,T001,P01,2026-08-19 14:13:00,2026-08-19 14:13:00
+POD-000497,SHP-000497,DOC-002652,2026-08-27 17:26:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-08-27 17:26:00,2026-08-27 17:26:00
+POD-000498,SHP-000498,DOC-002657,2026-08-18 11:29:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-08-18 11:29:00,2026-08-18 11:29:00
+POD-000499,SHP-000499,DOC-002663,2026-08-18 11:36:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-08-18 11:36:00,2026-08-18 11:36:00
+POD-000500,SHP-000500,DOC-002668,2026-08-17 15:46:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-08-17 15:46:00,2026-08-17 15:46:00
+POD-000501,SHP-000501,DOC-002673,2026-09-08 15:32:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-09-08 15:32:00,2026-09-08 15:32:00
+POD-000502,SHP-000502,DOC-002679,2026-08-27 16:40:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-08-27 16:40:00,2026-08-27 16:40:00
+POD-000503,SHP-000503,DOC-002684,2026-08-27 14:44:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P01,2026-08-27 14:44:00,2026-08-27 14:44:00
+POD-000504,SHP-000504,DOC-002690,2026-08-20 13:21:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P01,2026-08-20 13:21:00,2026-08-20 13:21:00
+POD-000505,SHP-000505,DOC-002695,2026-08-23 15:50:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-08-23 15:50:00,2026-08-23 15:50:00
+POD-000506,SHP-000506,DOC-002700,2026-08-25 15:54:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P02,2026-08-25 15:54:00,2026-08-25 15:54:00
+POD-000507,SHP-000507,DOC-002705,2026-08-26 15:36:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P02,2026-08-26 15:36:00,2026-08-26 15:36:00
+POD-000508,SHP-000508,DOC-002710,2026-08-27 16:02:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-08-27 16:02:00,2026-08-27 16:02:00
+POD-000509,SHP-000509,DOC-002716,2026-08-24 11:00:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-08-24 11:00:00,2026-08-24 11:00:00
+POD-000510,SHP-000510,DOC-002721,2026-09-10 15:46:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-09-10 15:46:00,2026-09-10 15:46:00
+POD-000511,SHP-000511,DOC-002727,2026-08-24 14:45:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-08-24 14:45:00,2026-08-24 14:45:00
+POD-000512,SHP-000512,DOC-002732,2026-08-24 11:23:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-08-24 11:23:00,2026-08-24 11:23:00
+POD-000513,SHP-000513,DOC-002738,2026-08-26 15:43:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-08-26 15:43:00,2026-08-26 15:43:00
+POD-000514,SHP-000514,DOC-002743,2026-08-28 13:24:00,"Store Supervisor, Indus Connect Retail",Store Supervisor,Indus Connect Retail,none,T001,P02,2026-08-28 13:24:00,2026-08-28 13:24:00
+POD-000515,SHP-000515,DOC-002748,2026-08-25 14:19:00,"Store Supervisor, Western Edge Telecom",Store Supervisor,Western Edge Telecom,none,T001,P01,2026-08-25 14:19:00,2026-08-25 14:19:00
+POD-000516,SHP-000516,DOC-002753,2026-09-09 14:45:00,"Receiving Manager, Orbit Retail Chain",Receiving Manager,Orbit Retail Chain,none,T001,P01,2026-09-09 14:45:00,2026-09-09 14:45:00
+POD-000517,SHP-000517,DOC-002758,2026-08-28 16:21:00,"Warehouse Lead, Coastal Communications",Warehouse Lead,Coastal Communications,none,T001,P02,2026-08-28 16:21:00,2026-08-28 16:21:00
+POD-000518,SHP-000518,DOC-002763,2026-08-25 15:49:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-08-25 15:49:00,2026-08-25 15:49:00
+POD-000519,SHP-000519,DOC-002768,2026-08-25 16:02:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-08-25 16:02:00,2026-08-25 16:02:00
+POD-000520,SHP-000520,DOC-002773,2026-08-27 16:49:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-08-27 16:49:00,2026-08-27 16:49:00
+POD-000521,SHP-000521,DOC-002778,2026-09-02 13:18:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-09-02 13:18:00,2026-09-02 13:18:00
+POD-000522,SHP-000522,DOC-002783,2026-08-29 12:34:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-08-29 12:34:00,2026-08-29 12:34:00
+POD-000523,SHP-000523,DOC-002788,2026-08-28 10:07:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-08-28 10:07:00,2026-08-28 10:07:00
+POD-000524,SHP-000524,DOC-002794,2026-08-28 15:27:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P02,2026-08-28 15:27:00,2026-08-28 15:27:00
+POD-000525,SHP-000525,DOC-002799,2026-08-28 17:23:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2026-08-28 17:23:00,2026-08-28 17:23:00
+POD-000526,SHP-000526,DOC-002804,2026-08-26 12:21:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-08-26 12:21:00,2026-08-26 12:21:00
+POD-000527,SHP-000527,DOC-002810,2026-09-01 14:47:00,"Dispatch Clerk, Vega E-Commerce Fulfilment",Dispatch Clerk,Vega E-Commerce Fulfilment,none,T001,P01,2026-09-01 14:47:00,2026-09-01 14:47:00
+POD-000528,SHP-000528,DOC-002815,2026-09-11 13:35:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P01,2026-09-11 13:35:00,2026-09-11 13:35:00
+POD-000529,SHP-000529,DOC-002820,2026-09-15 10:24:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P01,2026-09-15 10:24:00,2026-09-15 10:24:00
+POD-000530,SHP-000530,DOC-002825,2026-09-18 17:27:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P02,2026-09-18 17:27:00,2026-09-18 17:27:00
+POD-000531,SHP-000531,DOC-002830,2026-09-16 13:56:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P01,2026-09-16 13:56:00,2026-09-16 13:56:00
+POD-000532,SHP-000532,DOC-002835,2026-09-02 15:50:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P02,2026-09-02 15:50:00,2026-09-02 15:50:00
+POD-000533,SHP-000533,DOC-002841,2026-08-31 12:05:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-08-31 12:05:00,2026-08-31 12:05:00
+POD-000534,SHP-000534,DOC-002847,2026-09-02 11:15:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-09-02 11:15:00,2026-09-02 11:15:00
+POD-000535,SHP-000535,DOC-002852,2026-09-03 11:05:00,"Warehouse Lead, Sunrise Mobile Chain",Warehouse Lead,Sunrise Mobile Chain,none,T001,P02,2026-09-03 11:05:00,2026-09-03 11:05:00
+POD-000536,SHP-000536,DOC-002857,2026-09-24 16:01:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-09-24 16:01:00,2026-09-24 16:01:00
+POD-000537,SHP-000537,DOC-002862,2026-09-03 12:09:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-09-03 12:09:00,2026-09-03 12:09:00
+POD-000538,SHP-000538,DOC-002868,2026-09-02 17:56:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-09-02 17:56:00,2026-09-02 17:56:00
+POD-000539,SHP-000539,DOC-002873,2026-09-07 12:59:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P01,2026-09-07 12:59:00,2026-09-07 12:59:00
+POD-000540,SHP-000540,DOC-002878,2026-09-04 12:07:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-09-04 12:07:00,2026-09-04 12:07:00
+POD-000541,SHP-000541,DOC-002883,2026-09-03 14:40:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P01,2026-09-03 14:40:00,2026-09-03 14:40:00
+POD-000542,SHP-000542,DOC-002888,2026-09-06 12:38:00,"Store Supervisor, Western Edge Telecom",Store Supervisor,Western Edge Telecom,none,T001,P01,2026-09-06 12:38:00,2026-09-06 12:38:00
+POD-000543,SHP-000543,DOC-002894,2026-09-07 12:52:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-09-07 12:52:00,2026-09-07 12:52:00
+POD-000544,SHP-000544,DOC-002899,2026-09-06 14:58:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2026-09-06 14:58:00,2026-09-06 14:58:00
+POD-000545,SHP-000545,DOC-002904,2026-09-07 16:09:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2026-09-07 16:09:00,2026-09-07 16:09:00
+POD-000546,SHP-000546,DOC-002909,2026-09-08 10:54:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P02,2026-09-08 10:54:00,2026-09-08 10:54:00
+POD-000547,SHP-000547,DOC-002914,2026-09-08 14:46:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-09-08 14:46:00,2026-09-08 14:46:00
+POD-000548,SHP-000548,DOC-002920,2026-09-11 16:44:00,"Warehouse Lead, Coastal Communications",Warehouse Lead,Coastal Communications,none,T001,P01,2026-09-11 16:44:00,2026-09-11 16:44:00
+POD-000549,SHP-000549,DOC-002926,2026-09-14 14:22:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P01,2026-09-14 14:22:00,2026-09-14 14:22:00
+POD-000550,SHP-000550,DOC-002931,2026-09-12 10:31:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-09-12 10:31:00,2026-09-12 10:31:00
+POD-000551,SHP-000551,DOC-002936,2026-09-13 12:45:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-09-13 12:45:00,2026-09-13 12:45:00
+POD-000552,SHP-000552,DOC-002942,2026-09-24 14:18:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-09-24 14:18:00,2026-09-24 14:18:00
+POD-000553,SHP-000553,DOC-002948,2026-09-16 14:49:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P01,2026-09-16 14:49:00,2026-09-16 14:49:00
+POD-000554,SHP-000554,DOC-002954,2026-09-13 14:49:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-09-13 14:49:00,2026-09-13 14:49:00
+POD-000555,SHP-000555,DOC-002959,2026-09-14 14:52:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-09-14 14:52:00,2026-09-14 14:52:00
+POD-000556,SHP-000556,DOC-002965,2026-09-13 10:00:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-09-13 10:00:00,2026-09-13 10:00:00
+POD-000557,SHP-000557,DOC-002970,2026-09-14 12:52:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-09-14 12:52:00,2026-09-14 12:52:00
+POD-000558,SHP-000558,DOC-002975,2026-09-17 14:05:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P01,2026-09-17 14:05:00,2026-09-17 14:05:00
+POD-000559,SHP-000559,DOC-002980,2026-10-03 12:37:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-10-03 12:37:00,2026-10-03 12:37:00
+POD-000560,SHP-000560,DOC-002985,2026-09-14 17:59:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-09-14 17:59:00,2026-09-14 17:59:00
+POD-000561,SHP-000561,DOC-002991,2026-09-30 14:40:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P01,2026-09-30 14:40:00,2026-09-30 14:40:00
+POD-000562,SHP-000562,DOC-002996,2026-09-16 15:47:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-09-16 15:47:00,2026-09-16 15:47:00
+POD-000563,SHP-000563,DOC-003001,2026-10-02 10:01:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-10-02 10:01:00,2026-10-02 10:01:00
+POD-000564,SHP-000564,DOC-003006,2026-09-17 10:38:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-09-17 10:38:00,2026-09-17 10:38:00
+POD-000565,SHP-000565,DOC-003011,2026-09-16 12:59:00,"Receiving Manager, Kanpur Cell Point",Receiving Manager,Kanpur Cell Point,none,T001,P02,2026-09-16 12:59:00,2026-09-16 12:59:00
+POD-000566,SHP-000566,DOC-003016,2026-10-03 10:31:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-10-03 10:31:00,2026-10-03 10:31:00
+POD-000567,SHP-000567,DOC-003023,2026-09-27 16:42:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-09-27 16:42:00,2026-09-27 16:42:00
+POD-000568,SHP-000568,DOC-003028,2026-09-20 16:56:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-09-20 16:56:00,2026-09-20 16:56:00
+POD-000569,SHP-000569,DOC-003034,2026-09-17 15:55:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-09-17 15:55:00,2026-09-17 15:55:00
+POD-000570,SHP-000570,DOC-003039,2026-09-18 17:12:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-09-18 17:12:00,2026-09-18 17:12:00
+POD-000571,SHP-000571,DOC-003044,2026-09-19 14:05:00,"Warehouse Lead, Zenith Digital Stores",Warehouse Lead,Zenith Digital Stores,none,T001,P02,2026-09-19 14:05:00,2026-09-19 14:05:00
+POD-000572,SHP-000572,DOC-003049,2026-09-17 11:49:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-09-17 11:49:00,2026-09-17 11:49:00
+POD-000573,SHP-000573,DOC-003054,2026-09-20 17:04:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-09-20 17:04:00,2026-09-20 17:04:00
+POD-000574,SHP-000574,DOC-003060,2026-09-20 14:48:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P02,2026-09-20 14:48:00,2026-09-20 14:48:00
+POD-000575,SHP-000575,DOC-003065,2026-09-22 15:52:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-09-22 15:52:00,2026-09-22 15:52:00
+POD-000576,SHP-000576,DOC-003070,2026-09-29 14:26:00,"Purchase Officer, Indus Connect Retail",Purchase Officer,Indus Connect Retail,none,T001,P02,2026-09-29 14:26:00,2026-09-29 14:26:00
+POD-000577,SHP-000577,DOC-003075,2026-09-22 14:29:00,"Store Supervisor, Orbit Retail Chain",Store Supervisor,Orbit Retail Chain,none,T001,P02,2026-09-22 14:29:00,2026-09-22 14:29:00
+POD-000578,SHP-000578,DOC-003081,2026-09-27 10:49:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-09-27 10:49:00,2026-09-27 10:49:00
+POD-000579,SHP-000579,DOC-003086,2026-09-23 10:03:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P01,2026-09-23 10:03:00,2026-09-23 10:03:00
+POD-000580,SHP-000580,DOC-003092,2026-09-23 11:54:00,"Receiving Manager, Madurai Mobile Mart",Receiving Manager,Madurai Mobile Mart,none,T001,P02,2026-09-23 11:54:00,2026-09-23 11:54:00
+POD-000581,SHP-000581,DOC-003098,2026-09-24 12:50:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P01,2026-09-24 12:50:00,2026-09-24 12:50:00
+POD-000582,SHP-000582,DOC-003103,2026-10-08 17:06:00,"Warehouse Lead, Deccan Handsets Co",Warehouse Lead,Deccan Handsets Co,none,T001,P01,2026-10-08 17:06:00,2026-10-08 17:06:00
+POD-000583,SHP-000583,DOC-003109,2026-09-22 14:46:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-09-22 14:46:00,2026-09-22 14:46:00
+POD-000584,SHP-000584,DOC-003115,2026-09-24 11:38:00,"Store Supervisor, Zenith Digital Stores",Store Supervisor,Zenith Digital Stores,none,T001,P01,2026-09-24 11:38:00,2026-09-24 11:38:00
+POD-000585,SHP-000585,DOC-003120,2026-10-03 14:01:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P02,2026-10-03 14:01:00,2026-10-03 14:01:00
+POD-000586,SHP-000586,DOC-003125,2026-09-25 13:56:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P02,2026-09-25 13:56:00,2026-09-25 13:56:00
+POD-000587,SHP-000587,DOC-003131,2026-10-17 16:27:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P01,2026-10-17 16:27:00,2026-10-17 16:27:00
+POD-000588,SHP-000588,DOC-003136,2026-09-26 12:36:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-09-26 12:36:00,2026-09-26 12:36:00
+POD-000589,SHP-000589,DOC-003142,2026-09-25 16:56:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2026-09-25 16:56:00,2026-09-25 16:56:00
+POD-000590,SHP-000590,DOC-003147,2026-09-27 17:40:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-09-27 17:40:00,2026-09-27 17:40:00
+POD-000591,SHP-000591,DOC-003152,2026-10-07 15:59:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P02,2026-10-07 15:59:00,2026-10-07 15:59:00
+POD-000592,SHP-000592,DOC-003157,2026-09-23 15:10:00,"Warehouse Lead, Pragati Mobile Mart",Warehouse Lead,Pragati Mobile Mart,none,T001,P02,2026-09-23 15:10:00,2026-09-23 15:10:00
+POD-000593,SHP-000593,DOC-003163,2026-09-27 15:47:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-09-27 15:47:00,2026-09-27 15:47:00
+POD-000594,SHP-000594,DOC-003169,2026-09-29 17:49:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P02,2026-09-29 17:49:00,2026-09-29 17:49:00
+POD-000595,SHP-000595,DOC-003174,2026-10-17 14:43:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P01,2026-10-17 14:43:00,2026-10-17 14:43:00
+POD-000596,SHP-000596,DOC-003180,2026-10-08 17:16:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P01,2026-10-08 17:16:00,2026-10-08 17:16:00
+POD-000597,SHP-000597,DOC-003186,2026-09-26 10:56:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-09-26 10:56:00,2026-09-26 10:56:00
+POD-000598,SHP-000598,DOC-003192,2026-09-28 11:23:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-09-28 11:23:00,2026-09-28 11:23:00
+POD-000599,SHP-000599,DOC-003197,2026-09-27 16:46:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-09-27 16:46:00,2026-09-27 16:46:00
+POD-000600,SHP-000600,DOC-003202,2026-10-02 14:11:00,"Dispatch Clerk, Vega E-Commerce Fulfilment",Dispatch Clerk,Vega E-Commerce Fulfilment,none,T001,P02,2026-10-02 14:11:00,2026-10-02 14:11:00
+POD-000601,SHP-000601,DOC-003207,2026-09-28 13:24:00,"Warehouse Lead, Western Edge Telecom",Warehouse Lead,Western Edge Telecom,none,T001,P01,2026-09-28 13:24:00,2026-09-28 13:24:00
+POD-000602,SHP-000602,DOC-003212,2026-09-29 15:07:00,"Store Supervisor, Bharat Digital Traders",Store Supervisor,Bharat Digital Traders,none,T001,P02,2026-09-29 15:07:00,2026-09-29 15:07:00
+POD-000603,SHP-000603,DOC-003217,2026-10-07 13:21:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P01,2026-10-07 13:21:00,2026-10-07 13:21:00
+POD-000604,SHP-000604,DOC-003222,2026-09-27 14:54:00,"Purchase Officer, Lotus Mobility",Purchase Officer,Lotus Mobility,none,T001,P02,2026-09-27 14:54:00,2026-09-27 14:54:00
+POD-000605,SHP-000605,DOC-003227,2026-09-29 16:26:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P01,2026-09-29 16:26:00,2026-09-29 16:26:00
+POD-000606,SHP-000606,DOC-003233,2026-09-28 15:11:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-09-28 15:11:00,2026-09-28 15:11:00
+POD-000607,SHP-000607,DOC-003238,2026-10-02 11:24:00,"Purchase Officer, Indus Connect Retail",Purchase Officer,Indus Connect Retail,none,T001,P01,2026-10-02 11:24:00,2026-10-02 11:24:00
+POD-000608,SHP-000608,DOC-003243,2026-09-29 16:22:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P02,2026-09-29 16:22:00,2026-09-29 16:22:00
+POD-000609,SHP-000609,DOC-003248,2026-10-01 14:29:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P02,2026-10-01 14:29:00,2026-10-01 14:29:00
+POD-000610,SHP-000610,DOC-003253,2026-10-23 17:27:00,"Warehouse Lead, Coastal Communications",Warehouse Lead,Coastal Communications,none,T001,P02,2026-10-23 17:27:00,2026-10-23 17:27:00
+POD-000611,SHP-000611,DOC-003259,2026-09-30 11:18:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-09-30 11:18:00,2026-09-30 11:18:00
+POD-000612,SHP-000612,DOC-003264,2026-10-01 14:28:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-10-01 14:28:00,2026-10-01 14:28:00
+POD-000613,SHP-000613,DOC-003269,2026-10-02 12:39:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-10-02 12:39:00,2026-10-02 12:39:00
+POD-000614,SHP-000614,DOC-003274,2026-10-02 11:13:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-10-02 11:13:00,2026-10-02 11:13:00
+POD-000615,SHP-000615,DOC-003280,2026-10-02 15:47:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P02,2026-10-02 15:47:00,2026-10-02 15:47:00
+POD-000616,SHP-000616,DOC-003285,2026-10-02 13:09:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-10-02 13:09:00,2026-10-02 13:09:00
+POD-000617,SHP-000617,DOC-003290,2026-10-03 11:58:00,"Warehouse Lead, Gateway Gadgets India",Warehouse Lead,Gateway Gadgets India,none,T001,P02,2026-10-03 11:58:00,2026-10-03 11:58:00
+POD-000618,SHP-000618,DOC-003295,2026-10-02 10:20:00,"Store Supervisor, Zenith Digital Stores",Store Supervisor,Zenith Digital Stores,none,T001,P01,2026-10-02 10:20:00,2026-10-02 10:20:00
+POD-000619,SHP-000619,DOC-003300,2026-10-07 11:49:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P02,2026-10-07 11:49:00,2026-10-07 11:49:00
+POD-000620,SHP-000620,DOC-003305,2026-10-01 11:38:00,"Purchase Officer, Kaveri Cellular Hub",Purchase Officer,Kaveri Cellular Hub,none,T001,P01,2026-10-01 11:38:00,2026-10-01 11:38:00
+POD-000621,SHP-000621,DOC-003310,2026-10-17 10:24:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P01,2026-10-17 10:24:00,2026-10-17 10:24:00
+POD-000622,SHP-000622,DOC-003315,2026-10-06 14:15:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-10-06 14:15:00,2026-10-06 14:15:00
+POD-000623,SHP-000623,DOC-003321,2026-10-03 13:24:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-10-03 13:24:00,2026-10-03 13:24:00
+POD-000624,SHP-000624,DOC-003326,2026-10-04 11:41:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-10-04 11:41:00,2026-10-04 11:41:00
+POD-000625,SHP-000625,DOC-003331,2026-10-24 15:13:00,"Warehouse Lead, Zenith Digital Stores",Warehouse Lead,Zenith Digital Stores,none,T001,P01,2026-10-24 15:13:00,2026-10-24 15:13:00
+POD-000626,SHP-000626,DOC-003336,2026-10-03 13:06:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P02,2026-10-03 13:06:00,2026-10-03 13:06:00
+POD-000627,SHP-000627,DOC-003342,2026-10-03 16:28:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-10-03 16:28:00,2026-10-03 16:28:00
+POD-000628,SHP-000628,DOC-003347,2026-10-04 11:42:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-10-04 11:42:00,2026-10-04 11:42:00
+POD-000629,SHP-000629,DOC-003352,2026-10-05 12:52:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P02,2026-10-05 12:52:00,2026-10-05 12:52:00
+POD-000630,SHP-000630,DOC-003357,2026-10-06 15:28:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P01,2026-10-06 15:28:00,2026-10-06 15:28:00
+POD-000631,SHP-000631,DOC-003362,2026-10-05 15:52:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2026-10-05 15:52:00,2026-10-05 15:52:00
+POD-000632,SHP-000632,DOC-003367,2026-10-06 17:03:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-10-06 17:03:00,2026-10-06 17:03:00
+POD-000633,SHP-000633,DOC-003372,2026-10-18 14:54:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-10-18 14:54:00,2026-10-18 14:54:00
+POD-000634,SHP-000634,DOC-003377,2026-10-08 13:13:00,"Warehouse Lead, Orbit Retail Chain",Warehouse Lead,Orbit Retail Chain,none,T001,P01,2026-10-08 13:13:00,2026-10-08 13:13:00
+POD-000635,SHP-000635,DOC-003382,2026-10-14 17:06:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-10-14 17:06:00,2026-10-14 17:06:00
+POD-000636,SHP-000636,DOC-003388,2026-10-08 10:59:00,"Receiving Manager, Lotus Mobility",Receiving Manager,Lotus Mobility,none,T001,P01,2026-10-08 10:59:00,2026-10-08 10:59:00
+POD-000637,SHP-000637,DOC-003393,2026-10-08 10:54:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-10-08 10:54:00,2026-10-08 10:54:00
+POD-000638,SHP-000638,DOC-003398,2026-10-06 15:47:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-10-06 15:47:00,2026-10-06 15:47:00
+POD-000639,SHP-000639,DOC-003404,2026-10-06 12:37:00,"Store Supervisor, Metro Telecom Retail",Store Supervisor,Metro Telecom Retail,none,T001,P01,2026-10-06 12:37:00,2026-10-06 12:37:00
+POD-000640,SHP-000640,DOC-003409,2026-10-11 11:46:00,"Warehouse Lead, Sunrise Mobile Chain",Warehouse Lead,Sunrise Mobile Chain,none,T001,P02,2026-10-11 11:46:00,2026-10-11 11:46:00
+POD-000641,SHP-000641,DOC-003415,2026-10-09 11:00:00,"Dispatch Clerk, Gateway Gadgets India",Dispatch Clerk,Gateway Gadgets India,none,T001,P01,2026-10-09 11:00:00,2026-10-09 11:00:00
+POD-000642,SHP-000642,DOC-003421,2026-10-11 13:17:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P01,2026-10-11 13:17:00,2026-10-11 13:17:00
+POD-000643,SHP-000643,DOC-003427,2026-10-15 15:50:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-10-15 15:50:00,2026-10-15 15:50:00
+POD-000644,SHP-000644,DOC-003433,2026-11-06 13:56:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P02,2026-11-06 13:56:00,2026-11-06 13:56:00
+POD-000645,SHP-000645,DOC-003439,2026-10-11 11:08:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-10-11 11:08:00,2026-10-11 11:08:00
+POD-000646,SHP-000646,DOC-003445,2026-10-12 16:58:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-10-12 16:58:00,2026-10-12 16:58:00
+POD-000647,SHP-000647,DOC-003450,2026-10-11 12:17:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P01,2026-10-11 12:17:00,2026-10-11 12:17:00
+POD-000648,SHP-000648,DOC-003456,2026-10-31 15:23:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-10-31 15:23:00,2026-10-31 15:23:00
+POD-000649,SHP-000649,DOC-003461,2026-10-10 15:13:00,"Purchase Officer, Madurai Mobile Mart",Purchase Officer,Madurai Mobile Mart,none,T001,P01,2026-10-10 15:13:00,2026-10-10 15:13:00
+POD-000650,SHP-000650,DOC-003466,2026-10-13 12:24:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P02,2026-10-13 12:24:00,2026-10-13 12:24:00
+POD-000651,SHP-000651,DOC-003471,2026-10-14 15:08:00,"Purchase Officer, Pragati Mobile Mart",Purchase Officer,Pragati Mobile Mart,none,T001,P02,2026-10-14 15:08:00,2026-10-14 15:08:00
+POD-000652,SHP-000652,DOC-003476,2026-10-29 16:04:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-10-29 16:04:00,2026-10-29 16:04:00
+POD-000653,SHP-000653,DOC-003482,2026-10-23 15:59:00,"Purchase Officer, Orbit Retail Chain",Purchase Officer,Orbit Retail Chain,none,T001,P02,2026-10-23 15:59:00,2026-10-23 15:59:00
+POD-000654,SHP-000654,DOC-003487,2026-10-14 10:35:00,"Dispatch Clerk, Pragati Mobile Mart",Dispatch Clerk,Pragati Mobile Mart,none,T001,P02,2026-10-14 10:35:00,2026-10-14 10:35:00
+POD-000655,SHP-000655,DOC-003492,2026-10-16 11:56:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-10-16 11:56:00,2026-10-16 11:56:00
+POD-000656,SHP-000656,DOC-003497,2026-10-19 14:00:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-10-19 14:00:00,2026-10-19 14:00:00
+POD-000657,SHP-000657,DOC-003502,2026-10-29 12:14:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-10-29 12:14:00,2026-10-29 12:14:00
+POD-000658,SHP-000658,DOC-003508,2026-10-15 12:51:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P02,2026-10-15 12:51:00,2026-10-15 12:51:00
+POD-000659,SHP-000659,DOC-003513,2026-10-15 13:41:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2026-10-15 13:41:00,2026-10-15 13:41:00
+POD-000660,SHP-000660,DOC-003518,2026-10-22 13:08:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P02,2026-10-22 13:08:00,2026-10-22 13:08:00
+POD-000661,SHP-000661,DOC-003523,2026-10-19 16:44:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P01,2026-10-19 16:44:00,2026-10-19 16:44:00
+POD-000662,SHP-000662,DOC-003528,2026-10-19 11:41:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P01,2026-10-19 11:41:00,2026-10-19 11:41:00
+POD-000663,SHP-000663,DOC-003534,2026-10-20 15:50:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P01,2026-10-20 15:50:00,2026-10-20 15:50:00
+POD-000664,SHP-000664,DOC-003540,2026-11-02 16:23:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-11-02 16:23:00,2026-11-02 16:23:00
+POD-000665,SHP-000665,DOC-003545,2026-10-29 12:53:00,"Purchase Officer, Vega E-Commerce Fulfilment",Purchase Officer,Vega E-Commerce Fulfilment,none,T001,P01,2026-10-29 12:53:00,2026-10-29 12:53:00
+POD-000666,SHP-000666,DOC-003551,2026-10-16 10:39:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-10-16 10:39:00,2026-10-16 10:39:00
+POD-000667,SHP-000667,DOC-003556,2026-10-22 17:45:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P01,2026-10-22 17:45:00,2026-10-22 17:45:00
+POD-000668,SHP-000668,DOC-003562,2026-11-07 16:07:00,"Dispatch Clerk, Vega E-Commerce Fulfilment",Dispatch Clerk,Vega E-Commerce Fulfilment,none,T001,P01,2026-11-07 16:07:00,2026-11-07 16:07:00
+POD-000669,SHP-000669,DOC-003567,2026-10-23 10:20:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-10-23 10:20:00,2026-10-23 10:20:00
+POD-000670,SHP-000670,DOC-003572,2026-10-20 14:45:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P02,2026-10-20 14:45:00,2026-10-20 14:45:00
+POD-000671,SHP-000671,DOC-003577,2026-10-20 12:32:00,"Dispatch Clerk, Western Edge Telecom",Dispatch Clerk,Western Edge Telecom,none,T001,P01,2026-10-20 12:32:00,2026-10-20 12:32:00
+POD-000672,SHP-000672,DOC-003582,2026-10-24 11:07:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P01,2026-10-24 11:07:00,2026-10-24 11:07:00
+POD-000673,SHP-000673,DOC-003587,2026-11-05 11:39:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P02,2026-11-05 11:39:00,2026-11-05 11:39:00
+POD-000674,SHP-000674,DOC-003592,2026-10-23 15:31:00,"Store Supervisor, Kanpur Cell Point",Store Supervisor,Kanpur Cell Point,none,T001,P01,2026-10-23 15:31:00,2026-10-23 15:31:00
+POD-000675,SHP-000675,DOC-003597,2026-10-23 17:27:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P01,2026-10-23 17:27:00,2026-10-23 17:27:00
+POD-000676,SHP-000676,DOC-003603,2026-10-24 12:48:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P01,2026-10-24 12:48:00,2026-10-24 12:48:00
+POD-000677,SHP-000677,DOC-003608,2026-10-21 16:54:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-10-21 16:54:00,2026-10-21 16:54:00
+POD-000678,SHP-000678,DOC-003613,2026-10-26 10:28:00,"Dispatch Clerk, Gateway Gadgets India",Dispatch Clerk,Gateway Gadgets India,none,T001,P01,2026-10-26 10:28:00,2026-10-26 10:28:00
+POD-000679,SHP-000679,DOC-003618,2026-11-10 14:50:00,"Purchase Officer, Metro Telecom Retail",Purchase Officer,Metro Telecom Retail,none,T001,P01,2026-11-10 14:50:00,2026-11-10 14:50:00
+POD-000680,SHP-000680,DOC-003624,2026-10-20 12:37:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P02,2026-10-20 12:37:00,2026-10-20 12:37:00
+POD-000681,SHP-000681,DOC-003629,2026-10-27 16:37:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P02,2026-10-27 16:37:00,2026-10-27 16:37:00
+POD-000682,SHP-000682,DOC-003635,2026-10-26 11:30:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P01,2026-10-26 11:30:00,2026-10-26 11:30:00
+POD-000683,SHP-000683,DOC-003640,2026-10-23 12:08:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-10-23 12:08:00,2026-10-23 12:08:00
+POD-000684,SHP-000684,DOC-003645,2026-10-20 13:19:00,"Receiving Manager, Lotus Mobility",Receiving Manager,Lotus Mobility,none,T001,P02,2026-10-20 13:19:00,2026-10-20 13:19:00
+POD-000685,SHP-000685,DOC-003650,2026-10-25 14:12:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-10-25 14:12:00,2026-10-25 14:12:00
+POD-000686,SHP-000686,DOC-003655,2026-11-02 17:38:00,"Dispatch Clerk, Metro Telecom Retail",Dispatch Clerk,Metro Telecom Retail,none,T001,P01,2026-11-02 17:38:00,2026-11-02 17:38:00
+POD-000687,SHP-000687,DOC-003660,2026-10-21 17:46:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-10-21 17:46:00,2026-10-21 17:46:00
+POD-000688,SHP-000688,DOC-003666,2026-10-23 17:07:00,"Receiving Manager, Northstar Electronics Wholesale",Receiving Manager,Northstar Electronics Wholesale,none,T001,P02,2026-10-23 17:07:00,2026-10-23 17:07:00
+POD-000689,SHP-000689,DOC-003671,2026-11-08 15:19:00,"Warehouse Lead, Indus Connect Retail",Warehouse Lead,Indus Connect Retail,none,T001,P02,2026-11-08 15:19:00,2026-11-08 15:19:00
+POD-000690,SHP-000690,DOC-003676,2026-10-29 15:06:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P02,2026-10-29 15:06:00,2026-10-29 15:06:00
+POD-000691,SHP-000691,DOC-003682,2026-10-22 17:45:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-10-22 17:45:00,2026-10-22 17:45:00
+POD-000692,SHP-000692,DOC-003687,2026-10-23 10:15:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P02,2026-10-23 10:15:00,2026-10-23 10:15:00
+POD-000693,SHP-000693,DOC-003693,2026-10-24 16:37:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-10-24 16:37:00,2026-10-24 16:37:00
+POD-000694,SHP-000694,DOC-003698,2026-10-31 10:23:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P02,2026-10-31 10:23:00,2026-10-31 10:23:00
+POD-000695,SHP-000695,DOC-003704,2026-10-28 11:13:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-10-28 11:13:00,2026-10-28 11:13:00
+POD-000696,SHP-000696,DOC-003710,2026-10-29 10:28:00,"Dispatch Clerk, Sunrise Mobile Chain",Dispatch Clerk,Sunrise Mobile Chain,none,T001,P02,2026-10-29 10:28:00,2026-10-29 10:28:00
+POD-000697,SHP-000697,DOC-003715,2026-10-24 15:42:00,"Dispatch Clerk, Southern Connect Mobiles",Dispatch Clerk,Southern Connect Mobiles,none,T001,P01,2026-10-24 15:42:00,2026-10-24 15:42:00
+POD-000698,SHP-000698,DOC-003720,2026-11-08 14:25:00,"Store Supervisor, Bharat Digital Traders",Store Supervisor,Bharat Digital Traders,none,T001,P01,2026-11-08 14:25:00,2026-11-08 14:25:00
+POD-000699,SHP-000699,DOC-003725,2026-10-25 15:23:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-10-25 15:23:00,2026-10-25 15:23:00
+POD-000700,SHP-000700,DOC-003731,2026-10-31 15:22:00,"Purchase Officer, Pinnacle Wireless",Purchase Officer,Pinnacle Wireless,none,T001,P02,2026-10-31 15:22:00,2026-10-31 15:22:00
+POD-000701,SHP-000701,DOC-003736,2026-11-01 11:30:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P02,2026-11-01 11:30:00,2026-11-01 11:30:00
+POD-000702,SHP-000702,DOC-003741,2026-10-30 14:10:00,"Store Supervisor, Capital Tech Wholesale",Store Supervisor,Capital Tech Wholesale,none,T001,P02,2026-10-30 14:10:00,2026-10-30 14:10:00
+POD-000703,SHP-000703,DOC-003746,2026-10-26 14:18:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2026-10-26 14:18:00,2026-10-26 14:18:00
+POD-000704,SHP-000704,DOC-003751,2026-11-07 14:11:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-11-07 14:11:00,2026-11-07 14:11:00
+POD-000705,SHP-000705,DOC-003756,2026-10-26 11:08:00,"Store Supervisor, Bharat Digital Traders",Store Supervisor,Bharat Digital Traders,none,T001,P01,2026-10-26 11:08:00,2026-10-26 11:08:00
+POD-000706,SHP-000706,DOC-003761,2026-10-30 10:44:00,"Purchase Officer, Metro Telecom Retail",Purchase Officer,Metro Telecom Retail,none,T001,P01,2026-10-30 10:44:00,2026-10-30 10:44:00
+POD-000707,SHP-000707,DOC-003766,2026-10-29 17:41:00,"Dispatch Clerk, Pragati Mobile Mart",Dispatch Clerk,Pragati Mobile Mart,none,T001,P02,2026-10-29 17:41:00,2026-10-29 17:41:00
+POD-000708,SHP-000708,DOC-003771,2026-10-25 10:02:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P01,2026-10-25 10:02:00,2026-10-25 10:02:00
+POD-000709,SHP-000709,DOC-003776,2026-10-29 17:36:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-10-29 17:36:00,2026-10-29 17:36:00
+POD-000710,SHP-000710,DOC-003781,2026-11-16 12:42:00,"Receiving Manager, Sunrise Mobile Chain",Receiving Manager,Sunrise Mobile Chain,none,T001,P02,2026-11-16 12:42:00,2026-11-16 12:42:00
+POD-000711,SHP-000711,DOC-003786,2026-10-31 17:26:00,"Receiving Manager, Gateway Gadgets India",Receiving Manager,Gateway Gadgets India,none,T001,P02,2026-10-31 17:26:00,2026-10-31 17:26:00
+POD-000712,SHP-000712,DOC-003792,2026-10-29 12:52:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-10-29 12:52:00,2026-10-29 12:52:00
+POD-000713,SHP-000713,DOC-003798,2026-11-08 13:30:00,"Store Supervisor, Kaveri Cellular Hub",Store Supervisor,Kaveri Cellular Hub,none,T001,P01,2026-11-08 13:30:00,2026-11-08 13:30:00
+POD-000714,SHP-000714,DOC-003803,2026-10-31 15:53:00,"Receiving Manager, Lotus Mobility",Receiving Manager,Lotus Mobility,none,T001,P02,2026-10-31 15:53:00,2026-10-31 15:53:00
+POD-000715,SHP-000715,DOC-003809,2026-11-02 16:28:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P02,2026-11-02 16:28:00,2026-11-02 16:28:00
+POD-000716,SHP-000716,DOC-003814,2026-11-05 13:53:00,"Dispatch Clerk, Capital Tech Wholesale",Dispatch Clerk,Capital Tech Wholesale,none,T001,P01,2026-11-05 13:53:00,2026-11-05 13:53:00
+POD-000717,SHP-000717,DOC-003819,2026-11-09 14:44:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-11-09 14:44:00,2026-11-09 14:44:00
+POD-000718,SHP-000718,DOC-003824,2026-10-30 11:39:00,"Purchase Officer, Lotus Mobility",Purchase Officer,Lotus Mobility,none,T001,P02,2026-10-30 11:39:00,2026-10-30 11:39:00
+POD-000719,SHP-000719,DOC-003829,2026-11-02 17:44:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-11-02 17:44:00,2026-11-02 17:44:00
+POD-000720,SHP-000720,DOC-003834,2026-11-06 12:42:00,"Dispatch Clerk, Orbit Retail Chain",Dispatch Clerk,Orbit Retail Chain,none,T001,P02,2026-11-06 12:42:00,2026-11-06 12:42:00
+POD-000721,SHP-000721,DOC-003839,2026-11-02 14:35:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-11-02 14:35:00,2026-11-02 14:35:00
+POD-000722,SHP-000722,DOC-003844,2026-11-12 17:35:00,"Dispatch Clerk, Northstar Electronics Wholesale",Dispatch Clerk,Northstar Electronics Wholesale,none,T001,P02,2026-11-12 17:35:00,2026-11-12 17:35:00
+POD-000723,SHP-000723,DOC-003850,2026-11-12 10:23:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-11-12 10:23:00,2026-11-12 10:23:00
+POD-000724,SHP-000724,DOC-003855,2026-11-02 15:31:00,"Receiving Manager, Gateway Gadgets India",Receiving Manager,Gateway Gadgets India,none,T001,P01,2026-11-02 15:31:00,2026-11-02 15:31:00
+POD-000725,SHP-000725,DOC-003861,2026-11-04 17:20:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P02,2026-11-04 17:20:00,2026-11-04 17:20:00
+POD-000726,SHP-000726,DOC-003866,2026-10-31 16:21:00,"Warehouse Lead, Southern Connect Mobiles",Warehouse Lead,Southern Connect Mobiles,none,T001,P01,2026-10-31 16:21:00,2026-10-31 16:21:00
+POD-000727,SHP-000727,DOC-003871,2026-11-02 14:01:00,"Purchase Officer, Southern Connect Mobiles",Purchase Officer,Southern Connect Mobiles,none,T001,P01,2026-11-02 14:01:00,2026-11-02 14:01:00
+POD-000728,SHP-000728,DOC-003876,2026-11-04 13:09:00,"Dispatch Clerk, Capital Tech Wholesale",Dispatch Clerk,Capital Tech Wholesale,none,T001,P02,2026-11-04 13:09:00,2026-11-04 13:09:00
+POD-000729,SHP-000729,DOC-003881,2026-11-04 11:19:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P02,2026-11-04 11:19:00,2026-11-04 11:19:00
+POD-000730,SHP-000730,DOC-003886,2026-11-03 11:26:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P02,2026-11-03 11:26:00,2026-11-03 11:26:00
+POD-000731,SHP-000731,DOC-003891,2026-11-03 17:38:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P02,2026-11-03 17:38:00,2026-11-03 17:38:00
+POD-000732,SHP-000732,DOC-003896,2026-11-02 13:49:00,"Dispatch Clerk, Deccan Handsets Co",Dispatch Clerk,Deccan Handsets Co,none,T001,P01,2026-11-02 13:49:00,2026-11-02 13:49:00
+POD-000733,SHP-000733,DOC-003902,2026-11-03 10:36:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P02,2026-11-03 10:36:00,2026-11-03 10:36:00
+POD-000734,SHP-000734,DOC-003907,2026-11-04 15:32:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-11-04 15:32:00,2026-11-04 15:32:00
+POD-000735,SHP-000735,DOC-003912,2026-11-02 12:52:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-11-02 12:52:00,2026-11-02 12:52:00
+POD-000736,SHP-000736,DOC-003918,2026-11-04 17:07:00,"Receiving Manager, Capital Tech Wholesale",Receiving Manager,Capital Tech Wholesale,none,T001,P02,2026-11-04 17:07:00,2026-11-04 17:07:00
+POD-000737,SHP-000737,DOC-003923,2026-11-12 14:36:00,"Purchase Officer, Kaveri Cellular Hub",Purchase Officer,Kaveri Cellular Hub,none,T001,P02,2026-11-12 14:36:00,2026-11-12 14:36:00
+POD-000738,SHP-000738,DOC-003929,2026-11-03 15:43:00,"Warehouse Lead, Madurai Mobile Mart",Warehouse Lead,Madurai Mobile Mart,none,T001,P01,2026-11-03 15:43:00,2026-11-03 15:43:00
+POD-000739,SHP-000739,DOC-003935,2026-11-15 10:07:00,"Purchase Officer, Sunrise Mobile Chain",Purchase Officer,Sunrise Mobile Chain,none,T001,P02,2026-11-15 10:07:00,2026-11-15 10:07:00
+POD-000740,SHP-000740,DOC-003940,2026-11-21 10:25:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-11-21 10:25:00,2026-11-21 10:25:00
+POD-000741,SHP-000741,DOC-003946,2026-11-05 17:53:00,"Store Supervisor, Sagar Mobiles Distribution",Store Supervisor,Sagar Mobiles Distribution,none,T001,P01,2026-11-05 17:53:00,2026-11-05 17:53:00
+POD-000742,SHP-000742,DOC-003951,2026-11-06 15:00:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P02,2026-11-06 15:00:00,2026-11-06 15:00:00
+POD-000743,SHP-000743,DOC-003956,2026-11-08 11:57:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P01,2026-11-08 11:57:00,2026-11-08 11:57:00
+POD-000744,SHP-000744,DOC-003961,2026-11-12 16:20:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-11-12 16:20:00,2026-11-12 16:20:00
+POD-000745,SHP-000745,DOC-003966,2026-11-25 16:06:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P02,2026-11-25 16:06:00,2026-11-25 16:06:00
+POD-000746,SHP-000746,DOC-003971,2026-11-07 12:48:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P01,2026-11-07 12:48:00,2026-11-07 12:48:00
+POD-000747,SHP-000747,DOC-003976,2026-11-06 12:15:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P01,2026-11-06 12:15:00,2026-11-06 12:15:00
+POD-000748,SHP-000748,DOC-003981,2026-11-06 13:25:00,"Purchase Officer, Deccan Handsets Co",Purchase Officer,Deccan Handsets Co,none,T001,P01,2026-11-06 13:25:00,2026-11-06 13:25:00
+POD-000749,SHP-000749,DOC-003987,2026-11-19 16:03:00,"Store Supervisor, Deccan Handsets Co",Store Supervisor,Deccan Handsets Co,none,T001,P01,2026-11-19 16:03:00,2026-11-19 16:03:00
+POD-000750,SHP-000750,DOC-003992,2026-11-07 13:14:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P02,2026-11-07 13:14:00,2026-11-07 13:14:00
+POD-000751,SHP-000751,DOC-003997,2026-11-11 16:37:00,"Dispatch Clerk, Bharat Digital Traders",Dispatch Clerk,Bharat Digital Traders,none,T001,P01,2026-11-11 16:37:00,2026-11-11 16:37:00
+POD-000752,SHP-000752,DOC-004003,2026-11-07 10:28:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-11-07 10:28:00,2026-11-07 10:28:00
+POD-000753,SHP-000753,DOC-004008,2026-11-08 13:28:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-11-08 13:28:00,2026-11-08 13:28:00
+POD-000754,SHP-000754,DOC-004013,2026-11-29 16:06:00,"Purchase Officer, Indus Connect Retail",Purchase Officer,Indus Connect Retail,none,T001,P02,2026-11-29 16:06:00,2026-11-29 16:06:00
+POD-000755,SHP-000755,DOC-004019,2026-11-10 12:23:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-11-10 12:23:00,2026-11-10 12:23:00
+POD-000756,SHP-000756,DOC-004024,2026-11-06 11:55:00,"Purchase Officer, Northstar Electronics Wholesale",Purchase Officer,Northstar Electronics Wholesale,none,T001,P02,2026-11-06 11:55:00,2026-11-06 11:55:00
+POD-000757,SHP-000757,DOC-004030,2026-11-12 11:49:00,"Purchase Officer, Coastal Communications",Purchase Officer,Coastal Communications,none,T001,P02,2026-11-12 11:49:00,2026-11-12 11:49:00
+POD-000758,SHP-000758,DOC-004036,2026-11-22 12:30:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-11-22 12:30:00,2026-11-22 12:30:00
+POD-000759,SHP-000759,DOC-004041,2026-11-10 12:44:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P02,2026-11-10 12:44:00,2026-11-10 12:44:00
+POD-000760,SHP-000760,DOC-004046,2026-11-09 14:18:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-11-09 14:18:00,2026-11-09 14:18:00
+POD-000761,SHP-000761,DOC-004051,2026-11-11 16:42:00,"Dispatch Clerk, Coastal Communications",Dispatch Clerk,Coastal Communications,none,T001,P02,2026-11-11 16:42:00,2026-11-11 16:42:00
+POD-000762,SHP-000762,DOC-004057,2026-11-15 12:29:00,"Warehouse Lead, Kaveri Cellular Hub",Warehouse Lead,Kaveri Cellular Hub,none,T001,P01,2026-11-15 12:29:00,2026-11-15 12:29:00
+POD-000763,SHP-000763,DOC-004062,2026-11-07 10:24:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-11-07 10:24:00,2026-11-07 10:24:00
+POD-000764,SHP-000764,DOC-004068,2026-11-17 12:12:00,"Dispatch Clerk, Eastern Link Distributors",Dispatch Clerk,Eastern Link Distributors,none,T001,P02,2026-11-17 12:12:00,2026-11-17 12:12:00
+POD-000765,SHP-000765,DOC-004074,2026-11-14 16:44:00,"Warehouse Lead, Indus Connect Retail",Warehouse Lead,Indus Connect Retail,none,T001,P02,2026-11-14 16:44:00,2026-11-14 16:44:00
+POD-000766,SHP-000766,DOC-004080,2026-11-09 11:47:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-11-09 11:47:00,2026-11-09 11:47:00
+POD-000767,SHP-000767,DOC-004086,2026-11-10 11:23:00,"Dispatch Clerk, Zenith Digital Stores",Dispatch Clerk,Zenith Digital Stores,none,T001,P01,2026-11-10 11:23:00,2026-11-10 11:23:00
+POD-000768,SHP-000768,DOC-004091,2026-11-09 17:25:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2026-11-09 17:25:00,2026-11-09 17:25:00
+POD-000769,SHP-000769,DOC-004097,2026-11-10 16:13:00,"Purchase Officer, Bharat Digital Traders",Purchase Officer,Bharat Digital Traders,none,T001,P01,2026-11-10 16:13:00,2026-11-10 16:13:00
+POD-000770,SHP-000770,DOC-004102,2026-11-11 10:28:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-11-11 10:28:00,2026-11-11 10:28:00
+POD-000771,SHP-000771,DOC-004107,2026-11-11 16:52:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P02,2026-11-11 16:52:00,2026-11-11 16:52:00
+POD-000772,SHP-000772,DOC-004112,2026-11-08 17:48:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-11-08 17:48:00,2026-11-08 17:48:00
+POD-000773,SHP-000773,DOC-004117,2026-11-10 11:00:00,"Dispatch Clerk, Capital Tech Wholesale",Dispatch Clerk,Capital Tech Wholesale,none,T001,P02,2026-11-10 11:00:00,2026-11-10 11:00:00
+POD-000774,SHP-000774,DOC-004122,2026-11-17 15:48:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P01,2026-11-17 15:48:00,2026-11-17 15:48:00
+POD-000775,SHP-000775,DOC-004127,2026-11-11 11:15:00,"Receiving Manager, Sagar Mobiles Distribution",Receiving Manager,Sagar Mobiles Distribution,none,T001,P01,2026-11-11 11:15:00,2026-11-11 11:15:00
+POD-000776,SHP-000776,DOC-004132,2026-11-14 17:00:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P01,2026-11-14 17:00:00,2026-11-14 17:00:00
+POD-000777,SHP-000777,DOC-004137,2026-11-20 10:10:00,"Receiving Manager, Pinnacle Wireless",Receiving Manager,Pinnacle Wireless,none,T001,P02,2026-11-20 10:10:00,2026-11-20 10:10:00
+POD-000778,SHP-000778,DOC-004142,2026-11-29 15:58:00,"Warehouse Lead, Zenith Digital Stores",Warehouse Lead,Zenith Digital Stores,none,T001,P01,2026-11-29 15:58:00,2026-11-29 15:58:00
+POD-000779,SHP-000779,DOC-004148,2026-11-12 15:45:00,"Store Supervisor, Northstar Electronics Wholesale",Store Supervisor,Northstar Electronics Wholesale,none,T001,P02,2026-11-12 15:45:00,2026-11-12 15:45:00
+POD-000780,SHP-000780,DOC-004153,2026-11-16 13:24:00,"Store Supervisor, Sunrise Mobile Chain",Store Supervisor,Sunrise Mobile Chain,none,T001,P02,2026-11-16 13:24:00,2026-11-16 13:24:00
+POD-000781,SHP-000781,DOC-004158,2026-11-11 17:09:00,"Receiving Manager, Bharat Digital Traders",Receiving Manager,Bharat Digital Traders,none,T001,P01,2026-11-11 17:09:00,2026-11-11 17:09:00
+POD-000782,SHP-000782,DOC-004163,2026-11-16 12:09:00,"Warehouse Lead, Western Edge Telecom",Warehouse Lead,Western Edge Telecom,none,T001,P01,2026-11-16 12:09:00,2026-11-16 12:09:00
+POD-000783,SHP-000783,DOC-004168,2026-11-16 17:12:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2026-11-16 17:12:00,2026-11-16 17:12:00
+POD-000784,SHP-000784,DOC-004173,2026-11-29 15:52:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-11-29 15:52:00,2026-11-29 15:52:00
+POD-000785,SHP-000785,DOC-004178,2026-11-19 16:40:00,"Purchase Officer, Eastern Link Distributors",Purchase Officer,Eastern Link Distributors,none,T001,P02,2026-11-19 16:40:00,2026-11-19 16:40:00
+POD-000786,SHP-000786,DOC-004184,2026-11-13 10:40:00,"Dispatch Clerk, Pinnacle Wireless",Dispatch Clerk,Pinnacle Wireless,none,T001,P02,2026-11-13 10:40:00,2026-11-13 10:40:00
+POD-000787,SHP-000787,DOC-004189,2026-11-18 17:12:00,"Store Supervisor, Pragati Mobile Mart",Store Supervisor,Pragati Mobile Mart,none,T001,P02,2026-11-18 17:12:00,2026-11-18 17:12:00
+POD-000788,SHP-000788,DOC-004194,2026-11-19 12:54:00,"Store Supervisor, Gateway Gadgets India",Store Supervisor,Gateway Gadgets India,none,T001,P01,2026-11-19 12:54:00,2026-11-19 12:54:00
+POD-000789,SHP-000789,DOC-004199,2026-11-18 16:57:00,"Dispatch Clerk, Madurai Mobile Mart",Dispatch Clerk,Madurai Mobile Mart,none,T001,P02,2026-11-18 16:57:00,2026-11-18 16:57:00
+POD-000790,SHP-000790,DOC-004204,2026-11-17 11:48:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P01,2026-11-17 11:48:00,2026-11-17 11:48:00
+POD-000791,SHP-000791,DOC-004210,2026-11-14 14:37:00,"Store Supervisor, Pinnacle Wireless",Store Supervisor,Pinnacle Wireless,none,T001,P02,2026-11-14 14:37:00,2026-11-14 14:37:00
+POD-000792,SHP-000792,DOC-004215,2026-11-28 17:53:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-11-28 17:53:00,2026-11-28 17:53:00
+POD-000793,SHP-000793,DOC-004221,2026-11-18 12:31:00,"Purchase Officer, Sagar Mobiles Distribution",Purchase Officer,Sagar Mobiles Distribution,none,T001,P01,2026-11-18 12:31:00,2026-11-18 12:31:00
+POD-000794,SHP-000794,DOC-004226,2026-11-20 10:55:00,"Purchase Officer, Gateway Gadgets India",Purchase Officer,Gateway Gadgets India,none,T001,P01,2026-11-20 10:55:00,2026-11-20 10:55:00
+POD-000795,SHP-000795,DOC-004231,2026-11-20 11:16:00,"Warehouse Lead, Madurai Mobile Mart",Warehouse Lead,Madurai Mobile Mart,none,T001,P01,2026-11-20 11:16:00,2026-11-20 11:16:00
+POD-000796,SHP-000796,DOC-004236,2026-11-22 11:38:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-11-22 11:38:00,2026-11-22 11:38:00
+POD-000797,SHP-000797,DOC-004242,2026-11-29 10:17:00,"Purchase Officer, Western Edge Telecom",Purchase Officer,Western Edge Telecom,none,T001,P02,2026-11-29 10:17:00,2026-11-29 10:17:00
+POD-000798,SHP-000798,DOC-004247,2026-11-21 13:16:00,"Dispatch Clerk, Sagar Mobiles Distribution",Dispatch Clerk,Sagar Mobiles Distribution,none,T001,P01,2026-11-21 13:16:00,2026-11-21 13:16:00
+POD-000799,SHP-000799,DOC-004252,2026-11-22 16:32:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-11-22 16:32:00,2026-11-22 16:32:00
+POD-000800,SHP-000800,DOC-004257,2026-11-22 11:39:00,"Receiving Manager, Indus Connect Retail",Receiving Manager,Indus Connect Retail,none,T001,P02,2026-11-22 11:39:00,2026-11-22 11:39:00
+POD-000801,SHP-000801,DOC-004262,2026-11-23 17:10:00,"Receiving Manager, Kanpur Cell Point",Receiving Manager,Kanpur Cell Point,none,T001,P01,2026-11-23 17:10:00,2026-11-23 17:10:00
+POD-000802,SHP-000802,DOC-004268,2026-11-20 13:38:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-11-20 13:38:00,2026-11-20 13:38:00
+POD-000803,SHP-000803,DOC-004274,2026-11-20 16:12:00,"Warehouse Lead, Pragati Mobile Mart",Warehouse Lead,Pragati Mobile Mart,none,T001,P02,2026-11-20 16:12:00,2026-11-20 16:12:00
+POD-000804,SHP-000804,DOC-004279,2026-11-22 16:45:00,"Purchase Officer, Kanpur Cell Point",Purchase Officer,Kanpur Cell Point,none,T001,P02,2026-11-22 16:45:00,2026-11-22 16:45:00
+POD-000805,SHP-000805,DOC-004285,2026-11-22 11:23:00,"Dispatch Clerk, Kanpur Cell Point",Dispatch Clerk,Kanpur Cell Point,none,T001,P02,2026-11-22 11:23:00,2026-11-22 11:23:00
+POD-000806,SHP-000806,DOC-004291,2026-11-21 15:34:00,"Receiving Manager, Vega E-Commerce Fulfilment",Receiving Manager,Vega E-Commerce Fulfilment,none,T001,P01,2026-11-21 15:34:00,2026-11-21 15:34:00
+POD-000807,SHP-000807,DOC-004296,2026-11-20 17:42:00,"Warehouse Lead, Bharat Digital Traders",Warehouse Lead,Bharat Digital Traders,none,T001,P01,2026-11-20 17:42:00,2026-11-20 17:42:00
+POD-000808,SHP-000808,DOC-004303,2026-11-20 11:02:00,"Store Supervisor, Kaveri Cellular Hub",Store Supervisor,Kaveri Cellular Hub,none,T001,P01,2026-11-20 11:02:00,2026-11-20 11:02:00
+POD-000809,SHP-000809,DOC-004309,2026-11-24 12:08:00,"Dispatch Clerk, Lotus Mobility",Dispatch Clerk,Lotus Mobility,none,T001,P02,2026-11-24 12:08:00,2026-11-24 12:08:00
+POD-000810,SHP-000810,DOC-004314,2026-11-23 11:35:00,"Warehouse Lead, Capital Tech Wholesale",Warehouse Lead,Capital Tech Wholesale,none,T001,P02,2026-11-23 11:35:00,2026-11-23 11:35:00
+POD-000811,SHP-000811,DOC-004319,2026-11-21 16:50:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-11-21 16:50:00,2026-11-21 16:50:00
+POD-000812,SHP-000812,DOC-004326,2026-11-24 10:50:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2026-11-24 10:50:00,2026-11-24 10:50:00
+POD-000813,SHP-000813,DOC-004332,2026-11-25 11:40:00,"Warehouse Lead, Northstar Electronics Wholesale",Warehouse Lead,Northstar Electronics Wholesale,none,T001,P02,2026-11-25 11:40:00,2026-11-25 11:40:00
+POD-000814,SHP-000814,DOC-004338,2026-11-27 14:37:00,"Receiving Manager, Sunrise Mobile Chain",Receiving Manager,Sunrise Mobile Chain,none,T001,P02,2026-11-27 14:37:00,2026-11-27 14:37:00
+POD-000815,SHP-000815,DOC-004343,2026-11-29 12:17:00,"Receiving Manager, Eastern Link Distributors",Receiving Manager,Eastern Link Distributors,none,T001,P02,2026-11-29 12:17:00,2026-11-29 12:17:00
+POD-000816,SHP-000816,DOC-004348,2026-11-23 14:03:00,"Warehouse Lead, Metro Telecom Retail",Warehouse Lead,Metro Telecom Retail,none,T001,P01,2026-11-23 14:03:00,2026-11-23 14:03:00
+POD-000817,SHP-000817,DOC-004355,2026-11-25 14:03:00,"Receiving Manager, Deccan Handsets Co",Receiving Manager,Deccan Handsets Co,none,T001,P01,2026-11-25 14:03:00,2026-11-25 14:03:00
+POD-000818,SHP-000818,DOC-004360,2026-11-27 10:17:00,"Warehouse Lead, Eastern Link Distributors",Warehouse Lead,Eastern Link Distributors,none,T001,P02,2026-11-27 10:17:00,2026-11-27 10:17:00
+POD-000819,SHP-000819,DOC-004366,2026-11-26 15:13:00,"Purchase Officer, Gateway Gadgets India",Purchase Officer,Gateway Gadgets India,none,T001,P01,2026-11-26 15:13:00,2026-11-26 15:13:00
+POD-000820,SHP-000821,DOC-004375,2026-11-28 11:12:00,"Warehouse Lead, Indus Connect Retail",Warehouse Lead,Indus Connect Retail,none,T001,P01,2026-11-28 11:12:00,2026-11-28 11:12:00
+POD-000821,SHP-000822,DOC-004380,2026-11-24 10:05:00,"Store Supervisor, Vega E-Commerce Fulfilment",Store Supervisor,Vega E-Commerce Fulfilment,none,T001,P01,2026-11-24 10:05:00,2026-11-24 10:05:00
+POD-000822,SHP-000823,DOC-004385,2026-11-28 10:35:00,"Store Supervisor, Eastern Link Distributors",Store Supervisor,Eastern Link Distributors,none,T001,P02,2026-11-28 10:35:00,2026-11-28 10:35:00
+POD-000823,SHP-000825,DOC-004395,2026-11-28 17:02:00,"Warehouse Lead, Pinnacle Wireless",Warehouse Lead,Pinnacle Wireless,none,T001,P01,2026-11-28 17:02:00,2026-11-28 17:02:00
+POD-000824,SHP-000826,DOC-004400,2026-11-27 13:03:00,"Store Supervisor, Lotus Mobility",Store Supervisor,Lotus Mobility,none,T001,P01,2026-11-27 13:03:00,2026-11-27 13:03:00
+POD-000825,SHP-000827,DOC-004407,2026-11-26 10:32:00,"Purchase Officer, Capital Tech Wholesale",Purchase Officer,Capital Tech Wholesale,none,T001,P02,2026-11-26 10:32:00,2026-11-26 10:32:00
+POD-000826,SHP-000828,DOC-004412,2026-11-25 12:33:00,"Receiving Manager, Southern Connect Mobiles",Receiving Manager,Southern Connect Mobiles,none,T001,P01,2026-11-25 12:33:00,2026-11-25 12:33:00
+POD-000827,SHP-000829,DOC-004418,2026-11-27 15:21:00,"Receiving Manager, Pragati Mobile Mart",Receiving Manager,Pragati Mobile Mart,none,T001,P02,2026-11-27 15:21:00,2026-11-27 15:21:00
+POD-000828,SHP-000830,DOC-004425,2026-11-28 16:58:00,"Receiving Manager, Zenith Digital Stores",Receiving Manager,Zenith Digital Stores,none,T001,P01,2026-11-28 16:58:00,2026-11-28 16:58:00
+POD-000829,SHP-000831,DOC-004431,2026-11-29 11:10:00,"Receiving Manager, Metro Telecom Retail",Receiving Manager,Metro Telecom Retail,none,T001,P01,2026-11-29 11:10:00,2026-11-29 11:10:00
+POD-000830,SHP-000832,DOC-004436,2026-11-27 16:14:00,"Warehouse Lead, Zenith Digital Stores",Warehouse Lead,Zenith Digital Stores,none,T001,P01,2026-11-27 16:14:00,2026-11-27 16:14:00
+POD-000831,SHP-000833,DOC-004441,2026-11-28 14:48:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P02,2026-11-28 14:48:00,2026-11-28 14:48:00
+POD-000832,SHP-000834,DOC-004447,2026-11-27 14:52:00,"Receiving Manager, Western Edge Telecom",Receiving Manager,Western Edge Telecom,none,T001,P01,2026-11-27 14:52:00,2026-11-27 14:52:00
+POD-000833,SHP-000836,DOC-004457,2026-11-27 11:41:00,"Receiving Manager, Kaveri Cellular Hub",Receiving Manager,Kaveri Cellular Hub,none,T001,P01,2026-11-27 11:41:00,2026-11-27 11:41:00
+POD-000834,SHP-000837,DOC-004463,2026-11-28 16:00:00,"Warehouse Lead, Lotus Mobility",Warehouse Lead,Lotus Mobility,none,T001,P02,2026-11-28 16:00:00,2026-11-28 16:00:00
+POD-000835,SHP-000838,DOC-004468,2026-11-29 17:47:00,"Warehouse Lead, Vega E-Commerce Fulfilment",Warehouse Lead,Vega E-Commerce Fulfilment,none,T001,P02,2026-11-29 17:47:00,2026-11-29 17:47:00
+POD-000836,SHP-000839,DOC-004475,2026-11-28 17:50:00,"Store Supervisor, Southern Connect Mobiles",Store Supervisor,Southern Connect Mobiles,none,T001,P01,2026-11-28 17:50:00,2026-11-28 17:50:00
+POD-000837,SHP-000840,DOC-004481,2026-11-29 12:53:00,"Warehouse Lead, Sagar Mobiles Distribution",Warehouse Lead,Sagar Mobiles Distribution,none,T001,P01,2026-11-29 12:53:00,2026-11-29 12:53:00

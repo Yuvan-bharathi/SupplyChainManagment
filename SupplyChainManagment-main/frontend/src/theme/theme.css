@@ -1,0 +1,136 @@
+/* Authoritative Light Theme Tokens — Source: Frontend_Theme/theme.css (Theme Spec v1.1) */
+:root {
+  color-scheme: light;
+
+  --brand-purple: #6f3dba;
+  --brand-purple-hover: #5e31a3;
+  --brand-blue: #4d8eeb;
+  --brand-orange: #f58a3a;
+  --brand-navy: #1f2f59;
+  --brand-white: #ffffff;
+  --brand-bg: #fcfcfe;
+  --brand-blue-soft: #eaf4ff;
+  --brand-purple-soft: #f3eeff;
+  --brand-peach-soft: #fff2eb;
+  --brand-orange-soft: #fff2eb;
+  --sky: #7fb0f2;
+  --cyan: #31b7c3;
+
+  --text-primary: #1f2f59;
+  --text-secondary: #54627e;
+  --text-muted: #64748b;
+  --on-accent: #ffffff;
+  --muted-ink: #64748b;
+
+  --page-bg: #f5f7fa;
+  --surface-rgb: 255, 255, 255;
+  --surface-hi: #ffffff;
+  --white: #ffffff;
+  --kg-bg-2: #f8fafd;
+  --kg-bg-3: #f3f6fb;
+  --light: #f4f7fc;
+  --muted-fill: #eef1f6;
+  --node-glass: rgba(255, 255, 255, 0.94);
+  --shadow-rgb: 31, 47, 89;
+  --line-rgb: 31, 47, 89;
+  --paper-rgb: 252, 252, 254;
+
+  --depth-0: #e45c72;
+  --depth-1: #6f3dba;
+  --depth-2: #4d8eeb;
+  --depth-3: #f58a3a;
+  --depth-4: #31b7c3;
+  --depth-5: #b88943;
+  --depth-6: #8a63d2;
+  --depth-7: #3e7bc4;
+
+  --bx-wash-1: #e2eeff;
+  --bx-wash-2: #ece3ff;
+  --bx-wash-3: #ffe9d9;
+  --bx-wash-4: #ffe1ec;
+  --bx-wash-5: #e4d7ff;
+  --bx-wash-6: #d8e8ff;
+  --ghost-ink: rgba(103, 104, 106, 0.14);
+  --signal-flash: #ffffff;
+
+  --chart-c1: #4D8EEB;
+  --chart-c2: #D9701F;
+  --chart-c3: #6F3DBA;
+  --chart-c4: #0E9C86;
+  --chart-o1: #8FB8F2;
+  --chart-o2: #5F97E4;
+  --chart-o3: #3670BB;
+  --chart-o4: #17477F;
+  --chart-axis: #7c839b;
+  --chart-label: #2c2c2c;
+  --chart-surface: #ffffff;
+
+  /* Sidebar / Drawer light purple surface tokens */
+  --dr-bg: #f3eeff;
+  --dr-surface: #f7f4ff;
+  --dr-card: rgba(255, 255, 255, 0.85);
+  --dr-ink: #172554;
+  --dr-ink-2: #54627e;
+  --dr-ink-3: #64748b;
+  --dr-purple: #6d3ccb;
+  --dr-purple-soft: #a78bfa;
+  --dr-blue: #4f8ef7;
+  --dr-border: #e0d8f5;
+  --dr-active: #ebe3ff;
+  --dr-hover: #eae2ff;
+
+  /* Semantic Light Status Tokens */
+  --status-success: #0f766e;
+  --status-success-soft: #ecfdf5;
+  --status-danger: #be123c;
+  --status-danger-soft: #fff1f2;
+  --status-warning: #b45309;
+  --status-warning-soft: #fffbeb;
+  --status-neutral: #475569;
+  --status-neutral-soft: #f1f5f9;
+
+  --border-line: rgba(31, 47, 89, 0.12);
+  --surface: #ffffff;
+}
+
+body {
+  font-family: 'Montserrat', sans-serif;
+  background-color: var(--page-bg);
+  color: var(--text-primary);
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Enforce pointer cursor across all interactive buttons and controls */
+button:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+a[href],
+select:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled {
+  cursor: not-allowed;
+}
+
+/* Independent subtle scrollbars for sidebar & workspace panes */
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(111, 61, 186, 0.22);
+  border-radius: 9999px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(111, 61, 186, 0.4);
+}

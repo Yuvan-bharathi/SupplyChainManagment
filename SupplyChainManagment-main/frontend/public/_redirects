@@ -1,0 +1,3 @@
+# AWS Amplify and Single Page App (SPA) redirect configuration
+# Rewrites all requests to /index.html with HTTP 200 to enable client-side deep linking and refresh
+/*    /index.html   200

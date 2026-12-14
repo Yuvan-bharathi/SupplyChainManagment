@@ -1,0 +1,17 @@
+# Lint config for the agent platform. CI lints the paths listed in .github/workflows/ci.yml;
+# legacy modules are brought under the gate incrementally as they are touched.
+line-length = 160
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = [
+    "S101",  # assert in tests
+    "S608",  # SQL built only from whitelisted identifiers; values are always bound parameters
+    "S311",  # non-crypto random is fine for jitter
+    "B008",  # FastAPI Depends()/Query() in defaults is the framework idiom
+    "UP046", "UP047",  # keep TypeVar generics readable for contributors on older tooling
+]
+
+[lint.per-file-ignores]
+"tests/**" = ["S105", "S106"]

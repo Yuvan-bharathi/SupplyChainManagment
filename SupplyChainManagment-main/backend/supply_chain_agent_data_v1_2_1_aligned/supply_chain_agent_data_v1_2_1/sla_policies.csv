@@ -1,0 +1,7 @@
+sla_policy_id,task_type,owner_role,target_hours,warning_hours,escalation_role,calendar_id,status,tenant_id,plant_id,created_at,updated_at
+SLA-001,purchase_order,buyer,24,16,procurement_manager,CAL-STD,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SLA-002,award_decision,buyer,24,16,procurement_manager,CAL-STD,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SLA-003,order_promise,order_desk_executive,24,16,sales_manager,CAL-STD,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SLA-004,shipment_booking,logistics_lead,24,16,plant_head,CAL-STD,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SLA-005,credit_hold,finance_controller,24,16,plant_head,CAL-STD,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SLA-006,discount_exception,sales_manager,24,16,plant_head,CAL-STD,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

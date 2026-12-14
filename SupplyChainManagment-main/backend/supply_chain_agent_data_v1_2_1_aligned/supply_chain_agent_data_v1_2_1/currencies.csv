@@ -1,0 +1,5 @@
+currency_code,name,rate_to_inr,tenant_id,plant_id,created_at,updated_at
+INR,Indian Rupee,1.0,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+USD,US Dollar,84.6,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+EUR,Euro,91.4,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CNY,Chinese Yuan,11.7,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

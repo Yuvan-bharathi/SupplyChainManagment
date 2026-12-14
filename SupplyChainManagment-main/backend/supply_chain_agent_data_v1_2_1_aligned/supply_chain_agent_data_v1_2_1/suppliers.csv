@@ -1,0 +1,19 @@
+supplier_id,name,email,gstin,country,risk_tier,tenant_id,plant_id,created_at,updated_at
+SUP-0001,Shenzhen Luxin Electronics Co,sales@shenzhenluxine.example,,CN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0002,Hanguang Display Tech,sales@hanguangdispla.example,,CN,B,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0003,Taipei Microsystems,sales@taipeimicrosys.example,,TW,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0004,Seoul PowerCell,sales@seoulpowercell.example,,KR,B,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0005,Hanoi Precision Parts,sales@hanoiprecision.example,,VN,C,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0006,Pune Precision Components Pvt Ltd,sales@puneprecisionc.example,24SWDRV2097X1ZP,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0007,Chennai Circuits Pvt Ltd,sales@chennaicircuit.example,07QGPYV1582B1ZF,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0008,Bengaluru Sensors & Optics,sales@bengalurusenso.example,27GAWXS8464N1ZT,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0009,Noida Packaging Solutions,sales@noidapackaging.example,09JKXOR7438S1Z0,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0010,Gujarat Polymer & Adhesives,sales@gujaratpolymer.example,07IUOIM3531T1ZM,IN,B,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0011,Coimbatore Fasteners Ltd,sales@coimbatorefast.example,33ITIHP8702G1ZV,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0012,Hosur Aluminium Works,sales@hosuraluminium.example,29INLAE0514S1ZQ,IN,B,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0013,Delhi Power Accessories,sales@delhipoweracce.example,09GVKGK0253J1ZZ,IN,B,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0014,Guangzhou Glassworks Ltd,sales@guangzhouglass.example,,CN,B,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0015,Dongguan Acoustic Co,sales@dongguanacoust.example,,CN,C,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0016,Vizag Print & Pack,sales@vizagprintpack.example,24EIKUY2728G1ZJ,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0017,Mumbai Chemicals & Solder,sales@mumbaichemical.example,27VDVJQ6380Z1ZI,IN,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+SUP-0018,Penang Semiconductors Sdn Bhd,sales@penangsemicond.example,,MY,A,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

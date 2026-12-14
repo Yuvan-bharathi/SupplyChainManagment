@@ -1,0 +1,2 @@
+calendar_id,name,working_days,work_start,work_end,timezone,holiday_source,status,tenant_id,plant_id,created_at,updated_at
+CAL-STD,Standard plant calendar,Mon-Sat,09:00,18:00,Asia/Kolkata,to be confirmed by plant HR,proposed_default_pending_owner_confirmation,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

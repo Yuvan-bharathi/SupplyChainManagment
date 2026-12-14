@@ -1,0 +1,35 @@
+Validation of supply_chain_agent_data v1.2.1 alignment — regenerated after v1.2.1a date-semantics check
+
+PASS  Every PO has an L1 Buyer approval  1084/1084
+PASS  Buyer approval decided before PO created  violations 0
+PASS  Approval levels run in order (each level requested after the previous decision)  violations 0
+PASS  Requested before response on every decided approval  1 still pending
+PASS  PO approval_id points to a human approval  
+PASS  Every award has a Buyer approval  
+PASS  No award decided by an agent  {'buyer': 248, 'procurement_manager': 14}
+PASS  Award decided before the PO approval starts  violations 0
+PASS  Every order has an order-desk commitment approval  
+PASS  No promise reply before its approvals  violations 0
+PASS  Confirmation after promise reply  
+PASS  Every truck booking has a Logistics Lead approval  
+PASS  Booking approval before booking  
+PASS  Booking approval requested after production started  violations 0
+PASS  Only informational messages are automatic  {'dispatch_notice': 849, 'delivery_confirmation': 837, 'rfq_invite': 582, 'delay_notice': 183}
+PASS  Order status history is time-ordered  
+PASS  No event after the 30 Nov 17:30 cut-off  0 rows
+PASS  Status buckets never exceed on-hand  violations 0
+PASS  reserved equals soft reservations  
+PASS  safety_stock only in material_policies  
+PASS  Stock still reconciles to movements  
+PASS  New links resolve (20 foreign keys + every run_id)  orphans 0, run_id orphans 0
+PASS  Customer requested date and company promise date semantics  valid requested dates 901/901, valid promised dates 901/901
+
+ 23 of 23 passed
+
+Original 56 foreign-key checks re-run on the aligned data: 0 orphans in all 56.
+
+DATE-SEMANTICS REVIEW
+---------------------
+requested_date is the customer-requested delivery date. promised_date is the company-committed delivery date after resource/capacity checks and buffer assessment. An earlier company promise is valid and is not flagged solely because it precedes requested_date. The validator now checks that both date columns are present and parseable; it does not impose promised_date >= requested_date.
+
+The dataset values are unchanged. The dataset contains one promised_date, not a delivery-window start/end pair. No artificial range values were created.

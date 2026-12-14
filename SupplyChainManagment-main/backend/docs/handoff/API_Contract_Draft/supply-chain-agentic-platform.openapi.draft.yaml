@@ -1,0 +1,2664 @@
+openapi: 3.1.0
+info:
+  title: Supply Chain Agentic Platform API
+  version: 0.1.0-draft
+  description: DRAFT / NOT APPROVED. Generated from candidate endpoint inventory in Supply_Chain_MVP_Scope_and_API_Contract_Specification_v1_1_1_final.docx.
+    This file is a frontend integration planning artifact, not an approved backend contract. Endpoint DTOs, response
+    shapes, error envelope, authentication scheme, pagination, concurrency, idempotency and authoritative writers
+    require owner confirmation.
+servers:
+- url: /api/v1
+  description: Relative candidate base path; confirm deployment base URL and versioning with backend.
+tags:
+- name: Identity & shell
+- name: Orders
+- name: Inventory
+- name: Procurement
+- name: Approvals & exceptions
+- name: Logistics & inbound
+- name: Supplier & production
+- name: Administration & operations
+paths:
+  /me:
+    get:
+      tags:
+      - Identity & shell
+      summary: Read authenticated identity, effective grants and scopes
+      operationId: get_me
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `auth user`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: auth user
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /me/preferences:
+    get:
+      tags:
+      - Identity & shell
+      summary: Read current user's preferences
+      operationId: get_me_preferences
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `self`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: self
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      tags:
+      - Identity & shell
+      summary: Update current user's preferences
+      operationId: patch_me_preferences
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `self`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: self
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreferenceUpdate'
+  /workspaces:
+    get:
+      tags:
+      - Identity & shell
+      summary: List workspaces authorized for the current user
+      operationId: get_workspaces
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `auth user`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: auth user
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /dashboard:
+    get:
+      tags:
+      - Identity & shell
+      summary: Read permission-scoped dashboard widgets
+      operationId: get_dashboard
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `auth user`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: auth user
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /me/notifications:
+    get:
+      tags:
+      - Identity & shell
+      summary: Read current user's own notification inbox and unread count
+      operationId: get_me_notifications
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `notification.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: notification.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /orders:
+    get:
+      tags:
+      - Orders
+      summary: List orders
+      operationId: get_orders
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Orders
+      summary: Create a validated draft order
+      operationId: post_orders
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.create`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.create
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+  /orders/{order_id}:
+    get:
+      tags:
+      - Orders
+      summary: Read order detail, gates and evidence
+      operationId: get_orders_order_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /orders/{order_id}/workflow:
+    get:
+      tags:
+      - Orders
+      summary: Read durable workflow stage timeline
+      operationId: get_orders_order_id_workflow
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /orders/{order_id}/feasibility:
+    get:
+      tags:
+      - Orders
+      summary: Read Finance and Inventory parallel gate results
+      operationId: get_orders_order_id_feasibility
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /orders/{order_id}/validate:
+    post:
+      tags:
+      - Orders
+      summary: Revalidate a changed draft
+      operationId: post_orders_order_id_validate
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.validate`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.validate
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderValidate'
+  /orders/{order_id}/commitment-requests:
+    post:
+      tags:
+      - Orders
+      summary: Request human commitment approval
+      operationId: post_orders_order_id_commitment_requests
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.commit`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.commit
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommitmentRequest'
+  /orders/{order_id}/commitment:
+    get:
+      tags:
+      - Orders
+      summary: Read commitment and acceptance history
+      operationId: get_orders_order_id_commitment
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /orders/{order_id}/fulfilment:
+    get:
+      tags:
+      - Orders
+      summary: Read full/partial fulfilment plans and consent
+      operationId: get_orders_order_id_fulfilment
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /orders/{order_id}/fulfilment-proposals:
+    post:
+      tags:
+      - Orders
+      summary: Create a full/partial fulfilment proposal; approval may be required
+      operationId: post_orders_order_id_fulfilment_proposals
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.fulfilment.propose`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.fulfilment.propose
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FulfilmentProposal'
+  /orders/{order_id}/fulfilment-proposals/{proposal_id}/customer-acceptance:
+    post:
+      tags:
+      - Orders
+      summary: Record explicit customer acceptance evidence
+      operationId: post_orders_order_id_fulfilment_proposals_proposal_id_customer_acceptance
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `order.fulfilment.acceptance.record`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: order.fulfilment.acceptance.record
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: proposal_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerAcceptance'
+  /inventory/summary:
+    get:
+      tags:
+      - Inventory
+      summary: Read stock states and shortage KPIs
+      operationId: get_inventory_summary
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /inventory/materials/{material_id}:
+    get:
+      tags:
+      - Inventory
+      summary: Read material sellable and projected availability
+      operationId: get_inventory_materials_material_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: material_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /inventory/shortages:
+    get:
+      tags:
+      - Inventory
+      summary: Read shortages and production impact
+      operationId: get_inventory_shortages
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /inventory/ledger:
+    get:
+      tags:
+      - Inventory
+      summary: Read scoped inventory movements
+      operationId: get_inventory_ledger
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.ledger.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.ledger.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /inventory/transfers:
+    get:
+      tags:
+      - Inventory
+      summary: List transfer proposals
+      operationId: get_inventory_transfers
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Inventory
+      summary: Create a transfer proposal
+      operationId: post_inventory_transfers
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.transfer.propose`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.transfer.propose
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferProposal'
+  /inventory/transfers/{transfer_id}:
+    get:
+      tags:
+      - Inventory
+      summary: Read transfer proposal, approval and ERP execution status
+      operationId: get_inventory_transfers_transfer_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /inventory/transfers/{transfer_id}/request-execution:
+    post:
+      tags:
+      - Inventory
+      summary: Request controlled ERP/WMS transfer execution
+      operationId: post_inventory_transfers_transfer_id_request_execution
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inventory.transfer.execution.request`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inventory.transfer.execution.request
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: transfer_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferExecutionRequest'
+  /procurement/rfqs:
+    get:
+      tags:
+      - Procurement
+      summary: List RFQs
+      operationId: get_procurement_rfqs
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `rfq.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: rfq.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Procurement
+      summary: Create RFQ
+      operationId: post_procurement_rfqs
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `rfq.create`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: rfq.create
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RfqCreate'
+  /procurement/rfqs/{rfq_id}:
+    get:
+      tags:
+      - Procurement
+      summary: Read RFQ responses and evidence
+      operationId: get_procurement_rfqs_rfq_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `rfq.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: rfq.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: rfq_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /procurement/rfqs/{rfq_id}/comparison:
+    get:
+      tags:
+      - Procurement
+      summary: Read quote comparison
+      operationId: get_procurement_rfqs_rfq_id_comparison
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `quotation.compare`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: quotation.compare
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: rfq_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /procurement/rfqs/{rfq_id}/award-recommendations:
+    post:
+      tags:
+      - Procurement
+      summary: Recommend an exact-BOM supplier
+      operationId: post_procurement_rfqs_rfq_id_award_recommendations
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `supplier.award.recommend`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: supplier.award.recommend
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: rfq_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AwardRecommendation'
+  /procurement/awards:
+    get:
+      tags:
+      - Procurement
+      summary: Read award recommendations, status and approval evidence
+      operationId: get_procurement_awards
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `supplier.award.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: supplier.award.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /procurement/purchase-orders:
+    get:
+      tags:
+      - Procurement
+      summary: Read draft POs and ERP issue status
+      operationId: get_procurement_purchase_orders
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `purchase_order.draft.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: purchase_order.draft.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /procurement/purchase-orders/{po_id}:
+    get:
+      tags:
+      - Procurement
+      summary: Read draft PO detail
+      operationId: get_procurement_purchase_orders_po_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `purchase_order.draft.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: purchase_order.draft.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: po_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /procurement/purchase-orders/{po_id}/erp-handoff:
+    post:
+      tags:
+      - Procurement
+      summary: Request controlled ERP handoff after approvals
+      operationId: post_procurement_purchase_orders_po_id_erp_handoff
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `purchase_order.send_to_erp`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: purchase_order.send_to_erp
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: po_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ErpHandoffRequest'
+  /procurement/rfqs/{rfq_id}/issue-requests:
+    post:
+      tags:
+      - Procurement
+      summary: Request RFQ issue/distribution
+      operationId: post_procurement_rfqs_rfq_id_issue_requests
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `rfq.issue.request`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: rfq.issue.request
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: rfq_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RfqIssueRequest'
+  /approvals/assigned:
+    get:
+      tags:
+      - Approvals & exceptions
+      summary: Read current user's actionable approval tasks
+      operationId: get_approvals_assigned
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.assigned.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.assigned.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /approvals/department:
+    get:
+      tags:
+      - Approvals & exceptions
+      summary: Read authorized department approval queue
+      operationId: get_approvals_department
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.department.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.department.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /approvals/{approval_id}:
+    get:
+      tags:
+      - Approvals & exceptions
+      summary: Read approval evidence and ordered DoA stages; ABAC-scoped
+      operationId: get_approvals_approval_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /approvals/{approval_id}/decisions:
+    post:
+      tags:
+      - Approvals & exceptions
+      summary: Record approve, reject or request-info decision; idempotent
+      operationId: post_approvals_approval_id_decisions
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.decide`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.decide
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: approval_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalDecision'
+  /approvals/delegations:
+    get:
+      tags:
+      - Approvals & exceptions
+      summary: Read time-limited approval delegations
+      operationId: get_approvals_delegations
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.delegate`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.delegate
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Approvals & exceptions
+      summary: Create time-limited approval delegation
+      operationId: post_approvals_delegations
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.delegate`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.delegate
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DelegationCreate'
+  /approvals/delegations/{id}/revoke:
+    post:
+      tags:
+      - Approvals & exceptions
+      summary: Revoke an approval delegation
+      operationId: post_approvals_delegations_id_revoke
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `approval.delegate`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: approval.delegate
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DelegationRevoke'
+  /exceptions:
+    get:
+      tags:
+      - Approvals & exceptions
+      summary: Read business and technical exceptions
+      operationId: get_exceptions
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `exception.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: exception.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /exceptions/{exception_id}:
+    get:
+      tags:
+      - Approvals & exceptions
+      summary: Read exception evidence and resolution choices
+      operationId: get_exceptions_exception_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `exception.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: exception.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: exception_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /exceptions/{exception_id}/actions:
+    post:
+      tags:
+      - Approvals & exceptions
+      summary: Submit scoped exception resolution or escalation
+      operationId: post_exceptions_exception_id_actions
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `exception.resolve`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: exception.resolve
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: exception_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExceptionAction'
+  /logistics/shipments:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: List shipments
+      operationId: get_logistics_shipments
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `shipment.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: shipment.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Logistics & inbound
+      summary: Create/register shipment record or controlled request; authoritative writer unresolved
+      operationId: post_logistics_shipments
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `shipment.create.request`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: shipment.create.request
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShipmentCreateRequest'
+  /logistics/shipments/{shipment_id}:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: Read booking, tracking and POD status
+      operationId: get_logistics_shipments_shipment_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `shipment.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: shipment.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: shipment_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /logistics/shipments/{shipment_id}/booking-requests:
+    post:
+      tags:
+      - Logistics & inbound
+      summary: Create carrier/truck booking request; does not approve booking
+      operationId: post_logistics_shipments_shipment_id_booking_requests
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `shipment.booking.request`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: shipment.booking.request
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: shipment_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+  /logistics/pod/{pod_id}:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: Read POD evidence and dispute status
+      operationId: get_logistics_pod_pod_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `shipment.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: shipment.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: pod_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /inbound/asns:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: List advance shipment notices
+      operationId: get_inbound_asns
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `asn.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: asn.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /inbound/receipts:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: List receipts
+      operationId: get_inbound_receipts
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `grn.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: grn.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Logistics & inbound
+      summary: Record a receipt
+      operationId: post_inbound_receipts
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `grn.record`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: grn.record
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptCreate'
+  /inbound/receipts/{receipt_id}:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: Read received, accepted and rejected lines
+      operationId: get_inbound_receipts_receipt_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `grn.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: grn.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: receipt_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /inbound/receipts/{receipt_id}/discrepancies:
+    post:
+      tags:
+      - Logistics & inbound
+      summary: Record receipt discrepancy
+      operationId: post_inbound_receipts_receipt_id_discrepancies
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `receipt.discrepancy.record`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: receipt.discrepancy.record
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: receipt_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReceiptDiscrepancy'
+  /inbound/receipts/{receipt_id}/quality-handoff:
+    post:
+      tags:
+      - Logistics & inbound
+      summary: Request QMS review
+      operationId: post_inbound_receipts_receipt_id_quality_handoff
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `quality_inspection.handoff.request`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: quality_inspection.handoff.request
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: receipt_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QualityHandoff'
+  /inbound/summary:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: Read inbound overview counts and statuses
+      operationId: get_inbound_summary
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `inbound.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: inbound.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /suppliers:
+    get:
+      tags:
+      - Supplier & production
+      summary: Read supplier directory and sourcing context
+      operationId: get_suppliers
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `supplier.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: supplier.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /suppliers/{supplier_id}:
+    get:
+      tags:
+      - Supplier & production
+      summary: Read supplier identity, profile and risk context
+      operationId: get_suppliers_supplier_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `supplier.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: supplier.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: supplier_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /production/readiness:
+    get:
+      tags:
+      - Supplier & production
+      summary: Read production readiness, capacity and material-impact snapshot
+      operationId: get_production_readiness
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `production_readiness.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: production_readiness.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /admin/users:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read user directory
+      operationId: get_admin_users
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `user.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: user.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /admin/users/invitations:
+    post:
+      tags:
+      - Administration & operations
+      summary: Invite user
+      operationId: post_admin_users_invitations
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `user.invite`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: user.invite
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInvitation'
+  /admin/roles:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read role and permission catalogue
+      operationId: get_admin_roles
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `role.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: role.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /admin/users/{user_id}/role-grants:
+    post:
+      tags:
+      - Administration & operations
+      summary: Assign scoped role grant
+      operationId: post_admin_users_user_id_role_grants
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `role.assign`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: role.assign
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleGrantCreate'
+  /admin/users/{user_id}/role-grants/{grant_id}:
+    delete:
+      tags:
+      - Administration & operations
+      summary: Remove/revoke a scoped role grant; auditable
+      operationId: delete_admin_users_user_id_role_grants_grant_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `role.revoke`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: role.revoke
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /admin/tenants:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read tenant directory
+      operationId: get_admin_tenants
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `tenant.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: tenant.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /admin/integrations:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read connector health
+      operationId: get_admin_integrations
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `integration.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: integration.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /admin/policies:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read current approval policy and version
+      operationId: get_admin_policies
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `policy.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: policy.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /agent-operations/runs:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read agent run list and health
+      operationId: get_agent_operations_runs
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `agent_run.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: agent_run.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /agent-operations/runs/{run_id}:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read agent trace and failure details
+      operationId: get_agent_operations_runs_run_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `agent_run.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: agent_run.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+  /audit/events:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read audited events
+      operationId: get_audit_events
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `audit.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: audit.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /audit/workflows/{workflow_id}:
+    get:
+      tags:
+      - Administration & operations
+      summary: Read end-to-end workflow evidence pack
+      operationId: get_audit_workflows_workflow_id
+      description: 'Candidate operation from MVP Scope & API Contract Specification v1.1.1. Required permission:
+        `audit.view`. Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: audit.view
+      responses:
+        '200':
+          description: Successful response (illustrative; response DTO requires contract-owner confirmation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+      parameters:
+      - name: workflow_id
+        in: path
+        required: true
+        schema:
+          type: string
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Placeholder. Confirm actual SSO/OIDC/session mechanism with identity owner.
+  schemas:
+    GenericResponse:
+      type: object
+      description: Placeholder response envelope. Replace with an approved endpoint-specific DTO.
+      properties:
+        data:
+          type: object
+          additionalProperties: true
+        meta:
+          type: object
+          additionalProperties: true
+      additionalProperties: false
+    GenericRequest:
+      type: object
+      description: Placeholder request. Replace with approved endpoint-specific fields.
+      additionalProperties: true
+    ApprovalDecision:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for ApprovalDecision; fields, requiredness and validation are not approved.
+    AwardRecommendation:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for AwardRecommendation; fields, requiredness and validation are not
+        approved.
+    BookingRequest:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for BookingRequest; fields, requiredness and validation are not approved.
+    CommitmentRequest:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for CommitmentRequest; fields, requiredness and validation are not approved.
+    CustomerAcceptance:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for CustomerAcceptance; fields, requiredness and validation are not
+        approved.
+    DelegationCreate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for DelegationCreate; fields, requiredness and validation are not approved.
+    DelegationRevoke:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for DelegationRevoke; fields, requiredness and validation are not approved.
+    ErpHandoffRequest:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for ErpHandoffRequest; fields, requiredness and validation are not approved.
+    ExceptionAction:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for ExceptionAction; fields, requiredness and validation are not approved.
+    FulfilmentProposal:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for FulfilmentProposal; fields, requiredness and validation are not
+        approved.
+    OrderCreate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for OrderCreate; fields, requiredness and validation are not approved.
+    OrderValidate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for OrderValidate; fields, requiredness and validation are not approved.
+    PreferenceUpdate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for PreferenceUpdate; fields, requiredness and validation are not approved.
+    QualityHandoff:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for QualityHandoff; fields, requiredness and validation are not approved.
+    ReceiptCreate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for ReceiptCreate; fields, requiredness and validation are not approved.
+    ReceiptDiscrepancy:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for ReceiptDiscrepancy; fields, requiredness and validation are not
+        approved.
+    RfqCreate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for RfqCreate; fields, requiredness and validation are not approved.
+    RfqIssueRequest:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for RfqIssueRequest; fields, requiredness and validation are not approved.
+    RoleGrantCreate:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for RoleGrantCreate; fields, requiredness and validation are not approved.
+    ShipmentCreateRequest:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for ShipmentCreateRequest; fields, requiredness and validation are not
+        approved.
+    TransferExecutionRequest:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for TransferExecutionRequest; fields, requiredness and validation are
+        not approved.
+    TransferProposal:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for TransferProposal; fields, requiredness and validation are not approved.
+    UserInvitation:
+      allOf:
+      - $ref: '#/components/schemas/GenericRequest'
+      description: Illustrative placeholder for UserInvitation; fields, requiredness and validation are not approved.
+  responses:
+    BadRequest:
+      description: Bad request; error DTO not yet approved.
+    Unauthorized:
+      description: Authentication required or invalid.
+    Forbidden:
+      description: Authenticated but not authorized for this tenant/resource/action.
+    NotFound:
+      description: Resource not found within authorized scope.
+    Conflict:
+      description: State conflict, duplicate/idempotency conflict or concurrency conflict; exact mapping to be approved.
+    ValidationError:
+      description: Validation failure; exact error DTO not yet approved.
+    ServerError:
+      description: Unexpected server error; error DTO not yet approved.
+security:
+- BearerAuth: []

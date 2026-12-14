@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Agent-platform modules under the lint gate; legacy modules are added as they are cleaned up.
+  LINT_PATHS: >-
+    src/platform src/api_v1 src/workers.py src/agent/pre_router.py
+    src/services/feedback.py src/services/read_models.py src/services/date_decisions.py
+    src/services/intake_actions.py src/services/customer_intake.py src/services/document_extract.py
+    src/agents/communications src/agents/order_changes src/agents/suppliers src/agents/quotes
+    src/agents/risk src/agents/simulation src/agents/copilot src/agents/planning/finite_capacity.py
+    scripts/run_agent_evals.py scripts/apply_migration_050.py scripts/apply_migration.py
+    scripts/load_routings.py scripts/probe_domo_tool_calling.py
+    tests/test_platform.py tests/test_api_v1.py tests/test_agents_phase2.py tests/test_agents_phase3.py
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: local
+      AUTH_MODE: disabled
+      # Unreachable on purpose: offline tests must never touch a real database.
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/none?connect_timeout=1
+      INVENTORY_DATABASE_URL: postgresql://ci:ci@127.0.0.1:1/none?connect_timeout=1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: pip install -r requirements.txt
+      - name: Lint
+        run: ruff check $LINT_PATHS
+      - name: Offline tests
+        run: pytest -m offline -q
+      - name: Agent eval gate
+        run: python scripts/run_agent_evals.py --json eval-report.json
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: eval-report.json
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t scm-agent-backend:ci .

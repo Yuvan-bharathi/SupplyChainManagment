@@ -1,0 +1,187 @@
+return_id,return_type,grn_id,po_id,customer_order_id,supplier_id,reason,authorized_by,status,tenant_id,plant_id,created_at,updated_at
+RET-00001,supplier,GRN-000028,PO-000265,,SUP-0003,Dimensional deviation (2.4% of lot),USR-011,closed,T001,P01,2025-12-03 07:20:00,2025-12-03 07:20:00
+RET-00002,supplier,GRN-000049,PO-000695,,SUP-0008,Cosmetic scratches (2.7% of lot),USR-012,in_progress,T001,P02,2025-12-04 19:37:00,2025-12-04 19:37:00
+RET-00003,supplier,GRN-000059,PO-000285,,SUP-0010,Packaging damage in transit (7.7% of lot),USR-011,closed,T001,P01,2025-12-07 07:05:00,2025-12-07 07:05:00
+RET-00004,supplier,GRN-000066,PO-000701,,SUP-0010,Cosmetic scratches (12.5% of lot),USR-012,in_progress,T001,P02,2025-12-09 09:07:00,2025-12-09 09:07:00
+RET-00005,supplier,GRN-000070,PO-000681,,SUP-0003,Packaging damage in transit (3.2% of lot),USR-012,closed,T001,P02,2025-12-10 00:13:00,2025-12-10 00:13:00
+RET-00006,supplier,GRN-000079,PO-000702,,SUP-0009,Dimensional deviation (2.6% of lot),USR-012,in_progress,T001,P02,2025-12-12 01:37:00,2025-12-12 01:37:00
+RET-00007,supplier,GRN-000096,PO-000692,,SUP-0003,Packaging damage in transit (25.0% of lot),USR-012,in_progress,T001,P02,2025-12-14 23:57:00,2025-12-14 23:57:00
+RET-00008,supplier,GRN-000106,PO-000685,,SUP-0015,Dimensional deviation (50.0% of lot),USR-012,in_progress,T001,P02,2025-12-16 07:12:00,2025-12-16 07:12:00
+RET-00009,supplier,GRN-000114,PO-000301,,SUP-0009,Moisture-sensitivity breach (3.0% of lot),USR-011,closed,T001,P01,2025-12-17 04:32:00,2025-12-17 04:32:00
+RET-00010,supplier,GRN-000124,PO-000282,,SUP-0014,Moisture-sensitivity breach (3.7% of lot),USR-011,in_progress,T001,P01,2025-12-17 20:14:00,2025-12-17 20:14:00
+RET-00011,supplier,GRN-000126,PO-000299,,SUP-0011,Functional failure on sample test (25.0% of lot),USR-011,in_progress,T001,P01,2025-12-17 21:19:00,2025-12-17 21:19:00
+RET-00012,supplier,GRN-000152,PO-000301,,SUP-0009,Moisture-sensitivity breach (1.2% of lot),USR-011,in_progress,T001,P01,2025-12-23 07:36:00,2025-12-23 07:36:00
+RET-00013,supplier,GRN-000153,PO-000697,,SUP-0005,Packaging damage in transit (12.5% of lot),USR-012,in_progress,T001,P02,2025-12-23 03:56:00,2025-12-23 03:56:00
+RET-00014,supplier,GRN-000154,PO-000716,,SUP-0010,Dimensional deviation (7.1% of lot),USR-012,in_progress,T001,P02,2025-12-23 06:38:00,2025-12-23 06:38:00
+RET-00015,supplier,GRN-000155,PO-000720,,SUP-0006,Packaging damage in transit (50.0% of lot),USR-012,closed,T001,P02,2025-12-23 10:20:00,2025-12-23 10:20:00
+RET-00016,supplier,GRN-000177,PO-000004,,SUP-0018,Functional failure on sample test (33.3% of lot),USR-012,in_progress,T001,P02,2025-12-27 20:27:00,2025-12-27 20:27:00
+RET-00017,supplier,GRN-000223,PO-000316,,SUP-0009,Cosmetic scratches (1.4% of lot),USR-011,in_progress,T001,P01,2026-01-04 12:13:00,2026-01-04 12:13:00
+RET-00018,supplier,GRN-000224,PO-000317,,SUP-0013,Cosmetic scratches (0.8% of lot),USR-011,closed,T001,P01,2026-01-03 21:46:00,2026-01-03 21:46:00
+RET-00019,supplier,GRN-000231,PO-000712,,SUP-0005,Moisture-sensitivity breach (14.3% of lot),USR-012,in_progress,T001,P02,2026-01-04 21:08:00,2026-01-04 21:08:00
+RET-00020,supplier,GRN-000241,PO-000721,,SUP-0007,Functional failure on sample test (3.2% of lot),USR-012,in_progress,T001,P02,2026-01-07 06:00:00,2026-01-07 06:00:00
+RET-00021,supplier,GRN-000246,PO-000291,,SUP-0003,Cosmetic scratches (14.3% of lot),USR-011,in_progress,T001,P01,2026-01-07 16:57:00,2026-01-07 16:57:00
+RET-00022,supplier,GRN-000258,PO-000329,,SUP-0011,Moisture-sensitivity breach (25.0% of lot),USR-011,closed,T001,P01,2026-01-11 06:36:00,2026-01-11 06:36:00
+RET-00023,supplier,GRN-000268,PO-000306,,SUP-0003,Dimensional deviation (2.9% of lot),USR-011,in_progress,T001,P01,2026-01-12 14:11:00,2026-01-12 14:11:00
+RET-00024,supplier,GRN-000269,PO-000308,,SUP-0002,Moisture-sensitivity breach (1.6% of lot),USR-011,in_progress,T001,P01,2026-01-13 05:31:00,2026-01-13 05:31:00
+RET-00025,supplier,GRN-000288,PO-000750,,SUP-0006,Moisture-sensitivity breach (20.0% of lot),USR-012,closed,T001,P02,2026-01-14 18:34:00,2026-01-14 18:34:00
+RET-00026,supplier,GRN-000306,PO-000310,,SUP-0015,Dimensional deviation (14.3% of lot),USR-011,closed,T001,P01,2026-01-18 17:38:00,2026-01-18 17:38:00
+RET-00027,supplier,GRN-000311,PO-000306,,SUP-0003,Packaging damage in transit (1.9% of lot),USR-011,in_progress,T001,P01,2026-01-20 03:28:00,2026-01-20 03:28:00
+RET-00028,supplier,GRN-000322,PO-000747,,SUP-0009,Dimensional deviation (1.8% of lot),USR-012,closed,T001,P02,2026-01-21 00:03:00,2026-01-21 00:03:00
+RET-00029,supplier,GRN-000343,PO-000321,,SUP-0003,Cosmetic scratches (1.4% of lot),USR-011,closed,T001,P01,2026-01-25 23:51:00,2026-01-25 23:51:00
+RET-00030,supplier,GRN-000356,PO-000764,,SUP-0016,Dimensional deviation (2.9% of lot),USR-012,in_progress,T001,P02,2026-01-26 14:17:00,2026-01-26 14:17:00
+RET-00031,supplier,GRN-000358,PO-000306,,SUP-0003,Packaging damage in transit (4.5% of lot),USR-011,in_progress,T001,P01,2026-01-28 04:04:00,2026-01-28 04:04:00
+RET-00032,supplier,GRN-000372,PO-000343,,SUP-0012,Cosmetic scratches (1.4% of lot),USR-011,in_progress,T001,P01,2026-01-30 00:44:00,2026-01-30 00:44:00
+RET-00033,supplier,GRN-000381,PO-000345,,SUP-0010,Functional failure on sample test (6.7% of lot),USR-011,in_progress,T001,P01,2026-01-31 05:22:00,2026-01-31 05:22:00
+RET-00034,supplier,GRN-000383,PO-000741,,SUP-0015,Functional failure on sample test (3.3% of lot),USR-012,in_progress,T001,P02,2026-01-30 18:04:00,2026-01-30 18:04:00
+RET-00035,supplier,GRN-000385,PO-000759,,SUP-0012,Dimensional deviation (2.6% of lot),USR-012,in_progress,T001,P02,2026-01-31 11:10:00,2026-01-31 11:10:00
+RET-00036,supplier,GRN-000401,PO-000321,,SUP-0003,Dimensional deviation (16.7% of lot),USR-011,in_progress,T001,P01,2026-02-03 05:33:00,2026-02-03 05:33:00
+RET-00037,supplier,GRN-000405,PO-000040,,SUP-0007,Moisture-sensitivity breach (25.0% of lot),USR-012,in_progress,T001,P02,2026-02-03 18:57:00,2026-02-03 18:57:00
+RET-00038,supplier,GRN-000417,PO-000321,,SUP-0003,Functional failure on sample test (5.6% of lot),USR-011,closed,T001,P01,2026-02-06 17:25:00,2026-02-06 17:25:00
+RET-00039,supplier,GRN-000422,PO-000326,,SUP-0005,Packaging damage in transit (8.3% of lot),USR-011,in_progress,T001,P01,2026-02-07 17:28:00,2026-02-07 17:28:00
+RET-00040,supplier,GRN-000438,PO-000759,,SUP-0012,Cosmetic scratches (33.3% of lot),USR-012,in_progress,T001,P02,2026-02-10 03:51:00,2026-02-10 03:51:00
+RET-00041,supplier,GRN-000450,PO-000754,,SUP-0002,Dimensional deviation (2.6% of lot),USR-012,in_progress,T001,P02,2026-02-10 23:01:00,2026-02-10 23:01:00
+RET-00042,supplier,GRN-000452,PO-000775,,SUP-0011,Cosmetic scratches (25.0% of lot),USR-012,in_progress,T001,P02,2026-02-10 17:30:00,2026-02-10 17:30:00
+RET-00043,supplier,GRN-000461,PO-000761,,SUP-0010,Functional failure on sample test (5.0% of lot),USR-012,in_progress,T001,P02,2026-02-11 21:54:00,2026-02-11 21:54:00
+RET-00044,supplier,GRN-000473,PO-000360,,SUP-0010,Cosmetic scratches (4.2% of lot),USR-011,in_progress,T001,P01,2026-02-15 20:20:00,2026-02-15 20:20:00
+RET-00045,supplier,GRN-000493,PO-000341,,SUP-0005,Moisture-sensitivity breach (8.3% of lot),USR-011,closed,T001,P01,2026-02-20 06:27:00,2026-02-20 06:27:00
+RET-00046,supplier,GRN-000508,PO-000769,,SUP-0002,Dimensional deviation (1.8% of lot),USR-012,closed,T001,P02,2026-02-22 19:01:00,2026-02-22 19:01:00
+RET-00047,supplier,GRN-000510,PO-000055,,SUP-0003,Functional failure on sample test (50.0% of lot),USR-012,in_progress,T001,P02,2026-02-23 19:07:00,2026-02-23 19:07:00
+RET-00048,supplier,GRN-000515,PO-000757,,SUP-0005,Packaging damage in transit (7.1% of lot),USR-012,in_progress,T001,P02,2026-02-24 06:53:00,2026-02-24 06:53:00
+RET-00049,supplier,GRN-000524,PO-000767,,SUP-0003,Functional failure on sample test (4.0% of lot); Dimensional deviation (33.3% of lot),USR-012,in_progress,T001,P02,2026-02-24 19:15:00,2026-02-24 19:15:00
+RET-00050,supplier,GRN-000536,PO-000791,,SUP-0010,Packaging damage in transit (7.7% of lot),USR-012,in_progress,T001,P02,2026-02-25 19:05:00,2026-02-25 19:05:00
+RET-00051,supplier,GRN-000576,PO-000771,,SUP-0015,Cosmetic scratches (3.3% of lot),USR-012,in_progress,T001,P02,2026-03-03 17:08:00,2026-03-03 17:08:00
+RET-00052,supplier,GRN-000605,PO-000788,,SUP-0014,Dimensional deviation (3.2% of lot),USR-012,in_progress,T001,P02,2026-03-10 07:51:00,2026-03-10 07:51:00
+RET-00053,supplier,GRN-000610,PO-000392,,SUP-0013,Moisture-sensitivity breach (2.4% of lot),USR-011,in_progress,T001,P01,2026-03-11 00:48:00,2026-03-11 00:48:00
+RET-00054,supplier,GRN-000623,PO-000390,,SUP-0010,Packaging damage in transit (6.7% of lot),USR-011,closed,T001,P01,2026-03-13 05:33:00,2026-03-13 05:33:00
+RET-00055,supplier,GRN-000636,PO-000782,,SUP-0003,Packaging damage in transit (20.0% of lot),USR-012,in_progress,T001,P02,2026-03-15 21:37:00,2026-03-15 21:37:00
+RET-00056,supplier,GRN-000637,PO-000786,,SUP-0015,Packaging damage in transit (14.3% of lot),USR-012,in_progress,T001,P02,2026-03-15 21:41:00,2026-03-15 21:41:00
+RET-00057,supplier,GRN-000663,PO-000068,,SUP-0003,Packaging damage in transit (33.3% of lot),USR-011,in_progress,T001,P01,2026-03-20 18:27:00,2026-03-20 18:27:00
+RET-00058,supplier,GRN-000668,PO-000784,,SUP-0002,Functional failure on sample test (3.7% of lot),USR-012,in_progress,T001,P02,2026-03-20 23:50:00,2026-03-20 23:50:00
+RET-00059,supplier,GRN-000677,PO-000366,,SUP-0003,Packaging damage in transit (8.3% of lot),USR-011,in_progress,T001,P01,2026-03-23 01:35:00,2026-03-23 01:35:00
+RET-00060,supplier,GRN-000684,PO-000803,,SUP-0014,Packaging damage in transit (2.7% of lot),USR-012,in_progress,T001,P02,2026-03-23 01:58:00,2026-03-23 01:58:00
+RET-00061,supplier,GRN-000687,PO-000407,,SUP-0013,Moisture-sensitivity breach (2.9% of lot),USR-011,in_progress,T001,P01,2026-03-23 17:41:00,2026-03-23 17:41:00
+RET-00062,supplier,GRN-000719,PO-000798,,SUP-0004,Dimensional deviation (3.0% of lot),USR-012,closed,T001,P02,2026-03-28 00:58:00,2026-03-28 00:58:00
+RET-00063,supplier,GRN-000727,PO-000821,,SUP-0010,Dimensional deviation (2.9% of lot),USR-012,in_progress,T001,P02,2026-03-28 20:05:00,2026-03-28 20:05:00
+RET-00064,supplier,GRN-000737,PO-000801,,SUP-0015,Packaging damage in transit (3.0% of lot),USR-012,in_progress,T001,P02,2026-03-31 04:07:00,2026-03-31 04:07:00
+RET-00065,supplier,GRN-000751,PO-000077,,SUP-0003,Packaging damage in transit (50.0% of lot),USR-012,in_progress,T001,P02,2026-04-04 04:41:00,2026-04-04 04:41:00
+RET-00066,supplier,GRN-000761,PO-000812,,SUP-0003,Dimensional deviation (20.0% of lot),USR-012,closed,T001,P02,2026-04-04 22:24:00,2026-04-04 22:24:00
+RET-00067,supplier,GRN-000777,PO-000398,,SUP-0002,Moisture-sensitivity breach (2.2% of lot),USR-011,closed,T001,P01,2026-04-08 00:52:00,2026-04-08 00:52:00
+RET-00068,supplier,GRN-000778,PO-000802,,SUP-0005,Moisture-sensitivity breach (2.9% of lot),USR-012,closed,T001,P02,2026-04-08 06:51:00,2026-04-08 06:51:00
+RET-00069,supplier,GRN-000789,PO-000423,,SUP-0016,Functional failure on sample test (5.0% of lot),USR-011,closed,T001,P01,2026-04-09 07:04:00,2026-04-09 07:04:00
+RET-00070,supplier,GRN-000794,PO-000080,,SUP-0008,Packaging damage in transit (5.9% of lot),USR-011,in_progress,T001,P01,2026-04-10 02:51:00,2026-04-10 02:51:00
+RET-00071,supplier,GRN-000806,PO-000816,,SUP-0015,Dimensional deviation (14.3% of lot),USR-012,in_progress,T001,P02,2026-04-12 06:26:00,2026-04-12 06:26:00
+RET-00072,supplier,GRN-000810,PO-000410,,SUP-0007,Functional failure on sample test (1.7% of lot),USR-011,in_progress,T001,P01,2026-04-12 20:38:00,2026-04-12 20:38:00
+RET-00073,supplier,GRN-000826,PO-000836,,SUP-0010,Dimensional deviation (7.1% of lot),USR-012,closed,T001,P02,2026-04-14 23:30:00,2026-04-14 23:30:00
+RET-00074,supplier,GRN-000836,PO-000834,,SUP-0012,Dimensional deviation (14.3% of lot),USR-012,closed,T001,P02,2026-04-17 06:22:00,2026-04-17 06:22:00
+RET-00075,supplier,GRN-000841,PO-000397,,SUP-0004,Cosmetic scratches (4.2% of lot),USR-011,in_progress,T001,P01,2026-04-19 03:20:00,2026-04-19 03:20:00
+RET-00076,supplier,GRN-000854,PO-000853,,SUP-0013,Functional failure on sample test (2.2% of lot),USR-012,in_progress,T001,P02,2026-04-19 19:56:00,2026-04-19 19:56:00
+RET-00077,supplier,GRN-000858,PO-000853,,SUP-0013,Packaging damage in transit (1.4% of lot),USR-012,closed,T001,P02,2026-04-21 05:38:00,2026-04-21 05:38:00
+RET-00078,supplier,GRN-000873,PO-000827,,SUP-0003,Cosmetic scratches (2.6% of lot),USR-012,closed,T001,P02,2026-04-23 09:50:00,2026-04-23 09:50:00
+RET-00079,supplier,GRN-000876,PO-000849,,SUP-0012,Cosmetic scratches (1.2% of lot),USR-012,in_progress,T001,P02,2026-04-22 14:25:00,2026-04-22 14:25:00
+RET-00080,supplier,GRN-000880,PO-000845,,SUP-0008,Functional failure on sample test (0.8% of lot),USR-012,closed,T001,P02,2026-04-24 00:22:00,2026-04-24 00:22:00
+RET-00081,supplier,GRN-000903,PO-000416,,SUP-0005,Packaging damage in transit (9.1% of lot),USR-011,closed,T001,P01,2026-04-28 19:14:00,2026-04-28 19:14:00
+RET-00082,supplier,GRN-000930,PO-000091,,SUP-0008,Functional failure on sample test (50.0% of lot),USR-012,closed,T001,P02,2026-05-04 18:33:00,2026-05-04 18:33:00
+RET-00083,supplier,GRN-000932,PO-000426,,SUP-0003,Dimensional deviation (2.0% of lot),USR-011,closed,T001,P01,2026-05-04 18:17:00,2026-05-04 18:17:00
+RET-00084,supplier,GRN-000945,PO-000868,,SUP-0013,Packaging damage in transit (5.0% of lot),USR-012,in_progress,T001,P02,2026-05-05 21:36:00,2026-05-05 21:36:00
+RET-00085,supplier,GRN-000968,PO-000450,,SUP-0010,Functional failure on sample test (2.9% of lot),USR-011,in_progress,T001,P01,2026-05-09 17:26:00,2026-05-09 17:26:00
+RET-00086,supplier,GRN-000985,PO-000451,,SUP-0009,Packaging damage in transit (2.3% of lot),USR-011,closed,T001,P01,2026-05-12 23:00:00,2026-05-12 23:00:00
+RET-00087,supplier,GRN-000994,PO-000842,,SUP-0003,Packaging damage in transit (6.2% of lot),USR-012,closed,T001,P02,2026-05-15 05:41:00,2026-05-15 05:41:00
+RET-00088,supplier,GRN-001032,PO-000879,,SUP-0012,Cosmetic scratches (3.3% of lot),USR-012,closed,T001,P02,2026-05-20 05:40:00,2026-05-20 05:40:00
+RET-00089,supplier,GRN-001036,PO-000459,,SUP-0008,Dimensional deviation (2.5% of lot),USR-011,in_progress,T001,P01,2026-05-21 00:12:00,2026-05-21 00:12:00
+RET-00090,supplier,GRN-001037,PO-000467,,SUP-0013,Dimensional deviation (1.5% of lot),USR-011,in_progress,T001,P01,2026-05-21 10:40:00,2026-05-21 10:40:00
+RET-00091,supplier,GRN-001061,PO-000861,,SUP-0015,Dimensional deviation (3.8% of lot),USR-012,closed,T001,P02,2026-05-24 16:06:00,2026-05-24 16:06:00
+RET-00092,supplier,GRN-001086,PO-000881,,SUP-0010,Cosmetic scratches (3.3% of lot),USR-012,in_progress,T001,P02,2026-05-29 01:13:00,2026-05-29 01:13:00
+RET-00093,supplier,GRN-001096,PO-000872,,SUP-0003,Dimensional deviation (20.0% of lot),USR-012,in_progress,T001,P02,2026-06-01 04:53:00,2026-06-01 04:53:00
+RET-00094,supplier,GRN-001102,PO-000857,,SUP-0003,Packaging damage in transit (5.0% of lot),USR-012,closed,T001,P02,2026-06-01 15:44:00,2026-06-01 15:44:00
+RET-00095,supplier,GRN-001105,PO-000878,,SUP-0014,Dimensional deviation (2.8% of lot),USR-012,closed,T001,P02,2026-06-02 03:24:00,2026-06-02 03:24:00
+RET-00096,supplier,GRN-001142,PO-000480,,SUP-0010,Moisture-sensitivity breach (5.9% of lot),USR-011,closed,T001,P01,2026-06-07 03:16:00,2026-06-07 03:16:00
+RET-00097,supplier,GRN-001145,PO-000876,,SUP-0015,Moisture-sensitivity breach (4.2% of lot),USR-012,closed,T001,P02,2026-06-07 05:40:00,2026-06-07 05:40:00
+RET-00098,supplier,GRN-001174,PO-000877,,SUP-0005,Packaging damage in transit (5.9% of lot),USR-012,in_progress,T001,P02,2026-06-12 23:23:00,2026-06-12 23:23:00
+RET-00099,supplier,GRN-001180,PO-000872,,SUP-0003,Moisture-sensitivity breach (2.6% of lot),USR-012,in_progress,T001,P02,2026-06-13 18:32:00,2026-06-13 18:32:00
+RET-00100,supplier,GRN-001189,PO-000489,,SUP-0008,Moisture-sensitivity breach (0.7% of lot),USR-011,in_progress,T001,P01,2026-06-15 22:02:00,2026-06-15 22:02:00
+RET-00101,supplier,GRN-001192,PO-000910,,SUP-0011,Dimensional deviation (25.0% of lot),USR-012,in_progress,T001,P02,2026-06-15 17:28:00,2026-06-15 17:28:00
+RET-00102,supplier,GRN-001194,PO-000456,,SUP-0003,Packaging damage in transit (7.7% of lot),USR-011,closed,T001,P01,2026-06-16 16:14:00,2026-06-16 16:14:00
+RET-00103,supplier,GRN-001200,PO-000489,,SUP-0008,Dimensional deviation (1.6% of lot),USR-011,in_progress,T001,P01,2026-06-17 17:28:00,2026-06-17 17:28:00
+RET-00104,supplier,GRN-001212,PO-000497,,SUP-0013,Functional failure on sample test (2.9% of lot),USR-011,in_progress,T001,P01,2026-06-19 10:15:00,2026-06-19 10:15:00
+RET-00105,supplier,GRN-001230,PO-000495,,SUP-0010,Moisture-sensitivity breach (2.2% of lot),USR-011,closed,T001,P01,2026-06-22 05:00:00,2026-06-22 05:00:00
+RET-00106,supplier,GRN-001280,PO-000908,,SUP-0014,Cosmetic scratches (2.4% of lot),USR-012,in_progress,T001,P02,2026-06-30 21:07:00,2026-06-30 21:07:00
+RET-00107,supplier,GRN-001317,PO-000491,,SUP-0005,Functional failure on sample test (14.3% of lot),USR-011,closed,T001,P01,2026-07-06 23:30:00,2026-07-06 23:30:00
+RET-00108,supplier,GRN-001328,PO-000902,,SUP-0003,Cosmetic scratches (14.3% of lot),USR-012,in_progress,T001,P02,2026-07-10 16:27:00,2026-07-10 16:27:00
+RET-00109,supplier,GRN-001350,PO-000935,,SUP-0008,Packaging damage in transit (1.8% of lot),USR-012,in_progress,T001,P02,2026-07-13 12:36:00,2026-07-13 12:36:00
+RET-00110,supplier,GRN-001414,PO-000505,,SUP-0015,Moisture-sensitivity breach (6.2% of lot),USR-011,in_progress,T001,P01,2026-07-25 03:42:00,2026-07-25 03:42:00
+RET-00111,supplier,GRN-001462,PO-000950,,SUP-0008,Dimensional deviation (2.8% of lot),USR-012,closed,T001,P02,2026-07-31 11:41:00,2026-07-31 11:41:00
+RET-00112,supplier,GRN-001464,PO-000956,,SUP-0010,Moisture-sensitivity breach (6.2% of lot),USR-012,in_progress,T001,P02,2026-08-01 08:20:00,2026-08-01 08:20:00
+RET-00113,supplier,GRN-001478,PO-000936,,SUP-0015,Dimensional deviation (3.2% of lot),USR-012,in_progress,T001,P02,2026-08-03 20:43:00,2026-08-03 20:43:00
+RET-00114,supplier,GRN-001489,PO-000521,,SUP-0005,Moisture-sensitivity breach (5.0% of lot),USR-011,in_progress,T001,P01,2026-08-05 21:04:00,2026-08-05 21:04:00
+RET-00115,supplier,GRN-001506,PO-000516,,SUP-0003,Cosmetic scratches (8.3% of lot),USR-011,in_progress,T001,P01,2026-08-10 09:23:00,2026-08-10 09:23:00
+RET-00116,supplier,GRN-001512,PO-000531,,SUP-0003,Moisture-sensitivity breach (20.0% of lot),USR-011,in_progress,T001,P01,2026-08-11 02:32:00,2026-08-11 02:32:00
+RET-00117,supplier,GRN-001519,PO-000947,,SUP-0003,Functional failure on sample test (10.0% of lot),USR-012,closed,T001,P02,2026-08-11 22:48:00,2026-08-11 22:48:00
+RET-00118,supplier,GRN-001526,PO-000553,,SUP-0012,Functional failure on sample test (14.3% of lot),USR-011,in_progress,T001,P01,2026-08-12 16:42:00,2026-08-12 16:42:00
+RET-00119,supplier,GRN-001531,PO-000549,,SUP-0008,Functional failure on sample test (3.1% of lot),USR-011,in_progress,T001,P01,2026-08-13 22:12:00,2026-08-13 22:12:00
+RET-00120,supplier,GRN-001535,PO-000974,,SUP-0016,Cosmetic scratches (2.8% of lot),USR-012,in_progress,T001,P02,2026-08-14 01:00:00,2026-08-14 01:00:00
+RET-00121,supplier,GRN-001538,PO-000558,,SUP-0016,Packaging damage in transit (3.4% of lot),USR-011,in_progress,T001,P01,2026-08-14 23:47:00,2026-08-14 23:47:00
+RET-00122,supplier,GRN-001541,PO-000556,,SUP-0009,Moisture-sensitivity breach (2.0% of lot),USR-011,in_progress,T001,P01,2026-08-16 08:49:00,2026-08-16 08:49:00
+RET-00123,supplier,GRN-001557,PO-000972,,SUP-0009,Packaging damage in transit (2.9% of lot),USR-012,in_progress,T001,P02,2026-08-19 01:58:00,2026-08-19 01:58:00
+RET-00124,supplier,GRN-001595,PO-000572,,SUP-0013,Functional failure on sample test (2.3% of lot),USR-011,in_progress,T001,P01,2026-08-24 21:57:00,2026-08-24 21:57:00
+RET-00125,supplier,GRN-001602,PO-000546,,SUP-0003,Functional failure on sample test (16.7% of lot),USR-011,closed,T001,P01,2026-08-25 22:25:00,2026-08-25 22:25:00
+RET-00126,supplier,GRN-001605,PO-000571,,SUP-0009,Functional failure on sample test (5.6% of lot),USR-011,in_progress,T001,P01,2026-08-25 20:36:00,2026-08-25 20:36:00
+RET-00127,supplier,GRN-001609,PO-000988,,SUP-0013,Moisture-sensitivity breach (2.4% of lot),USR-012,closed,T001,P02,2026-08-26 07:49:00,2026-08-26 07:49:00
+RET-00128,supplier,GRN-001616,PO-000964,,SUP-0002,Functional failure on sample test (6.2% of lot),USR-012,in_progress,T001,P02,2026-08-27 05:09:00,2026-08-27 05:09:00
+RET-00129,supplier,GRN-001625,PO-000980,,SUP-0008,Moisture-sensitivity breach (2.1% of lot),USR-012,in_progress,T001,P02,2026-08-27 21:46:00,2026-08-27 21:46:00
+RET-00130,supplier,GRN-001626,PO-000987,,SUP-0009,Dimensional deviation (7.7% of lot),USR-012,in_progress,T001,P02,2026-08-28 04:42:00,2026-08-28 04:42:00
+RET-00131,supplier,GRN-001642,PO-000560,,SUP-0007,Functional failure on sample test (2.4% of lot),USR-011,in_progress,T001,P01,2026-09-01 02:29:00,2026-09-01 02:29:00
+RET-00132,supplier,GRN-001652,PO-000986,,SUP-0010,Functional failure on sample test (20.0% of lot),USR-012,in_progress,T001,P02,2026-09-02 04:48:00,2026-09-02 04:48:00
+RET-00133,supplier,GRN-001656,PO-000150,,SUP-0013,Functional failure on sample test (50.0% of lot),USR-011,in_progress,T001,P01,2026-09-04 05:23:00,2026-09-04 05:23:00
+RET-00134,supplier,GRN-001659,PO-000962,,SUP-0003,Cosmetic scratches (3.0% of lot),USR-012,in_progress,T001,P02,2026-09-04 01:07:00,2026-09-04 01:07:00
+RET-00135,supplier,GRN-001683,PO-000977,,SUP-0003,Functional failure on sample test (12.5% of lot),USR-012,in_progress,T001,P02,2026-09-08 07:42:00,2026-09-08 07:42:00
+RET-00136,supplier,GRN-001701,PO-000561,,SUP-0003,Cosmetic scratches (12.5% of lot),USR-011,closed,T001,P01,2026-09-09 19:24:00,2026-09-09 19:24:00
+RET-00137,supplier,GRN-001708,PO-000586,,SUP-0009,Moisture-sensitivity breach (2.1% of lot),USR-011,in_progress,T001,P01,2026-09-11 05:46:00,2026-09-11 05:46:00
+RET-00138,supplier,GRN-001725,PO-000575,,SUP-0007,Cosmetic scratches (1.8% of lot),USR-011,in_progress,T001,P01,2026-09-14 04:54:00,2026-09-14 04:54:00
+RET-00139,supplier,GRN-001726,PO-000585,,SUP-0010,Packaging damage in transit (4.8% of lot),USR-011,in_progress,T001,P01,2026-09-13 20:59:00,2026-09-13 20:59:00
+RET-00140,supplier,GRN-001728,PO-000981,,SUP-0015,Packaging damage in transit (14.3% of lot),USR-012,closed,T001,P02,2026-09-14 06:48:00,2026-09-14 06:48:00
+RET-00141,supplier,GRN-001732,PO-000981,,SUP-0015,Moisture-sensitivity breach (11.1% of lot),USR-012,closed,T001,P02,2026-09-15 00:52:00,2026-09-15 00:52:00
+RET-00142,supplier,GRN-001733,PO-000982,,SUP-0005,Moisture-sensitivity breach (3.8% of lot),USR-012,closed,T001,P02,2026-09-14 20:19:00,2026-09-14 20:19:00
+RET-00143,supplier,GRN-001799,PO-000566,,SUP-0005,Moisture-sensitivity breach (3.8% of lot),USR-011,in_progress,T001,P01,2026-09-25 15:08:00,2026-09-25 15:08:00
+RET-00144,supplier,GRN-001804,PO-000992,,SUP-0003,Packaging damage in transit (2.0% of lot),USR-012,in_progress,T001,P02,2026-09-26 00:50:00,2026-09-26 00:50:00
+RET-00145,supplier,GRN-001812,PO-000590,,SUP-0007,Cosmetic scratches (3.2% of lot),USR-011,in_progress,T001,P01,2026-09-27 16:26:00,2026-09-27 16:26:00
+RET-00146,supplier,GRN-001816,PO-000996,,SUP-0015,Moisture-sensitivity breach (4.1% of lot),USR-012,in_progress,T001,P02,2026-09-29 07:03:00,2026-09-29 07:03:00
+RET-00147,supplier,GRN-001817,PO-001006,,SUP-0007,Packaging damage in transit (1.8% of lot),USR-012,in_progress,T001,P02,2026-09-28 17:35:00,2026-09-28 17:35:00
+RET-00148,supplier,GRN-001818,PO-001016,,SUP-0010,Packaging damage in transit (4.3% of lot),USR-012,in_progress,T001,P02,2026-09-28 22:07:00,2026-09-28 22:07:00
+RET-00149,supplier,GRN-001819,PO-001020,,SUP-0006,Packaging damage in transit (20.0% of lot),USR-012,in_progress,T001,P02,2026-09-28 18:39:00,2026-09-28 18:39:00
+RET-00150,supplier,GRN-001845,PO-000577,,SUP-0004,Functional failure on sample test (2.3% of lot),USR-011,closed,T001,P01,2026-10-03 15:50:00,2026-10-03 15:50:00
+RET-00151,supplier,GRN-001853,PO-000992,,SUP-0003,Packaging damage in transit (4.8% of lot),USR-012,in_progress,T001,P02,2026-10-05 06:08:00,2026-10-05 06:08:00
+RET-00152,supplier,GRN-001864,PO-001030,,SUP-0011,Cosmetic scratches (25.0% of lot),USR-012,in_progress,T001,P02,2026-10-05 22:06:00,2026-10-05 22:06:00
+RET-00153,supplier,GRN-001866,PO-000576,,SUP-0003,Dimensional deviation (3.1% of lot),USR-011,closed,T001,P01,2026-10-07 05:14:00,2026-10-07 05:14:00
+RET-00154,supplier,GRN-001871,PO-001007,,SUP-0003,Cosmetic scratches (7.1% of lot),USR-012,in_progress,T001,P02,2026-10-06 23:48:00,2026-10-06 23:48:00
+RET-00155,supplier,GRN-001876,PO-001007,,SUP-0003,Functional failure on sample test (20.0% of lot),USR-012,closed,T001,P02,2026-10-08 11:05:00,2026-10-08 11:05:00
+RET-00156,supplier,GRN-001887,PO-000591,,SUP-0003,Functional failure on sample test (0.9% of lot),USR-011,in_progress,T001,P01,2026-10-09 15:23:00,2026-10-09 15:23:00
+RET-00157,supplier,GRN-001903,PO-001025,,SUP-0008,Packaging damage in transit (2.8% of lot),USR-012,in_progress,T001,P02,2026-10-11 02:04:00,2026-10-11 02:04:00
+RET-00158,supplier,GRN-001931,PO-001012,,SUP-0005,Dimensional deviation (7.7% of lot),USR-012,closed,T001,P02,2026-10-16 04:24:00,2026-10-16 04:24:00
+RET-00159,supplier,GRN-001943,PO-000203,,SUP-0013,Functional failure on sample test (16.7% of lot),USR-011,closed,T001,P01,2026-10-19 05:04:00,2026-10-19 05:04:00
+RET-00160,supplier,GRN-001965,PO-001022,,SUP-0003,Packaging damage in transit (6.7% of lot),USR-012,in_progress,T001,P02,2026-10-21 03:58:00,2026-10-21 03:58:00
+RET-00161,supplier,GRN-001968,PO-000596,,SUP-0005,Cosmetic scratches (14.3% of lot),USR-011,in_progress,T001,P01,2026-10-21 15:25:00,2026-10-21 15:25:00
+RET-00162,supplier,GRN-001974,PO-001048,,SUP-0013,Cosmetic scratches (2.6% of lot),USR-012,in_progress,T001,P02,2026-10-22 02:33:00,2026-10-22 02:33:00
+RET-00163,supplier,GRN-001992,PO-001050,,SUP-0006,Packaging damage in transit (14.3% of lot),USR-012,in_progress,T001,P02,2026-10-23 22:39:00,2026-10-23 22:39:00
+RET-00164,supplier,GRN-002001,PO-000624,,SUP-0008,Cosmetic scratches (1.6% of lot),USR-011,in_progress,T001,P01,2026-10-26 12:30:00,2026-10-26 12:30:00
+RET-00165,supplier,GRN-002015,PO-001027,,SUP-0005,Packaging damage in transit (9.1% of lot),USR-012,in_progress,T001,P02,2026-10-29 00:58:00,2026-10-29 00:58:00
+RET-00166,supplier,GRN-002033,PO-000608,,SUP-0002,Dimensional deviation (5.0% of lot),USR-011,closed,T001,P01,2026-11-01 07:45:00,2026-11-01 07:45:00
+RET-00167,supplier,GRN-002037,PO-001046,,SUP-0010,Functional failure on sample test (3.0% of lot),USR-012,closed,T001,P02,2026-11-01 05:23:00,2026-11-01 05:23:00
+RET-00168,supplier,GRN-002070,PO-000621,,SUP-0003,Dimensional deviation (2.9% of lot),USR-011,closed,T001,P01,2026-11-05 10:20:00,2026-11-05 10:20:00
+RET-00169,supplier,GRN-002093,PO-001063,,SUP-0013,Cosmetic scratches (2.8% of lot),USR-012,in_progress,T001,P02,2026-11-05 23:54:00,2026-11-05 23:54:00
+RET-00170,supplier,GRN-002127,PO-000215,,SUP-0002,Functional failure on sample test (33.3% of lot),USR-012,in_progress,T001,P02,2026-11-12 09:35:00,2026-11-12 09:35:00
+RET-00171,supplier,GRN-002132,PO-000622,,SUP-0004,Functional failure on sample test (2.7% of lot),USR-011,closed,T001,P01,2026-11-12 07:15:00,2026-11-12 07:15:00
+RET-00172,supplier,GRN-002137,PO-001037,,SUP-0003,Packaging damage in transit (7.7% of lot),USR-012,closed,T001,P02,2026-11-12 18:40:00,2026-11-12 18:40:00
+RET-00173,supplier,GRN-002145,PO-000661,,SUP-0009,Dimensional deviation (3.2% of lot),USR-011,in_progress,T001,P01,2026-11-15 03:01:00,2026-11-15 03:01:00
+RET-00174,supplier,GRN-002156,PO-000229,,SUP-0018,Packaging damage in transit (50.0% of lot),USR-011,closed,T001,P01,2026-11-16 21:09:00,2026-11-16 21:09:00
+RET-00175,supplier,GRN-002167,PO-001052,,SUP-0003,Packaging damage in transit (16.7% of lot),USR-012,closed,T001,P02,2026-11-17 14:57:00,2026-11-17 14:57:00
+RET-00176,supplier,GRN-002173,PO-000237,,SUP-0007,Moisture-sensitivity breach (50.0% of lot),USR-012,closed,T001,P02,2026-11-19 08:13:00,2026-11-19 08:13:00
+RET-00177,supplier,GRN-002176,PO-000654,,SUP-0008,Functional failure on sample test (1.4% of lot),USR-011,closed,T001,P01,2026-11-19 07:59:00,2026-11-19 07:59:00
+RET-00178,supplier,GRN-002185,PO-001078,,SUP-0013,Moisture-sensitivity breach (2.7% of lot),USR-012,closed,T001,P02,2026-11-19 22:35:00,2026-11-19 22:35:00
+RET-00179,supplier,GRN-002188,PO-000637,,SUP-0004,Moisture-sensitivity breach (1.9% of lot),USR-011,in_progress,T001,P01,2026-11-21 05:21:00,2026-11-21 05:21:00
+RET-00180,supplier,GRN-002191,PO-001056,,SUP-0015,Dimensional deviation (3.6% of lot),USR-012,in_progress,T001,P02,2026-11-20 20:35:00,2026-11-20 20:35:00
+RET-00181,supplier,GRN-002207,PO-000248,,SUP-0002,Cosmetic scratches (50.0% of lot),USR-012,in_progress,T001,P02,2026-11-25 01:33:00,2026-11-25 01:33:00
+RET-00182,supplier,GRN-002208,PO-000626,,SUP-0005,Moisture-sensitivity breach (3.7% of lot),USR-011,closed,T001,P01,2026-11-24 16:42:00,2026-11-24 16:42:00
+RET-00183,supplier,GRN-002210,PO-001052,,SUP-0003,Packaging damage in transit (6.7% of lot),USR-012,closed,T001,P02,2026-11-25 04:55:00,2026-11-25 04:55:00
+RET-00184,supplier,GRN-002222,PO-001052,,SUP-0003,Packaging damage in transit (4.8% of lot),USR-012,closed,T001,P02,2026-11-27 06:08:00,2026-11-27 06:08:00
+RET-00185,supplier,GRN-002231,PO-000658,,SUP-0012,Packaging damage in transit (7.1% of lot),USR-011,in_progress,T001,P01,2026-11-30 09:04:00,2026-11-30 09:04:00
+RET-00186,supplier,GRN-002232,PO-001067,,SUP-0003,Packaging damage in transit (9.1% of lot),USR-012,in_progress,T001,P02,2026-11-30 06:09:00,2026-11-30 06:09:00

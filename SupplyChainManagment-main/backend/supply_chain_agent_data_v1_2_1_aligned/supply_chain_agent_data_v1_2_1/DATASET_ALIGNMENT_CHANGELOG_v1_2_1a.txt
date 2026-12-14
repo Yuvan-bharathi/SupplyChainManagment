@@ -1,0 +1,22 @@
+Supply Chain Agent Dataset — Alignment Change Log
+Version: v1.2.1a (date semantics clarification)
+
+1. Clarified customer_orders.csv date meanings:
+   - created_at: order received/recorded timestamp
+   - requested_date: customer's requested delivery date
+   - promised_date: company's committed delivery date after capacity/resource
+     assessment and buffer consideration
+2. Explicitly documented that promised_date may be earlier or later than
+   requested_date; no blanket promised_date >= requested_date rule applies.
+3. Clarified order_fulfilment_schedules.csv:
+   - requested_date: customer requested delivery date
+   - approved_date: approved fulfilment date
+4. Documented future delivery-window fields:
+   promised_delivery_start_date and promised_delivery_end_date.
+   These are not populated in this revision because the current source only
+   provides one promised_date. No artificial range values were generated.
+5. Added a date-semantic validation check to tools/validate_v121.py.
+6. Preserved all original CSV business records and date values.
+
+Note: This is a dataset documentation/validation alignment, not a full
+independent revalidation of all business relationships or implementation.

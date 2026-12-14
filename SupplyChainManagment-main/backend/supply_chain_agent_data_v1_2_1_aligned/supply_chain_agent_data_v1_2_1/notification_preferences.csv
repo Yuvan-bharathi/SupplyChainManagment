@@ -1,0 +1,19 @@
+preference_id,user_id,normal_channels,critical_channels,digest,tenant_id,plant_id,created_at,updated_at
+NPF-001,USR-001,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-002,USR-002,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-003,USR-003,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-004,USR-004,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-005,USR-005,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-006,USR-006,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-007,USR-007,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-008,USR-008,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-009,USR-009,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-010,USR-010,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-011,USR-011,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-012,USR-012,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-013,USR-013,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-014,USR-014,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-015,USR-015,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-016,USR-016,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-017,USR-017,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+NPF-018,USR-018,"in_app,email","in_app,email,sms",none,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

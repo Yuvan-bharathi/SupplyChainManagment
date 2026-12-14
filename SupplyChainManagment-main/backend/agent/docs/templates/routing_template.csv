@@ -1,0 +1,4 @@
+product_id,plant_id,seq,work_center_id,operation_name,units_per_day,load_factor,lag_days
+PRD-001,P01,1,WC-001,SMT,2000,,1
+PRD-001,P01,2,WC-002,Assembly,1300,,0
+PRD-001,P01,3,WC-003,Test & Pack,2730,,0

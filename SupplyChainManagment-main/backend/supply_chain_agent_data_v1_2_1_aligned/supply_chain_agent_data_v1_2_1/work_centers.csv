@@ -1,0 +1,7 @@
+work_center_id,name,daily_capacity,tenant_id,plant_id,created_at,updated_at
+WC-001,SMT Line - Chennai Plant,2860,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+WC-002,Assembly Line - Chennai Plant,2600,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+WC-003,Test & Pack - Chennai Plant,2730,T001,P01,2025-12-01 00:05:00,2025-12-01 00:05:00
+WC-004,SMT Line - Noida Plant,2860,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+WC-005,Assembly Line - Noida Plant,2600,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00
+WC-006,Test & Pack - Noida Plant,2730,T001,P02,2025-12-01 00:05:00,2025-12-01 00:05:00

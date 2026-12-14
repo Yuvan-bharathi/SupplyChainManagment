@@ -1,0 +1,8 @@
+carrier_id,name,mode,rating,tenant_id,plant_id,created_at,updated_at
+CAR-001,Apex Roadways,road,4.4,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CAR-002,Southern Freightways,road,4.1,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CAR-003,Bharat Cargo Movers,road,3.9,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CAR-004,AirBridge Express,air,4.6,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CAR-005,Coastal Rail Cargo,rail,3.8,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CAR-006,Metro Courier Express,road,4.2,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00
+CAR-007,NorthWind Logistics,road,4.0,T001,,2025-12-01 00:05:00,2025-12-01 00:05:00

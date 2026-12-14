@@ -1,0 +1,6 @@
+{"id": "cm-01", "client_name": "ACME Industries Private Limited", "expect": {"status": "matched", "customer_id": "CUS-001"}}
+{"id": "cm-02", "client_name": "Acme Industry", "expect": {"status": "matched", "customer_id": "CUS-001"}}
+{"id": "cm-03", "client_name": "Apex Motors", "expect": {"status": "matched", "customer_id": "CUS-002"}}
+{"id": "cm-04", "client_name": "Globex Corporation", "expect": {"status": "unmatched"}}
+{"id": "cm-05", "client_name": "Zenith Steel", "expect": {"status": "ambiguous"}}
+{"id": "cm-06", "client_name": "", "expect": {"status": "unmatched"}}
