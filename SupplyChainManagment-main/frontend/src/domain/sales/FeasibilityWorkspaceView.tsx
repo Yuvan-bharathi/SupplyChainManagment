@@ -121,7 +121,7 @@ export const FeasibilityWorkspaceView: React.FC = () => {
     let active = true;
     const init = async () => {
       try {
-        const res = await apiClient.get<{ items?: any[] }>('/sales/orders');
+        const res = await apiClient.get<{ items?: any[] }>('/sales/orders?includeDrafts=true');
         if (!active) return;
         const mapped = (res.items ?? []).map((o) => ({
           id: o.order_id || o.id,
