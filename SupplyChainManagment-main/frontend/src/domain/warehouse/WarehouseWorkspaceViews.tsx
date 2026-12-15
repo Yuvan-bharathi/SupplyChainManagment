@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import {
   PackageCheck,
   Boxes,
@@ -473,6 +474,13 @@ export const MaterialReceivingGRNView: React.FC = () => {
           </div>
         )}
       </Card>
+
+      <DocumentCenterPanel
+        docType="goods_receipt_note"
+        entityId="*"
+        title="GRN & Rejection Debit Note Documents (Document Agent)"
+        allowGenerate={false}
+      />
     </div>
   );
 };

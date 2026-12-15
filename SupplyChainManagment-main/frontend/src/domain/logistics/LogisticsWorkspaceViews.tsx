@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import {
   Truck,
   PackageCheck,
@@ -1300,6 +1301,13 @@ export const ShippingDocumentationView: React.FC = () => {
   return (
     <div className="space-y-4 text-xs">
       <h1 className="text-xl font-bold text-slate-900">Dispatch Challans</h1>
+
+      <DocumentCenterPanel
+        docType="packing_list"
+        entityId="*"
+        title="Generated Shipping & Dispatch Documents (Document Agent)"
+        allowGenerate={false}
+      />
 
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

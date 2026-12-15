@@ -993,7 +993,21 @@ async def generate_final_sales_order(order_id: str):
         po = next((p for p in inbox if p.get("emailId") == order["sourceEmailId"]), None)
         if po:
             upsert_redis_row("sales_po_inbox", "emailId", {**po, "extractionStatus": "Order Created", "convertedOrderId": sales_order_no})
-    return {"ok": True, "salesOrderNumber": sales_order_no, "order": updated, "source": "redis"}
+    doc_record = None
+    try:
+        from app.services.document_agent_service import generate_document as gen_doc
+        doc_record = gen_doc(
+            store=None,
+            doc_type="order_confirmation",
+            entity_id=order_id,
+            tenant_id=str(order.get("tenant_id") or "T001"),
+            actor="Document Agent (SO Auto-Draft)",
+            order_id=order_id,
+            extra_facts={"salesOrderNumber": sales_order_no, **updated},
+        )
+    except Exception:
+        pass
+    return {"ok": True, "salesOrderNumber": sales_order_no, "order": updated, "document": doc_record, "source": "redis"}
 
 
 # ----------------------------------------------------------------------------

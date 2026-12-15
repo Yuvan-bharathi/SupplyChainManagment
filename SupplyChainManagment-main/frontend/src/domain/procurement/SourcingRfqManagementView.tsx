@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import {
   FileSpreadsheet,
   Plus,
@@ -707,6 +708,14 @@ export const SourcingRfqManagementView: React.FC = () => {
             )}
           </Card>
         </div>
+      )}
+      {selectedRfq && (
+        <DocumentCenterPanel
+          docType="rfq"
+          entityId={selectedRfq.id}
+          title={`RFQ & Quote Comparison Documents (${selectedRfq.rfqNumber})`}
+          extraDocTypes={[{ docType: 'quote_comparison', label: 'Generate Quote Comparison' }]}
+        />
       )}
     </div>
   );

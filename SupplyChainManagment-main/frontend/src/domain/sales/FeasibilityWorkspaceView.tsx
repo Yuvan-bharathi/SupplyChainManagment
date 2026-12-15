@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, CheckCircle2, Clock, Loader2, Play, Send, ShieldAlert } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
@@ -418,6 +419,17 @@ export const FeasibilityWorkspaceView: React.FC = () => {
           </div>
         </div>
       </Card>
+
+      <DocumentCenterPanel
+        docType="order_confirmation"
+        entityId={order.id}
+        orderId={order.id}
+        title="Sales Order & Invoice Documents (Document Agent)"
+        extraDocTypes={[
+          { docType: 'proforma_invoice', label: 'Generate Proforma Invoice' },
+          { docType: 'tax_invoice', label: 'Generate Tax Invoice' },
+        ]}
+      />
     </div>
   );
 };

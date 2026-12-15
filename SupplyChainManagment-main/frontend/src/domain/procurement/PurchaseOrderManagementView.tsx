@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import {
   RefreshCw,
   CheckCircle2,
@@ -310,6 +311,13 @@ export const PurchaseOrderManagementView: React.FC = () => {
             )}
           </Card>
         </div>
+      )}
+      {selectedPo && (
+        <DocumentCenterPanel
+          docType="purchase_order"
+          entityId={selectedPo.po_id}
+          title={`Purchase Order Documents (${selectedPo.po_id})`}
+        />
       )}
     </div>
   );

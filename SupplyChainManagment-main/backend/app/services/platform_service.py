@@ -6915,6 +6915,13 @@ class PlatformService:
                     response=resp,
                 ),
             )
+        if str(resp.get("status") or "").lower() == "approved":
+            try:
+                from app.services.document_agent_service import generate_document as gen_doc
+                doc = gen_doc(self.store, "purchase_order", po_id, tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (PO Auto-Draft)")
+                resp["documentId"] = doc.get("documentId")
+            except Exception:
+                pass
         return resp
 
     def record_receipt(
@@ -7238,7 +7245,17 @@ class PlatformService:
                     )
                 return result
 
-            return self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+            res = self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+            try:
+                from app.services.document_agent_service import generate_document as gen_doc
+                grn_doc = gen_doc(self.store, "goods_receipt_note", str(res.get("grnId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (GRN Auto-Draft)")
+                res["documentId"] = grn_doc.get("documentId")
+                if float(res.get("failedQty") or 0) > 0:
+                    dn_doc = gen_doc(self.store, "debit_note", str(res.get("grnId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (Rejection Debit Note)")
+                    res["debitNoteDocumentId"] = dn_doc.get("documentId")
+            except Exception:
+                pass
+            return res
 
     @staticmethod
     def _parse_positive_num(raw_val: Any, label: str = "value") -> float:
@@ -7549,7 +7566,14 @@ class PlatformService:
                     )
                 return result
 
-            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+            res = self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+            try:
+                from app.services.document_agent_service import generate_document as gen_doc
+                pkl_doc = gen_doc(self.store, "packing_list", str(res.get("shipmentId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (Shipment Auto-Draft)", order_id=order_id)
+                res["documentId"] = pkl_doc.get("documentId")
+            except Exception:
+                pass
+            return res
 
     def approve_shipment_booking(self, shipment_id: str, ctx: RequestContext) -> Dict[str, Any]:
         shp = self.store.shipments_by_id.get(shipment_id)
