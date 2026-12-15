@@ -247,18 +247,21 @@ async def convert_po_to_order(email_id: str):
         raise HTTPException(status_code=404, detail=f"PO inbox item '{email_id}' not found.")
 
     orders = _read_table("customer_orders")
-    if po.get("convertedOrderId"):
-        existing_order = next((o for o in orders if o.get("order_id") == po["convertedOrderId"]), None)
+    existing_ref = po.get("convertedOrderId") or po.get("draftOrderId")
+    if existing_ref:
+        existing_order = next((o for o in orders if o.get("order_id") == existing_ref), None)
         if existing_order:
-            return {"ok": True, "order": existing_order, "po": po, "alreadyConverted": True, "source": "redis"}
+            return {"ok": True, "order": existing_order, "po": po, "alreadyInitiated": True, "source": "redis"}
 
-    order_id = f"SO-2026-{514 + len(orders):04d}"
+    # Create a pre-order proposal (REQ-...) that must pass Validation, Feasibility, Dept Approvals, and Plant Head Approval
+    # before a real Sales Order (SO-...) can be created.
+    draft_id = f"REQ-2026-{514 + len(orders):04d}"
     qty = float(po.get("quantity") or 100)
     unit_price = float(po.get("unitPrice") or 420)
     ship_to = str(po.get("shipTo") or "Chennai Plant (P01)")
     plant_id = "P02" if "P02" in ship_to or "Noida" in ship_to else "P01"
-    new_order = {
-        "order_id": order_id,
+    new_proposal = {
+        "order_id": draft_id,
         "tenant_id": "T001",
         "plant_id": plant_id,
         "customer_id": po.get("customerId") or "CUST-1001",
@@ -270,6 +273,9 @@ async def convert_po_to_order(email_id: str):
         "uom": po.get("uom") or "PCS",
         "unitPrice": unit_price,
         "status": "PENDING_VALIDATION",
+        "isDraftProposal": True,
+        "salesOrderGenerated": False,
+        "salesOrderNumber": None,
         "priority": "Normal",
         "requestedDate": po.get("requestedDate") or "2026-12-30",
         "promisedDate": None,
@@ -280,32 +286,37 @@ async def convert_po_to_order(email_id: str):
         "sourceEmailId": email_id,
         "createdAt": datetime.now(timezone.utc).isoformat(),
     }
-    upsert_redis_row("customer_orders", "order_id", new_order)
+    upsert_redis_row("customer_orders", "order_id", new_proposal)
     upsert_redis_row(
         "customer_order_items",
         "order_item_id",
         {
-            "order_item_id": f"OI-{order_id}-1",
-            "order_id": order_id,
+            "order_item_id": f"OI-{draft_id}-1",
+            "order_id": draft_id,
             "tenant_id": "T001",
-            "material_code": new_order["materialCode"],
-            "description": new_order["material"],
+            "material_code": new_proposal["materialCode"],
+            "description": new_proposal["material"],
             "quantity": qty,
             "unit_price": unit_price,
-            "uom": new_order["uom"],
+            "uom": new_proposal["uom"],
         },
     )
-    updated_po = {**po, "extractionStatus": "Order Created", "convertedOrderId": order_id}
+    updated_po = {**po, "extractionStatus": "In Validation", "draftOrderId": draft_id}
     upsert_redis_row("sales_po_inbox", "emailId", updated_po)
-    return {"ok": True, "order": new_order, "po": updated_po, "source": "redis"}
+    return {"ok": True, "order": new_proposal, "po": updated_po, "source": "redis"}
 
 
 # ----------------------------------------------------------------------------
 # 3. CUSTOMER ORDERS (Create, List, Detail, Validate, Feasibility, Submit Approval)
 # ----------------------------------------------------------------------------
 @router.get("/orders")
-async def list_sales_orders(status: str = "", plant: str = "", q: str = ""):
+async def list_sales_orders(status: str = "", plant: str = "", q: str = "", includeDrafts: bool = False):
     orders = _read_table("customer_orders")
+    if not includeDrafts:
+        orders = [
+            o for o in orders
+            if not (o.get("isDraftProposal") and not o.get("salesOrderGenerated"))
+        ]
     if status and status != "ALL":
         sl = status.lower()
         orders = [o for o in orders if (o.get("status") or "").lower() == sl]
@@ -904,18 +915,24 @@ async def generate_final_sales_order(order_id: str):
             detail="Cannot generate Sales Order: Plant Head final approval is required.",
         )
 
-    sales_order_no = order.get("salesOrderNumber") or f"SO-CONF-{order_id.replace('SO-', '')}"
+    sales_order_no = order.get("salesOrderNumber") or f"SO-2026-{514 + len(orders):04d}"
     updated = upsert_redis_row(
         "customer_orders",
         "order_id",
         {
             **order,
             "status": "CONFIRMED",
+            "isDraftProposal": False,
             "salesOrderGenerated": True,
             "salesOrderNumber": sales_order_no,
             "confirmedAt": datetime.now(timezone.utc).isoformat(),
         },
     )
+    if order.get("sourceEmailId"):
+        inbox = _read_table("sales_po_inbox")
+        po = next((p for p in inbox if p.get("emailId") == order["sourceEmailId"]), None)
+        if po:
+            upsert_redis_row("sales_po_inbox", "emailId", {**po, "extractionStatus": "Order Created", "convertedOrderId": sales_order_no})
     return {"ok": True, "salesOrderNumber": sales_order_no, "order": updated, "source": "redis"}
 
 

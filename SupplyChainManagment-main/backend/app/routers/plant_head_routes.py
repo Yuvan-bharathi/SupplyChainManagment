@@ -183,7 +183,12 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
                 detail=f"Cannot approve order {order_id}: awaiting department approvals from {', '.join(pending_depts)}.",
             )
 
-    sales_order_no = f"SO-CONF-{order_id.replace('SO-', '')}" if is_approved else None
+    orders = _read_table("customer_orders")
+    order = next((o for o in orders if o.get("order_id") == order_id), None)
+    sales_order_no = (
+        (order.get("salesOrderNumber") if order else None)
+        or (f"SO-2026-{514 + len(orders):04d}" if order_id.startswith("REQ-") else f"SO-CONF-{order_id.replace('SO-', '')}")
+    ) if is_approved else None
 
     updated_approval = upsert_redis_row(
         "approval_requests",
@@ -198,8 +203,6 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
         },
     )
 
-    orders = _read_table("customer_orders")
-    order = next((o for o in orders if o.get("order_id") == order_id), None)
     if order:
         upsert_redis_row(
             "customer_orders",
@@ -207,12 +210,22 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
             {
                 **order,
                 "status": new_order_status,
+                "isDraftProposal": False if is_approved else order.get("isDraftProposal", False),
                 "salesOrderGenerated": is_approved,
                 "salesOrderNumber": sales_order_no if is_approved else None,
                 "committedDate": payload.approvedDate or order.get("requestedDate"),
                 "updatedAt": now_iso,
             },
         )
+        if is_approved and order.get("sourceEmailId"):
+            inbox = _read_table("sales_po_inbox")
+            po = next((p for p in inbox if p.get("emailId") == order["sourceEmailId"]), None)
+            if po:
+                upsert_redis_row(
+                    "sales_po_inbox",
+                    "emailId",
+                    {**po, "extractionStatus": "Order Created", "convertedOrderId": sales_order_no},
+                )
     ph_alert = next((a for a in _read_table("department_alerts") if a.get("alertId") == f"ALT-{order_id}-PH"), None)
     if ph_alert:
         upsert_redis_row(
