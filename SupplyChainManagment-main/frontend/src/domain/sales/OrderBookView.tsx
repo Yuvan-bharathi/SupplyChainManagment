@@ -4,6 +4,7 @@ import { BookOpen, Download, RotateCcw, Search } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { useRouter } from '@/core/router/RouterContext';
 import { ordersApi } from '@/services/api/supplyChainApi';
 type OrderListItem = Awaited<ReturnType<typeof ordersApi.list>>['items'][number];
@@ -158,8 +159,8 @@ export const OrderBookView: React.FC = () => {
             <tbody className="divide-y divide-[var(--border-subtle)]">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-6 text-center text-[var(--text-muted)]">
-                    Loading orders from PostgreSQL...
+                  <td colSpan={8} className="py-4">
+                    <GearLoader compact label="Loading orders..." />
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (

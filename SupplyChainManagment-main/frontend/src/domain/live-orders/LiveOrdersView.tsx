@@ -12,6 +12,7 @@ import {
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { agentLiveApi, newIdempotencyKey } from '@/services/api/agentLiveApi';
 import { useAgentLive } from '@/domain/agent-flow/useAgentLive';
 
@@ -222,9 +223,7 @@ export const LiveOrdersView: React.FC = () => {
               ))}
             </div>
           ) : (
-            <div className="text-sm text-[var(--text-muted)] py-8 text-center">
-              Loading agent trace for {selectedId}...
-            </div>
+            <GearLoader compact label={`Loading agent trace for ${selectedId}...`} />
           )}
 
           {feed.length > 0 && (

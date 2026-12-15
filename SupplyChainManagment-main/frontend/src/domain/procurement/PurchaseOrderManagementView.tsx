@@ -12,6 +12,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
@@ -176,7 +177,7 @@ export const PurchaseOrderManagementView: React.FC = () => {
       {loadError ? (
         <ApiErrorState error={loadError} onRetry={() => void loadPos()} />
       ) : loading ? (
-        <div className="h-56 rounded-xl border border-[var(--border-line)] bg-[var(--surface)] animate-pulse" />
+        <GearLoader label="Loading purchase orders..." />
       ) : filtered.length === 0 ? (
         <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
           No purchase orders match your filters in Plant {currentPlant}. Award an RFQ quote to generate a PO.
