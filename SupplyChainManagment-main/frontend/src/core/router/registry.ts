@@ -1,4 +1,4 @@
-import type { CanonicalRoute, MatchedRoute, RouteActionDefinition } from './types';
+import type { CanonicalRoute } from './types';
 
 export const CANONICAL_ROUTES: CanonicalRoute[] = [
   // ==========================================
@@ -1385,6 +1385,20 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
     notes: 'Warehouse KPIs and stock analytics',
   },
   {
+    path: '/app/warehouse/production-orders',
+    title: 'Production Orders & BOM',
+    area: 'Warehouse',
+    domain: 'Warehouse',
+    classification: 'R',
+    deferralCategory: 'NONE',
+    pageActionTier: 'view',
+    pageRequiredPermission: 'inventory.view',
+    actions: [],
+    permittedRoles: ['Warehouse / Receiving User', 'Order Commitment Approver', 'Supply Chain Manager', 'Platform Administrator'],
+    status: 'SCREEN IMPLEMENTED',
+    notes: 'Verify BOM components before issuing materials',
+  },
+  {
     path: '/app/logistics/shipments',
     title: 'Shipments & Dispatch Control',
     area: 'Logistics',
@@ -1863,6 +1877,24 @@ export const CANONICAL_ROUTES: CanonicalRoute[] = [
     ],
     status: 'SCREEN IMPLEMENTED',
     notes: 'Live telemetry across the 5 specialist agents: latency, tool execution, queue depths',
+  },
+  {
+    path: '/app/agent-logs',
+    title: 'Agent Execution Logs & Trace Register',
+    area: 'Agent Operations',
+    domain: 'Agent Ops',
+    classification: 'S',
+    deferralCategory: 'NONE',
+    pageActionTier: 'view',
+    pageRequiredPermission: 'agent_run.view',
+    actions: [],
+    permittedRoles: [
+      'Platform Administrator',
+      'Platform Support / Operations',
+      'Auditor',
+    ],
+    status: 'SCREEN IMPLEMENTED',
+    notes: 'Filterable agent execution register and step-by-step trace viewer',
   },
   {
     path: '/app/agent-operations/runs/:runId',

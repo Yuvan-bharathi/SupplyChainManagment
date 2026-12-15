@@ -243,6 +243,24 @@ async def convert_proposal_to_pr(proposal_id: str, request: Request, deps: Scope
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
+@router.post("/warehouse/material-issues", status_code=201)
+async def issue_material_to_production(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.record")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.issue_material_to_production(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/warehouse/cycle-counts", status_code=201)
+async def record_cycle_count(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.record")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.record_cycle_count(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
 @router.post("/procurement/rfqs", status_code=201)
 async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.create")

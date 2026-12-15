@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -32,7 +32,7 @@ export const InventorySubViews: React.FC<{
   const [trTo, setTrTo] = useState(currentPlant);
   const [trQty, setTrQty] = useState(500);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
@@ -51,11 +51,11 @@ export const InventorySubViews: React.FC<{
     } finally {
       setLoading(false);
     }
-  };
+  }, [mode, materialId, currentPlant, currentUser.id]);
 
   useEffect(() => {
-    loadData();
-  }, [mode, materialId, currentPlant, currentUser.id]);
+    void loadData();
+  }, [loadData]);
 
   const handleCreateTransfer = async (e: React.FormEvent) => {
     e.preventDefault();

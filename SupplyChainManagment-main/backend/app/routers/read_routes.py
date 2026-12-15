@@ -402,6 +402,18 @@ def get_replenishment_proposals(
     }
 
 
+@router.get("/procurement/contracts")
+def get_procurement_contracts(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.view")
+    return {"ok": True, "data": deps.service.get_procurement_contracts(deps.plant_id, deps.ctx)}
+
+
+@router.get("/warehouse/production-orders")
+def get_warehouse_production_orders(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "inventory.view")
+    return {"ok": True, "data": deps.service.get_warehouse_production_orders(deps.plant_id, deps.ctx)}
+
+
 @router.get("/procurement/rfqs")
 def get_rfqs(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.view")

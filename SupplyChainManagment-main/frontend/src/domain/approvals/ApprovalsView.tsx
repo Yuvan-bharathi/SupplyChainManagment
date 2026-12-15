@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -35,7 +35,7 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
-  const loadApprovals = async () => {
+  const loadApprovals = useCallback(async () => {
     setErrorMessage(null);
     const res = await fetchApprovalsViewData({ scope, plantId: currentPlant, page, limit: 12 });
     setApprovals(res.approvals);
@@ -43,15 +43,15 @@ export const ApprovalsView: React.FC<{ initialScope?: 'assigned' | 'department' 
     setTotalPages(res.totalPages);
     setTotalCount(res.totalCount);
     setLoadError(res.error);
-  };
+  }, [scope, currentPlant, page]);
 
   useEffect(() => {
     setPage(1);
   }, [currentPlant, scope]);
 
   useEffect(() => {
-    loadApprovals();
-  }, [currentPlant, scope, page]);
+    void loadApprovals();
+  }, [loadApprovals]);
 
   const handleDecision = async (
     approvalId: string,

@@ -2,18 +2,14 @@ import React, { useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
-  XCircle,
-  AlertTriangle,
   Lock,
   Eye,
   EyeOff,
-  Building2,
   ShieldAlert,
 } from 'lucide-react';
 import { useRouter } from '@/core/router/RouterContext';
 import {
   useAuthorization,
-  Authorized,
   SecurityAuthorizationError,
 } from '@/core/auth/AuthorizationGuard';
 import { useAuth } from '@/core/auth/AuthContext';

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AuthProvider } from '@/core/auth/AuthContext';
 import { RouterProvider } from '@/core/router/RouterContext';
 import { apiClient } from '@/services/api/client';
-import { inboundApi, inventoryApi } from '@/services/api/supplyChainApi';
+import { inboundApi, inventoryApi, procurementApi, warehouseApi } from '@/services/api/supplyChainApi';
 import {
   WarehouseCommandCenterView,
   MaterialReceivingGRNView,
@@ -15,6 +15,7 @@ import {
   FinishedGoodsReadinessView,
   InventoryExceptionsAlertsView,
   WarehousePerformanceAnalyticsView,
+  WarehouseProductionOrdersView,
 } from './WarehouseWorkspaceViews';
 
 describe('Warehouse Workflow 2 Integration (GRN -> QMS Release -> Inventory & Transfers)', () => {
@@ -55,6 +56,7 @@ describe('Warehouse Workflow 2 Integration (GRN -> QMS Release -> Inventory & Tr
     expect(wrap(<FinishedGoodsReadinessView />)).toContain('Finished Goods &amp; Dispatch Readiness');
     expect(wrap(<InventoryExceptionsAlertsView />)).toContain('Inventory Exceptions &amp; Alerts');
     expect(wrap(<WarehousePerformanceAnalyticsView />)).toContain('Warehouse Performance Analytics');
+    expect(wrap(<WarehouseProductionOrdersView />)).toContain('Production Orders &amp; BOM Verification');
   });
 
   it('calls live inboundApi and inventoryApi endpoints with expected paths, payloads, and idempotency keys', async () => {
@@ -120,5 +122,25 @@ describe('Warehouse Workflow 2 Integration (GRN -> QMS Release -> Inventory & Tr
 
     await inventoryApi.receiveTransfer('TRF-100', { receivedQty: 25 }, 'idem-trf-rec-1');
     expect(postSpy).toHaveBeenCalledWith('/inventory/transfers/TRF-100/receive', { receivedQty: 25 }, 'idem-trf-rec-1');
+
+    await warehouseApi.listProductionOrders('P01');
+    expect(getSpy).toHaveBeenCalledWith('/warehouse/production-orders', { plant_id: 'P01' });
+
+    await warehouseApi.issueMaterial({ materialId: 'MAT-001', quantity: 5, plantId: 'P01', workOrderId: 'WO-1' }, 'idem-iss-1');
+    expect(postSpy).toHaveBeenCalledWith(
+      '/warehouse/material-issues',
+      { materialId: 'MAT-001', quantity: 5, plantId: 'P01', workOrderId: 'WO-1' },
+      'idem-iss-1',
+    );
+
+    await warehouseApi.recordCycleCount({ materialId: 'MAT-001', countedQty: 40, plantId: 'P01' }, 'idem-cc-1');
+    expect(postSpy).toHaveBeenCalledWith(
+      '/warehouse/cycle-counts',
+      { materialId: 'MAT-001', countedQty: 40, plantId: 'P01' },
+      'idem-cc-1',
+    );
+
+    await procurementApi.listContracts('P01');
+    expect(getSpy).toHaveBeenCalledWith('/procurement/contracts', { plant_id: 'P01' });
   });
 });

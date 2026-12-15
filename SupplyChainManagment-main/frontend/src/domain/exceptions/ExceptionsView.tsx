@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -9,7 +9,7 @@ import type { WorkflowExceptionDto } from '@/services/api/types';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useAuthorization } from '@/core/auth/AuthorizationGuard';
 import { useRouter } from '@/core/router/RouterContext';
-import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { AlertTriangle, CheckCircle2, ArrowRight } from 'lucide-react';
 
@@ -25,7 +25,7 @@ export const ExceptionsView: React.FC<{ focusExceptionId?: string }> = ({ focusE
   const [msg, setMsg] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
@@ -45,11 +45,11 @@ export const ExceptionsView: React.FC<{ focusExceptionId?: string }> = ({ focusE
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentPlant, currentUser.id, filterStatus, focusExceptionId]);
 
   useEffect(() => {
-    loadData();
-  }, [currentPlant, currentUser.id, filterStatus, focusExceptionId]);
+    void loadData();
+  }, [loadData]);
 
   const canResolve = canExecuteAction('resolve_exception') || currentUser.permissions.includes('exception.resolve') || currentUser.permissions.includes('system.all');
 

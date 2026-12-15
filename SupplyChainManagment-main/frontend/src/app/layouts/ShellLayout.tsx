@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import {
   useAuth } from '@/core/auth/AuthContext';
 import {
@@ -49,7 +49,7 @@ interface ShellLayoutProps {
 }
 
 export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
-  const { currentUser, currentPlant, isSimulatedDev, hasPermission, isAuthenticated, login, logout } = useAuth();
+  const { currentUser, currentPlant, hasPermission, isAuthenticated, login, logout } = useAuth();
   const { pathname, navigate } = useRouter();
   const [collapsed, setCollapsed] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -60,7 +60,7 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
   const [notifError, setNotifError] = useState<ClassifiedApiError | null>(null);
 
-  const loadDeptAlerts = async () => {
+  const loadDeptAlerts = useCallback(async () => {
     try {
       const res = await apiClient.get<{ items?: any[] }>(
         `/sales/department-alerts?userId=${encodeURIComponent(currentUser.id)}&role=${encodeURIComponent(currentUser.role)}`,
@@ -69,13 +69,13 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
     } catch {
       // Ignore transient poll errors
     }
-  };
+  }, [currentUser.id, currentUser.role]);
 
   useEffect(() => {
     void loadDeptAlerts();
     const timer = setInterval(() => void loadDeptAlerts(), 15000);
     return () => clearInterval(timer);
-  }, [currentUser.id, currentUser.role]);
+  }, [loadDeptAlerts]);
 
   const pendingDeptCount = currentUser.role === 'Order Manager' ? deptAlerts.filter((a) => a.status === 'Approved').length : deptAlerts.filter((a) => a.status === 'Pending').length;
 

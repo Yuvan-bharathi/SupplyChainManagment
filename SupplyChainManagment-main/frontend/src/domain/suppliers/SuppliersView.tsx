@@ -1,11 +1,11 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { fetchSuppliersData } from '@/domain/criticalViewActions';
-import { Users2, Globe, ShieldCheck } from 'lucide-react';
+import { Users2, Globe } from 'lucide-react';
 
 interface SupplierRow {
   supplier_id: string;

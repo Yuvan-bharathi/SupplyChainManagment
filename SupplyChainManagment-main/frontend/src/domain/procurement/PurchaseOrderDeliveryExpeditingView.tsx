@@ -4,6 +4,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { inboundApi, procurementApi } from '@/services/api/supplyChainApi';
@@ -81,7 +82,7 @@ export const PurchaseOrderDeliveryExpeditingView: React.FC = () => {
           <Truck className="w-4 h-4 text-violet-600" /> Purchase Order Delivery Status
         </h2>
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading Purchase Orders...</div>
+          <GearLoader compact label="Loading Purchase Orders..." />
         ) : filtered.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No Purchase Orders found for Plant {currentPlant}.</div>
         ) : (

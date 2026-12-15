@@ -19,9 +19,10 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, formatMutationError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
-import { agentTriggersApi, inboundApi, inventoryApi, procurementApi } from '@/services/api/supplyChainApi';
+import { agentTriggersApi, inboundApi, inventoryApi, logisticsApi, procurementApi, warehouseApi } from '@/services/api/supplyChainApi';
 import type { InboundReceiptDto, InventorySummaryDto, ShortageDto } from '@/services/api/types';
 
 function useWarehouseInventory(plantId?: string) {
@@ -142,7 +143,7 @@ export const WarehouseCommandCenterView: React.FC = () => {
         <Card className="lg:col-span-8 p-4 bg-white space-y-3 overflow-x-auto">
           <h2 className="text-sm font-bold text-slate-900">Live Warehouse Inventory Snapshot</h2>
           {loading ? (
-            <div className="py-8 text-center text-slate-400">Loading live inventory...</div>
+            <GearLoader compact label="Loading live inventory..." />
           ) : items.length === 0 ? (
             <div className="py-8 text-center text-slate-400">No inventory stock records found for this plant.</div>
           ) : (
@@ -408,7 +409,7 @@ export const MaterialReceivingGRNView: React.FC = () => {
 
       <Card className="p-4 bg-white overflow-x-auto">
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading GRN receipts...</div>
+          <GearLoader compact label="Loading GRN receipts..." />
         ) : receipts.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No Goods Receipt Notes recorded for {currentPlant || 'this plant'} yet.</div>
         ) : (
@@ -521,7 +522,7 @@ export const WarehouseInventoryView: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <Card className={`${selected ? 'lg:col-span-8' : 'lg:col-span-12'} p-4 bg-white overflow-x-auto`}>
           {loading ? (
-            <div className="py-8 text-center text-slate-400">Loading stock balances...</div>
+            <GearLoader compact label="Loading stock balances..." />
           ) : filtered.length === 0 ? (
             <div className="py-8 text-center text-slate-400">No matching inventory records found.</div>
           ) : (
@@ -591,15 +592,54 @@ export const WarehouseInventoryView: React.FC = () => {
  * PAGE 4: MATERIAL ISSUE & PRODUCTION REQUESTS
  * ==========================================================================*/
 export const MaterialIssueRequestsView: React.FC = () => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const { items, shortages, loading, error, reload } = useWarehouseInventory(currentPlant);
+  const [materialId, setMaterialId] = useState('');
+  const [quantity, setQuantity] = useState('10');
+  const [workOrderId, setWorkOrderId] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const canIssue =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('grn.record') ||
+    currentUser.role === 'Warehouse / Receiving User' ||
+    currentUser.role === 'Supply Chain Manager';
+
+  const handleIssue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetMat = materialId || items[0]?.materialId || '';
+    const qty = Number(quantity);
+    if (!targetMat || !Number.isFinite(qty) || qty <= 0) {
+      setActionError('Valid material and positive issue quantity are required.');
+      return;
+    }
+    setSubmitting(true);
+    setFeedback(null);
+    setActionError(null);
+    try {
+      const res = await warehouseApi.issueMaterial({
+        materialId: targetMat,
+        quantity: qty,
+        plantId: currentPlant,
+        workOrderId: workOrderId.trim() || undefined,
+      });
+      setFeedback(`Issued ${res.issuedQty} of ${res.materialId} (${res.movementId}); remaining on-hand: ${res.remainingOnHand}.`);
+      await reload();
+    } catch (err) {
+      setActionError(formatMutationError(err, 'Unable to issue material to production.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Material Issue &amp; Production Readiness</h1>
-          <p className="text-xs text-slate-500">Track material allocations and component shortages for production orders</p>
+          <p className="text-xs text-slate-500">Issue stock to production work orders and monitor component shortages</p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => void reload()}>
           <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
@@ -607,9 +647,43 @@ export const MaterialIssueRequestsView: React.FC = () => {
         </Button>
       </div>
       {error && <ApiErrorState error={error} onRetry={reload} />}
+      {actionError && <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800">{actionError}</div>}
+      {feedback && <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800">{feedback}</div>}
+
+      {canIssue && items.length > 0 && (
+        <Card className="p-4 bg-white">
+          <form onSubmit={handleIssue} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Material</label>
+              <select
+                value={materialId || items[0]?.materialId || ''}
+                onChange={(e) => setMaterialId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white"
+              >
+                {items.map((i) => (
+                  <option key={i.materialId} value={i.materialId}>
+                    {i.materialCode} · {i.materialName} (On-hand: {i.buckets.grossPhysicalOnHand})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Issue Qty</label>
+              <input type="number" min="1" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Work Order Ref</label>
+              <input type="text" value={workOrderId} onChange={(e) => setWorkOrderId(e.target.value)} placeholder="WO-0001 (optional)" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <Button type="submit" variant="primary" size="sm" disabled={submitting}>
+              {submitting ? 'Issuing...' : 'Issue Material'}
+            </Button>
+          </form>
+        </Card>
+      )}
       <Card className="p-4 bg-white overflow-x-auto">
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading material allocations...</div>
+          <GearLoader compact label="Loading material allocations..." />
         ) : items.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No material allocation data found.</div>
         ) : (
@@ -816,7 +890,7 @@ export const WarehouseTransfersView: React.FC = () => {
           <ArrowLeftRight className="w-4 h-4 text-violet-600" /> Inter-Plant Stock Transfers
         </h2>
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading stock transfers...</div>
+          <GearLoader compact label="Loading stock transfers..." />
         ) : transfers.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No inter-plant transfers found.</div>
         ) : (
@@ -892,15 +966,55 @@ export const WarehouseTransfersView: React.FC = () => {
  * PAGE 6: STOCK AUDIT & INVENTORY RECONCILIATION
  * ==========================================================================*/
 export const StockAuditReconciliationView: React.FC = () => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const { items, loading, error, reload } = useWarehouseInventory(currentPlant);
+  const [materialId, setMaterialId] = useState('');
+  const [countedQty, setCountedQty] = useState('');
+  const [reason, setReason] = useState('Scheduled physical cycle count');
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const canAdjust =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('grn.record') ||
+    currentUser.role === 'Warehouse / Receiving User' ||
+    currentUser.role === 'Supply Chain Manager';
+
+  const handleCycleCount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetMat = materialId || items[0]?.materialId || '';
+    const qty = Number(countedQty);
+    if (!targetMat || countedQty.trim() === '' || !Number.isFinite(qty) || qty < 0) {
+      setActionError('Valid material and non-negative counted quantity are required.');
+      return;
+    }
+    setSubmitting(true);
+    setFeedback(null);
+    setActionError(null);
+    try {
+      const res = await warehouseApi.recordCycleCount({
+        materialId: targetMat,
+        countedQty: qty,
+        plantId: currentPlant,
+        reason: reason.trim() || undefined,
+      });
+      setFeedback(`Cycle count ${res.movementId} recorded for ${res.materialId}: system=${res.systemOnHand}, counted=${res.countedQty}, variance=${res.variance}.`);
+      setCountedQty('');
+      await reload();
+    } catch (err) {
+      setActionError(formatMutationError(err, 'Unable to record cycle count adjustment.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Stock Audit &amp; Inventory Reconciliation</h1>
-          <p className="text-xs text-slate-500">Review physical vs. net available inventory balances across plant locations</p>
+          <p className="text-xs text-slate-500">Record physical cycle counts and reconcile inventory balances</p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => void reload()}>
           <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
@@ -908,12 +1022,46 @@ export const StockAuditReconciliationView: React.FC = () => {
         </Button>
       </div>
       {error && <ApiErrorState error={error} onRetry={reload} />}
+      {actionError && <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800">{actionError}</div>}
+      {feedback && <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800">{feedback}</div>}
+
+      {canAdjust && items.length > 0 && (
+        <Card className="p-4 bg-white">
+          <form onSubmit={handleCycleCount} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Material</label>
+              <select
+                value={materialId || items[0]?.materialId || ''}
+                onChange={(e) => setMaterialId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white"
+              >
+                {items.map((i) => (
+                  <option key={i.materialId} value={i.materialId}>
+                    {i.materialCode} · {i.materialName} (System: {i.buckets.grossPhysicalOnHand})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Physical Counted Qty</label>
+              <input type="number" min="0" step="any" value={countedQty} onChange={(e) => setCountedQty(e.target.value)} placeholder="Enter counted qty" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Audit Reason</label>
+              <input type="text" value={reason} onChange={(e) => setReason(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <Button type="submit" variant="primary" size="sm" disabled={submitting}>
+              {submitting ? 'Recording...' : 'Submit Cycle Count'}
+            </Button>
+          </form>
+        </Card>
+      )}
       <Card className="p-4 bg-white overflow-x-auto">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-3">
           <ClipboardCheck className="w-4 h-4 text-violet-600" /> Live Stock Bucket Reconciliation
         </div>
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading reconciliation data...</div>
+          <GearLoader compact label="Loading reconciliation data..." />
         ) : items.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No stock records found.</div>
         ) : (
@@ -949,30 +1097,109 @@ export const StockAuditReconciliationView: React.FC = () => {
  * PAGE 7: FINISHED GOODS & DISPATCH READINESS
  * ==========================================================================*/
 export const FinishedGoodsReadinessView: React.FC = () => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const { items, loading, error, reload } = useWarehouseInventory(currentPlant);
   const finishedGoods = items.filter((i) => i.category.toLowerCase().includes('finish') || i.category.toLowerCase().includes('product'));
   const displayItems = finishedGoods.length > 0 ? finishedGoods : items;
+
+  const [showHandover, setShowHandover] = useState(false);
+  const [orderId, setOrderId] = useState('');
+  const [orderItemId, setOrderItemId] = useState('');
+  const [carrierId, setCarrierId] = useState('CAR-001');
+  const [handoverQty, setHandoverQty] = useState('1');
+  const [submitting, setSubmitting] = useState(false);
+  const [handoverMsg, setHandoverMsg] = useState<string | null>(null);
+  const [handoverErr, setHandoverErr] = useState<string | null>(null);
+
+  const canHandover =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('shipment.create') ||
+    currentUser.role === 'Logistics Manager' ||
+    currentUser.role === 'Supply Chain Manager';
+
+  const handleLogisticsHandover = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const qty = Number(handoverQty);
+    if (!orderId.trim() || !orderItemId.trim() || !carrierId.trim() || !Number.isFinite(qty) || qty <= 0) {
+      setHandoverErr('Order ID, Order Item ID, Carrier ID, and positive quantity are required.');
+      return;
+    }
+    setSubmitting(true);
+    setHandoverMsg(null);
+    setHandoverErr(null);
+    try {
+      const res = await logisticsApi.createShipment({
+        orderId: orderId.trim(),
+        carrierId: carrierId.trim(),
+        packages: [{ orderItemId: orderItemId.trim(), quantity: qty }],
+      });
+      setHandoverMsg(`Handed over to Logistics Dispatch: Shipment ${res?.id || res?.shipmentNumber || 'created'}.`);
+      setShowHandover(false);
+      await reload();
+    } catch (err) {
+      setHandoverErr(formatMutationError(err, 'Unable to hand over finished goods to Logistics Dispatch.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Finished Goods &amp; Dispatch Readiness</h1>
-          <p className="text-xs text-slate-500">Verify available stock ready for customer dispatch</p>
+          <p className="text-xs text-slate-500">Verify available stock ready for customer dispatch and hand over to Logistics</p>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => void reload()}>
-          <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => void reload()}>
+            <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+          {canHandover && (
+            <Button variant="primary" size="sm" onClick={() => setShowHandover((v) => !v)}>
+              Hand Over to Logistics Dispatch
+            </Button>
+          )}
+        </div>
       </div>
       {error && <ApiErrorState error={error} onRetry={reload} />}
+      {handoverErr && <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800">{handoverErr}</div>}
+      {handoverMsg && <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800">{handoverMsg}</div>}
+
+      {showHandover && canHandover && (
+        <Card className="p-4 bg-white">
+          <form onSubmit={handleLogisticsHandover} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Order ID</label>
+              <input type="text" value={orderId} onChange={(e) => setOrderId(e.target.value)} placeholder="SO-000001" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Order Item ID</label>
+              <input type="text" value={orderItemId} onChange={(e) => setOrderItemId(e.target.value)} placeholder="SOI-000001" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Carrier ID</label>
+              <input type="text" value={carrierId} onChange={(e) => setCarrierId(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Quantity</label>
+              <input type="number" min="1" step="any" value={handoverQty} onChange={(e) => setHandoverQty(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm" disabled={submitting}>
+                {submitting ? 'Handing Over...' : 'Create Shipment'}
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setShowHandover(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Card>
+      )}
       <Card className="p-4 bg-white overflow-x-auto">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-3">
           <Package className="w-4 h-4 text-violet-600" /> Dispatchable Stock Summary
         </div>
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading finished goods...</div>
+          <GearLoader compact label="Loading finished goods..." />
         ) : displayItems.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No finished goods inventory found.</div>
         ) : (
@@ -1012,9 +1239,33 @@ export const FinishedGoodsReadinessView: React.FC = () => {
  * PAGE 8: INVENTORY EXCEPTIONS & ALERTS
  * ==========================================================================*/
 export const InventoryExceptionsAlertsView: React.FC = () => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const { items, shortages, loading, error, reload } = useWarehouseInventory(currentPlant);
+  const [rebalancing, setRebalancing] = useState(false);
+  const [rebMsg, setRebMsg] = useState<string | null>(null);
+  const [rebError, setRebError] = useState<string | null>(null);
   const exceptions = items.filter((i) => i.currentNetAvailable <= 0 || (i.reorderPoint > 0 && i.currentNetAvailable < i.reorderPoint) || i.buckets.qualityHeld > 0);
+  const canRebalance =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('inventory.transfer.propose') ||
+    currentUser.role === 'Supply Chain Manager';
+
+  const handleRebalance = async () => {
+    setRebalancing(true);
+    setRebMsg(null);
+    setRebError(null);
+    try {
+      const res = await agentTriggersApi.proposeRebalance({ plantId: currentPlant });
+      setRebMsg(
+        `AI Rebalance scan complete: ${res.recommendations?.length ?? 0} transfer recommendation(s) found, ${res.proposalsCreated ?? 0} transfer proposal(s) queued for human approval.`,
+      );
+      await reload();
+    } catch (err) {
+      setRebError(formatMutationError(err, 'Unable to run AI rebalance proposal.'));
+    } finally {
+      setRebalancing(false);
+    }
+  };
 
   return (
     <div className="space-y-4 text-xs">
@@ -1023,15 +1274,25 @@ export const InventoryExceptionsAlertsView: React.FC = () => {
           <h1 className="text-xl font-bold text-slate-900">Inventory Exceptions &amp; Alerts</h1>
           <p className="text-xs text-slate-500">Live stock shortages, reorder breaches, and quality quarantine exceptions</p>
         </div>
-        <Button variant="secondary" size="sm" onClick={() => void reload()}>
-          <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => void reload()}>
+            <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+          {canRebalance && (
+            <Button variant="primary" size="sm" onClick={() => void handleRebalance()} disabled={rebalancing}>
+              <Sparkles className="w-3.5 h-3.5 mr-1" />
+              {rebalancing ? 'Generating...' : 'Generate Transfer / Allocation Plan'}
+            </Button>
+          )}
+        </div>
       </div>
       {error && <ApiErrorState error={error} onRetry={reload} />}
+      {rebError && <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800">{rebError}</div>}
+      {rebMsg && <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800">{rebMsg}</div>}
       <Card className="p-4 bg-white space-y-2.5">
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading inventory exceptions...</div>
+          <GearLoader compact label="Loading inventory exceptions..." />
         ) : exceptions.length === 0 && shortages.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No active inventory exceptions for {currentPlant || 'this plant'}.</div>
         ) : (
@@ -1133,6 +1394,98 @@ export const WarehousePerformanceAnalyticsView: React.FC = () => {
           Total Net Available across tracked SKUs: {totalNet.toLocaleString()}
         </div>
       </Card>
+    </div>
+  );
+};
+
+/* ============================================================================
+ * PAGE 10: PRODUCTION ORDERS & BOM VERIFICATION
+ * ==========================================================================*/
+export const WarehouseProductionOrdersView: React.FC = () => {
+  const { currentPlant } = useAuth();
+  const [workOrders, setWorkOrders] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<ClassifiedApiError | null>(null);
+
+  const loadWorkOrders = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await warehouseApi.listProductionOrders(currentPlant);
+      setWorkOrders(Array.isArray(res) ? res : []);
+    } catch (err) {
+      setWorkOrders([]);
+      setError(classifyApiError(err, 'Unable to load warehouse production orders and BOM availability.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [currentPlant]);
+
+  useEffect(() => {
+    void loadWorkOrders();
+  }, [loadWorkOrders]);
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">Production Orders &amp; BOM Verification</h1>
+          <p className="text-xs text-slate-500">Verify BOM component availability before issuing materials for Plant {currentPlant}</p>
+        </div>
+        <Button variant="secondary" size="sm" onClick={() => void loadWorkOrders()}>
+          <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
+          Refresh
+        </Button>
+      </div>
+
+      {error && <ApiErrorState error={error} onRetry={loadWorkOrders} />}
+
+      {loading ? (
+        <GearLoader label="Loading production work orders..." />
+      ) : workOrders.length === 0 ? (
+        <Card className="p-8 text-center text-slate-400">No production work orders found for Plant {currentPlant}.</Card>
+      ) : (
+        <div className="space-y-3">
+          {workOrders.map((wo) => (
+            <Card key={wo.workOrderId} className="p-4 bg-white space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-slate-900">
+                  {wo.workOrderId} · Order {wo.orderId} · Product {wo.productId} (Qty: {wo.quantity})
+                </div>
+                <Badge variant={wo.status === 'completed' ? 'green' : 'purple'}>{wo.status}</Badge>
+              </div>
+              {Array.isArray(wo.bomComponents) && wo.bomComponents.length > 0 ? (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] text-slate-500">
+                      <th className="py-1.5 px-2">Component</th>
+                      <th className="py-1.5 px-2">Required Qty</th>
+                      <th className="py-1.5 px-2">Net Available</th>
+                      <th className="py-1.5 px-2">Shortfall</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {wo.bomComponents.map((c: any) => (
+                      <tr key={c.materialId}>
+                        <td className="py-1.5 px-2 font-medium">{c.materialCode} · {c.materialName}</td>
+                        <td className="py-1.5 px-2">{c.requiredQty}</td>
+                        <td className="py-1.5 px-2">{c.netAvailable}</td>
+                        <td className="py-1.5 px-2">
+                          <Badge variant={c.shortfall > 0 ? 'red' : 'green'}>
+                            {c.shortfall > 0 ? `Short ${c.shortfall}` : 'Ready'}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div className="text-slate-400">No BOM items linked to {wo.bomId || wo.productId}.</div>
+              )}
+            </Card>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

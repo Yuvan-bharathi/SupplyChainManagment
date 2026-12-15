@@ -3,7 +3,6 @@ import { findCanonicalRoute } from '../router/registry';
 import { DEV_PLATFORM_PERSONAS } from '../../dev/personas';
 import { SecurityAuthorizationError } from './AuthorizationGuard';
 import type { UserIdentity } from './types';
-import type { RouteActionDefinition, DataScopeRequirement } from '../router/types';
 
 // Deterministic authorization evaluator mirroring AuthorizationGuard logic
 function evaluateRouteAccess(user: UserIdentity, path: string) {

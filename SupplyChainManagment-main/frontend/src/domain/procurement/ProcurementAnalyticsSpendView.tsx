@@ -4,6 +4,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { procurementApi, suppliersApi } from '@/services/api/supplyChainApi';
@@ -95,7 +96,7 @@ export const ProcurementAnalyticsSpendView: React.FC = () => {
           <BarChart3 className="w-4 h-4 text-violet-600" /> Top Suppliers by Committed PO Spend
         </h2>
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading supplier spend breakdown...</div>
+          <GearLoader compact label="Loading supplier spend breakdown..." />
         ) : spendBySupplier.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No Purchase Order spend recorded for Plant {currentPlant}.</div>
         ) : (

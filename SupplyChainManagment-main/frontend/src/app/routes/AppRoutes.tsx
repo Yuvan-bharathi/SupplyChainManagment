@@ -10,7 +10,6 @@ import { ParamRouteView } from '@/app/views/ParamRouteView';
 
 // Domain views
 import { CommandCentreView } from '@/domain/command-centre/CommandCentreView';
-import { OrdersView } from '@/domain/orders/OrdersView';
 import { CustomerOrderManagementModule } from '@/domain/customer-orders/CustomerOrderManagementModule';
 import { LiveOrdersView } from '@/domain/live-orders/LiveOrdersView';
 import { SalesDashboardView } from '@/domain/sales/SalesDashboardView';
@@ -46,10 +45,10 @@ import {
   FinishedGoodsReadinessView,
   InventoryExceptionsAlertsView,
   WarehousePerformanceAnalyticsView,
+  WarehouseProductionOrdersView,
 } from '@/domain/warehouse/WarehouseWorkspaceViews';
 import { InventoryView } from '@/domain/inventory/InventoryView';
 import { InventorySubViews } from '@/domain/inventory/InventorySubViews';
-import { ProcurementView } from '@/domain/procurement/ProcurementView';
 import { ProcurementDashboardView } from '@/domain/procurement/ProcurementDashboardView';
 import { PurchaseRequisitionsView } from '@/domain/procurement/PurchaseRequisitionsView';
 import { SourcingRfqManagementView } from '@/domain/procurement/SourcingRfqManagementView';
@@ -193,6 +192,8 @@ export const AppRoutes: React.FC = () => {
       return <InventoryExceptionsAlertsView />;
     case '/app/warehouse/analytics':
       return <WarehousePerformanceAnalyticsView />;
+    case '/app/warehouse/production-orders':
+      return <WarehouseProductionOrdersView />;
     case '/app/inventory':
       return <InventoryView />;
 
@@ -299,6 +300,9 @@ export const AppRoutes: React.FC = () => {
 
     case '/app/agent-operations/integrations':
       return <AgentOpsView initialTab="integrations" />;
+
+    case '/app/agent-logs':
+      return <AgentOpsView initialTab="logs" />;
 
     case '/app/plant-head/inventory':
       return <SupplyChainOverviewView />;

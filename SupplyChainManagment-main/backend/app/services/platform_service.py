@@ -11330,5 +11330,252 @@ class PlatformService:
 
             return self.store.run_transaction(self._actor(ctx), "CONVERT_PROPOSAL_TO_PR", _tx_fn)
 
+    # -----------------------------------------------------------------------
+    # Warehouse Production Orders / Material Issue / Cycle Counts / Contracts
+    # -----------------------------------------------------------------------
+
+    def get_warehouse_production_orders(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Dict[str, Any]]:
+        work_orders = list(
+            reversed(self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)[-50:])
+        )
+        inv_items = self.get_inventory_summary(plant_id, deduct_safety_stock=True, ctx=ctx)
+        inv_by_mat = {str(i.get("materialId") or ""): i for i in inv_items}
+
+        result: List[Dict[str, Any]] = []
+        for wo in work_orders:
+            prod_id = str(wo.get("product_id") or "")
+            bom_id = str(wo.get("bom_id") or "")
+            if not bom_id and prod_id:
+                boms = self.store.boms_by_product_id.get(prod_id, [])
+                if boms:
+                    bom_id = str(boms[0].get("bom_id") or "")
+            wo_qty = max(1.0, _num(wo.get("quantity") or wo.get("planned_qty") or 1))
+            bom_lines: List[Dict[str, Any]] = []
+            for bi in self.store.bom_items_by_bom_id.get(bom_id, []):
+                mat_id = str(bi.get("material_id") or "")
+                mat = self.store.materials_by_id.get(mat_id) or {}
+                qty_per = _num(bi.get("quantity_per") or bi.get("qty_per_unit") or 1)
+                req_qty = round(qty_per * wo_qty, 2)
+                inv = inv_by_mat.get(mat_id)
+                net_avail = float(inv.get("currentNetAvailable") or 0) if inv else 0.0
+                bom_lines.append(
+                    {
+                        "materialId": mat_id,
+                        "materialCode": mat.get("code") or mat_id,
+                        "materialName": mat.get("name") or mat_id,
+                        "requiredQty": req_qty,
+                        "netAvailable": net_avail,
+                        "shortfall": round(max(0.0, req_qty - net_avail), 2),
+                    }
+                )
+            result.append(
+                {
+                    "workOrderId": wo.get("work_order_id") or wo.get("id") or "",
+                    "orderId": wo.get("order_id") or "",
+                    "productId": prod_id,
+                    "bomId": bom_id,
+                    "plantId": wo.get("plant_id") or "",
+                    "quantity": wo_qty,
+                    "status": wo.get("status") or "scheduled",
+                    "bomComponents": bom_lines,
+                }
+            )
+        return result
+
+    def issue_material_to_production(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or "").strip()
+        qty = payload.get("quantity")
+        if not material_id or not isinstance(qty, (int, float)) or isinstance(qty, bool) or float(qty) <= 0:
+            raise HttpError(400, "INVALID_MATERIAL_ISSUE", "materialId and positive quantity are required.")
+        issue_qty = float(qty)
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        reference = str(payload.get("workOrderId") or payload.get("reference") or "PROD-ISSUE").strip()
+
+        operation = "POST:/warehouse/material-issues"
+        request_hash = json.dumps(
+            {"materialId": material_id, "quantity": issue_qty, "plantId": plant_id, "reference": reference},
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["inventory_stock", "inventory_movements"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, f"{plant_id}:{material_id}", idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            stock_row = self._find_stock_row(ctx.tenant_id, plant_id, material_id, "")
+            if stock_row is None:
+                raise HttpError(404, "STOCK_NOT_FOUND", f"No stock record for {material_id} at plant {plant_id}.")
+            current_on_hand = _num(stock_row.get("on_hand"))
+            if current_on_hand + 1e-6 < issue_qty:
+                raise HttpError(
+                    409,
+                    "INSUFFICIENT_STOCK",
+                    f"Cannot issue {issue_qty} of {material_id}; available on_hand is {self._qty_out(current_on_hand)}.",
+                )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                new_on_hand = max(0.0, current_on_hand - issue_qty)
+                updated_stock: CsvRow = {**stock_row, "on_hand": self._fmt_qty(new_on_hand), "updated_at": now}
+                tx.upsert("inventory_stock", updated_stock, stock_row)
+
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                mov: CsvRow = {
+                    "movement_id": mov_id,
+                    "material_id": material_id,
+                    "location_id": updated_stock.get("location_id", ""),
+                    "lot_id": updated_stock.get("lot_id", ""),
+                    "movement_type": "MATERIAL_ISSUE_TO_PRODUCTION",
+                    "quantity": self._fmt_qty(issue_qty),
+                    "reference": reference,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_movements", mov, None)
+                resp = {
+                    "movementId": mov_id,
+                    "materialId": material_id,
+                    "plantId": plant_id,
+                    "issuedQty": self._qty_out(issue_qty),
+                    "remainingOnHand": self._qty_out(new_on_hand),
+                    "reference": reference,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{plant_id}:{material_id}",
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "MATERIAL_ISSUE_TO_PRODUCTION", _tx_fn)
+
+    def record_cycle_count(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or "").strip()
+        counted_raw = payload.get("countedQty")
+        if not material_id or not isinstance(counted_raw, (int, float)) or isinstance(counted_raw, bool) or float(counted_raw) < 0:
+            raise HttpError(400, "INVALID_CYCLE_COUNT", "materialId and non-negative countedQty are required.")
+        counted_qty = float(counted_raw)
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        reason = str(payload.get("reason") or "Physical cycle count reconciliation").strip()
+
+        operation = "POST:/warehouse/cycle-counts"
+        request_hash = json.dumps(
+            {"materialId": material_id, "countedQty": counted_qty, "plantId": plant_id, "reason": reason},
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["inventory_stock", "inventory_movements"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, f"{plant_id}:{material_id}", idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            stock_row = self._find_stock_row(ctx.tenant_id, plant_id, material_id, "")
+            if stock_row is None:
+                raise HttpError(404, "STOCK_NOT_FOUND", f"No stock record for {material_id} at plant {plant_id}.")
+            system_on_hand = _num(stock_row.get("on_hand"))
+            variance = round(counted_qty - system_on_hand, 4)
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                updated_stock: CsvRow = {**stock_row, "on_hand": self._fmt_qty(counted_qty), "updated_at": now}
+                tx.upsert("inventory_stock", updated_stock, stock_row)
+
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                mov: CsvRow = {
+                    "movement_id": mov_id,
+                    "material_id": material_id,
+                    "location_id": updated_stock.get("location_id", ""),
+                    "lot_id": updated_stock.get("lot_id", ""),
+                    "movement_type": "CYCLE_COUNT_ADJUSTMENT",
+                    "quantity": self._fmt_qty(abs(variance)),
+                    "reference": reason,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_movements", mov, None)
+                resp = {
+                    "movementId": mov_id,
+                    "materialId": material_id,
+                    "plantId": plant_id,
+                    "systemOnHand": self._qty_out(system_on_hand),
+                    "countedQty": self._qty_out(counted_qty),
+                    "variance": variance,
+                    "reason": reason,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{plant_id}:{material_id}",
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "CYCLE_COUNT_ADJUSTMENT", _tx_fn)
+
+    def get_procurement_contracts(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Dict[str, Any]]:
+        suppliers = self._filter_scope(self.store.get_table("suppliers"), None, ctx)
+        pos = self._filter_scope(self.store.get_table("purchase_orders"), plant_id, ctx)
+        po_by_sup: Dict[str, List[CsvRow]] = {}
+        for po in pos:
+            po_by_sup.setdefault(str(po.get("supplier_id") or ""), []).append(po)
+
+        contracts: List[Dict[str, Any]] = []
+        for idx, sup in enumerate(suppliers, start=1):
+            sup_id = str(sup.get("supplier_id") or "")
+            sup_pos = po_by_sup.get(sup_id, [])
+            utilized = sum(_num(p.get("total_amount")) for p in sup_pos)
+            contracts.append(
+                {
+                    "contractId": f"CTR-{sup_id or idx}",
+                    "supplierId": sup_id,
+                    "supplierName": sup.get("name") or sup_id,
+                    "country": sup.get("country") or "IN",
+                    "paymentTerms": sup.get("payment_terms") or "Net 30",
+                    "leadTimeDays": int(_num(sup.get("lead_time_days") or 7)),
+                    "qualityRating": float(_num(sup.get("quality_rating") or 4.0)),
+                    "activePoCount": len(sup_pos),
+                    "utilizedSpend": round(utilized, 2),
+                    "status": "Active" if str(sup.get("status") or "active").lower() == "active" else str(sup.get("status") or "Active"),
+                }
+            )
+        return contracts
+
+
 
 

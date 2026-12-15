@@ -181,3 +181,52 @@ def test_rebalance_trigger_enforces_rbac_and_proposes_transfer(tmp_path: Path, m
         assert data["requiresHumanApproval"] is True
         assert isinstance(data["recommendations"], list)
         assert isinstance(data["transfers"], list)
+
+
+def test_warehouse_material_issue_cycle_count_bom_and_contracts(tmp_path: Path, monkeypatch) -> None:
+    client, _store = _isolated_client(tmp_path, monkeypatch)
+    wh_headers = _headers(user_id="USR-006", role="Warehouse / Receiving User", idem_key="wh-issue-1")
+    buyer_headers = _headers(user_id="USR-003", role="Buyer / Procurement User")
+
+    with client:
+        # 1. Production orders & BOM
+        wo_res = client.get("/api/v1/warehouse/production-orders?plant_id=P01", headers=wh_headers)
+        assert wo_res.status_code == 200, wo_res.text
+        assert isinstance(wo_res.json()["data"], list)
+
+        # 2. Material issue (and idempotent replay + insufficient stock guard)
+        inv_res = client.get("/api/v1/inventory/summary?plant_id=P01", headers=wh_headers)
+        assert inv_res.status_code == 200
+        mat = next(i for i in inv_res.json()["data"] if i["buckets"]["grossPhysicalOnHand"] >= 5)
+        mat_id = mat["materialId"]
+        before_on_hand = mat["buckets"]["grossPhysicalOnHand"]
+
+        issue_res = client.post(
+            "/api/v1/warehouse/material-issues",
+            json={"materialId": mat_id, "quantity": 2, "plantId": "P01", "workOrderId": "WO-TEST-1"},
+            headers=wh_headers,
+        )
+        assert issue_res.status_code == 201, issue_res.text
+        assert abs(issue_res.json()["data"]["remainingOnHand"] - (before_on_hand - 2)) < 1.0
+
+        replay_res = client.post(
+            "/api/v1/warehouse/material-issues",
+            json={"materialId": mat_id, "quantity": 2, "plantId": "P01", "workOrderId": "WO-TEST-1"},
+            headers=wh_headers,
+        )
+        assert replay_res.status_code == 201
+        assert replay_res.json()["data"]["movementId"] == issue_res.json()["data"]["movementId"]
+
+        # 3. Cycle count reconciliation
+        cc_res = client.post(
+            "/api/v1/warehouse/cycle-counts",
+            json={"materialId": mat_id, "countedQty": before_on_hand, "plantId": "P01", "reason": "QA cycle count"},
+            headers=_headers(user_id="USR-006", role="Warehouse / Receiving User", idem_key="wh-cc-1"),
+        )
+        assert cc_res.status_code == 201, cc_res.text
+        assert cc_res.json()["data"]["variance"] > 0
+
+        # 4. Procurement contracts
+        ctr_res = client.get("/api/v1/procurement/contracts?plant_id=P01", headers=buyer_headers)
+        assert ctr_res.status_code == 200, ctr_res.text
+        assert len(ctr_res.json()["data"]) > 0

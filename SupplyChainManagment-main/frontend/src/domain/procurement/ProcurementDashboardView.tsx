@@ -7,6 +7,8 @@ import {
   RefreshCw,
   ArrowRight,
   Clock,
+  Sparkles,
+  CheckCircle2,
 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
@@ -14,11 +16,11 @@ import { Button } from '@/components/primitives/Button';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { useAuth } from '@/core/auth/AuthContext';
-import { inventoryApi, procurementApi } from '@/services/api/supplyChainApi';
+import { agentTriggersApi, inventoryApi, procurementApi } from '@/services/api/supplyChainApi';
 import type { PurchaseRequisitionDto, RfqDto, ShortageDto } from '@/services/api/types';
 
 export const ProcurementDashboardView: React.FC<{ onNavigate?: (route: string) => void }> = ({ onNavigate }) => {
-  const { currentPlant } = useAuth();
+  const { currentPlant, currentUser } = useAuth();
   const [prs, setPrs] = useState<PurchaseRequisitionDto[]>([]);
   const [rfqs, setRfqs] = useState<RfqDto[]>([]);
   const [pos, setPos] = useState<any[]>([]);
@@ -28,6 +30,13 @@ export const ProcurementDashboardView: React.FC<{ onNavigate?: (route: string) =
   const [totalPos, setTotalPos] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanMsg, setScanMsg] = useState<string | null>(null);
+
+  const canScan =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('rfq.create') ||
+    currentUser.permissions.includes('inventory.view');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -75,11 +84,44 @@ export const ProcurementDashboardView: React.FC<{ onNavigate?: (route: string) =
           <Button variant="outline" size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={() => void loadAll()} loading={loading}>
             Refresh
           </Button>
+          {canScan && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              loading={scanning}
+              onClick={() => {
+                setScanning(true);
+                setScanMsg(null);
+                void agentTriggersApi
+                  .triggerShortageScan({ plantId: currentPlant, limit: 10 })
+                  .then((res) => {
+                    setScanMsg(
+                      `AI Shortage Scan (${res.scanId}): ${res.shortagesDetected} shortage(s) detected, ${res.proposalsCreated} replenishment proposal(s) queued for human review.`,
+                    );
+                    return loadAll();
+                  })
+                  .catch((err: any) => {
+                    setScanMsg(err?.message || 'Unable to run AI shortage scan.');
+                  })
+                  .finally(() => setScanning(false));
+              }}
+            >
+              Detect Shortages &amp; Draft PRs
+            </Button>
+          )}
           <Button variant="primary" size="sm" onClick={() => onNavigate?.('/app/procurement/requisitions')}>
             Open Requisitions
           </Button>
         </div>
       </div>
+
+      {scanMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{scanMsg}</span>
+        </div>
+      )}
 
       {loadError ? (
         <ApiErrorState error={loadError} onRetry={() => void loadAll()} />

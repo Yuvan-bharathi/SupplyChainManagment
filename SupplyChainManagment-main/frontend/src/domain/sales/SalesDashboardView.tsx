@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  BellRing,
   CalendarClock,
   CheckCircle2,
   Clock,

@@ -328,6 +328,26 @@ export const procurementApi = {
       {},
       idempotencyKey || makeIdempotencyKey(),
     ),
+
+  listContracts: (plantId?: string) =>
+    apiClient.get<any[]>('/procurement/contracts', { plant_id: plantId }),
+};
+
+export const warehouseApi = {
+  listProductionOrders: (plantId?: string) =>
+    apiClient.get<any[]>('/warehouse/production-orders', { plant_id: plantId }),
+
+  issueMaterial: (
+    payload: { materialId: string; quantity: number; plantId?: string; workOrderId?: string; reference?: string },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>('/warehouse/material-issues', payload, idempotencyKey || makeIdempotencyKey()),
+
+  recordCycleCount: (
+    payload: { materialId: string; countedQty: number; plantId?: string; reason?: string },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>('/warehouse/cycle-counts', payload, idempotencyKey || makeIdempotencyKey()),
 };
 
 export const approvalsApi = {

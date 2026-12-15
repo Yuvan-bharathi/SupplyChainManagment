@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
-import type { CanonicalRoute, RouterContextType, MatchedRoute } from './types';
+import type { RouterContextType, MatchedRoute } from './types';
 import { findCanonicalRoute } from './registry';
 
 const RouterContext = createContext<RouterContextType | undefined>(undefined);

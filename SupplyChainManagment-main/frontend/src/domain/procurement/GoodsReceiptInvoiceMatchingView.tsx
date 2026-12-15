@@ -4,6 +4,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { GearLoader } from '@/components/feedback/GearLoader';
 import { useAuth } from '@/core/auth/AuthContext';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { inboundApi, procurementApi } from '@/services/api/supplyChainApi';
@@ -94,7 +95,7 @@ export const GoodsReceiptInvoiceMatchingView: React.FC = () => {
 
       <Card className="p-4 bg-white overflow-x-auto">
         {loading ? (
-          <div className="py-8 text-center text-slate-400">Loading GRN matching records...</div>
+          <GearLoader compact label="Loading GRN matching records..." />
         ) : filtered.length === 0 ? (
           <div className="py-8 text-center text-slate-400">No GRN matching records found for {currentPlant}.</div>
         ) : (
