@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
+import { fetchOverviewCounts } from './plantHeadService';
 
 interface ShipmentItem {
   id: string;
@@ -28,7 +29,14 @@ export const PlantHeadLogisticsOverviewView: React.FC = () => {
   const [mapMode, setMapMode] = useState<'Origin' | 'Destination'>('Origin');
   const [selected, setSelected] = useState<ShipmentItem | null>(null);
   const [detailTab, setDetailTab] = useState<'general' | 'flow' | 'map'>('general');
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    fetchOverviewCounts('logistics')
+      .then((res) => setCounts(res.counts))
+      .catch(() => {});
+  }, []);
   const mapInstanceRef = useRef<L.Map | null>(null);
   const detailMapRef = useRef<HTMLDivElement | null>(null);
   const detailMapInstanceRef = useRef<L.Map | null>(null);
@@ -225,6 +233,16 @@ export const PlantHeadLogisticsOverviewView: React.FC = () => {
         <h1 className="text-xl font-bold text-[var(--text-primary)]">Logistics Overview</h1>
         <Badge variant="neutral">Read-Only</Badge>
       </div>
+
+      {counts && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <Card className="p-3"><div className="text-[var(--text-muted)]">Total Shipments</div><div className="text-lg font-bold">{counts.totalShipments ?? 0}</div></Card>
+          <Card className="p-3"><div className="text-[var(--text-muted)]">In Transit</div><div className="text-lg font-bold text-blue-600">{counts.inTransit ?? 0}</div></Card>
+          <Card className="p-3"><div className="text-[var(--text-muted)]">Delivered</div><div className="text-lg font-bold text-emerald-600">{counts.delivered ?? 0}</div></Card>
+          <Card className="p-3"><div className="text-[var(--text-muted)]">Delayed / Risk</div><div className="text-lg font-bold text-amber-600">{counts.delayed ?? 0}</div></Card>
+          <Card className="p-3"><div className="text-[var(--text-muted)]">Active Carriers</div><div className="text-lg font-bold">{counts.activeCarriers ?? 0}</div></Card>
+        </div>
+      )}
 
       {/* Top Row: In-Transit Shipments Map (8 cols) + Bookmarked Shipments (4 cols) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -14,6 +14,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { Drawer } from '@/components/drawer/Drawer';
+import { fetchApprovalQueue, submitApprovalDecision } from './plantHeadService';
 
 interface QueueItem {
   approvalId: string;
@@ -88,7 +89,49 @@ export const ApprovalQueueView: React.FC = () => {
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmReject, setConfirmReject] = useState(false);
   const [reason, setReason] = useState('');
-  const [lastUpdated, setLastUpdated] = useState('19:01:00');
+  const [lastUpdated, setLastUpdated] = useState(new Date().toTimeString().slice(0, 8));
+  const [submitting, setSubmitting] = useState(false);
+  const [banner, setBanner] = useState<string | null>(null);
+  const [dataSource, setDataSource] = useState<string>('Live Data');
+
+  const loadQueue = async () => {
+    try {
+      const live = await fetchApprovalQueue();
+      if (live.length > 0) {
+        setItems(
+          live.map((x) => ({
+            approvalId: x.approvalId,
+            orderId: x.orderId,
+            customerPo: x.customerPo,
+            customer: x.customer,
+            product: x.product,
+            plant: x.plant,
+            qty: x.qty,
+            uom: x.uom,
+            requestedDate: x.requestedDate,
+            proposedDate: x.proposedDate,
+            approvedDate: x.approvedDate,
+            risk: x.risk,
+            urgency: x.urgency,
+            approvalType: x.approvalType,
+            submittedOn: x.submittedOn,
+            deadline: x.deadline,
+            status: x.status,
+            comments: x.comments,
+          })),
+        );
+        setDataSource('Live Data');
+      }
+      setLastUpdated(new Date().toTimeString().slice(0, 8));
+    } catch (err) {
+      setDataSource('Fallback');
+      setBanner(err instanceof Error ? err.message : 'Failed to load approval queue.');
+    }
+  };
+
+  useEffect(() => {
+    void loadQueue();
+  }, []);
 
   const selected = items.find((i) => i.approvalId === selectedId) ?? null;
 
@@ -125,30 +168,61 @@ export const ApprovalQueueView: React.FC = () => {
     { label: 'Rejected Today', value: items.filter((i) => i.status === 'Rejected').length, icon: XCircle, onClick: () => setStatus('Rejected') },
   ];
 
-  const handleApprove = () => {
-    if (!selected || selected.status !== 'Pending') return;
-    setItems((prev) =>
-      prev.map((i) =>
-        i.approvalId === selected.approvalId
-          ? { ...i, status: 'Approved', approvedDate: i.proposedDate, comments: reason || 'Approved.' }
-          : i,
-      ),
-    );
-    setConfirmApprove(false);
-    setReason('');
+  const handleApprove = async () => {
+    if (!selected || selected.status !== 'Pending' || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await submitApprovalDecision(
+        selected.approvalId,
+        'approved',
+        reason || 'Approved by Plant Head.',
+        selected.proposedDate,
+      );
+      setItems((prev) =>
+        prev.map((i) =>
+          i.approvalId === selected.approvalId
+            ? { ...i, status: 'Approved', approvedDate: i.proposedDate, comments: reason || 'Approved.' }
+            : i,
+        ),
+      );
+      setBanner(
+        res.salesOrderNumber
+          ? `Approved ${selected.approvalId} — Final Sales Order ${res.salesOrderNumber} generated (${res.orderStatus}).`
+          : `Approved ${selected.approvalId} — Order ${res.orderId} updated to ${res.orderStatus} (${res.source}).`,
+      );
+      setConfirmApprove(false);
+      setReason('');
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Failed to approve commitment.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleReject = () => {
-    if (!selected || selected.status !== 'Pending' || !reason.trim()) return;
-    setItems((prev) =>
-      prev.map((i) =>
-        i.approvalId === selected.approvalId
-          ? { ...i, status: 'Rejected', comments: reason.trim() }
-          : i,
-      ),
-    );
-    setConfirmReject(false);
-    setReason('');
+  const handleReject = async () => {
+    if (!selected || selected.status !== 'Pending' || !reason.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await submitApprovalDecision(
+        selected.approvalId,
+        'rejected',
+        reason.trim(),
+      );
+      setItems((prev) =>
+        prev.map((i) =>
+          i.approvalId === selected.approvalId
+            ? { ...i, status: 'Rejected', comments: reason.trim() }
+            : i,
+        ),
+      );
+      setBanner(`Rejected ${selected.approvalId} — Order ${res.orderId} updated to ${res.orderStatus} (${res.source}).`);
+      setConfirmReject(false);
+      setReason('');
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Failed to reject commitment.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -158,20 +232,26 @@ export const ApprovalQueueView: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <CheckSquare className="w-5 h-5 text-purple-600" />
             <h1 className="text-xl font-bold text-[var(--text-primary)]">Approval Queue</h1>
-            <Badge variant="neutral">Sample Data</Badge>
+            <Badge variant={dataSource === 'Live Data' ? 'green' : 'neutral'}>{dataSource}</Badge>
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
             Review and approve pending order commitments and operational decisions.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs">
-          <Button size="sm" variant="secondary" onClick={() => setLastUpdated(new Date().toTimeString().slice(0, 8))}>
+          <Button size="sm" variant="secondary" onClick={() => void loadQueue()}>
             <RefreshCw className="w-3.5 h-3.5 mr-1" />
             Refresh
           </Button>
           <span className="text-[11px] text-[var(--text-muted)]">Updated {lastUpdated}</span>
         </div>
       </div>
+
+      {banner && (
+        <Card className="p-3 border border-emerald-300 bg-emerald-50 text-xs text-emerald-900">
+          {banner}
+        </Card>
+      )}
 
       {/* 6 Clickable KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">

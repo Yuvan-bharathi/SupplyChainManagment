@@ -5,6 +5,7 @@ from datetime import datetime, timezone, timedelta
 import psycopg
 from psycopg.rows import dict_row
 
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 from src.services.reservation_cleaner import release_expired_reservations
 
@@ -110,8 +111,7 @@ def test_cleaner_releases_expired_fg_and_rm_reservations():
 
     finally:
         # Cleanup test reservations using admin credentials
-        host_part = settings.database_url.split("@")[1].split("/")[0]
-        admin_url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+        admin_url = admin_database_url()
         with psycopg.connect(admin_url) as conn:
             with conn.transaction():
                 with conn.cursor() as cur:

@@ -158,6 +158,8 @@ def verify_rfq_submission(
         cleaned_no_dates = _DATE_RE.sub(" ", rationale)
         # Remove alphanumeric identifiers like MAT-0005, SUP-0001, PO-0012, W02, P01 before numeric scan
         cleaned_no_ids = re.sub(r"\b[A-Z]{2,}-\d+(?:-\d+)?\b", " ", cleaned_no_dates)
+        # general identifiers with any number of segments, e.g. MAT-PCB-001, PLT-HOS-001, PRD-A01
+        cleaned_no_ids = re.sub(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b", " ", cleaned_no_ids)
         cleaned_no_ids = re.sub(r"\b(?:P|W|CAR-|MAT-|SUP-|SO-|LOT-|ITM-)\w+\b", " ", cleaned_no_ids)
         for num_tok in _NUM_RE.findall(cleaned_no_ids):
             norm = num_tok.replace(",", "")

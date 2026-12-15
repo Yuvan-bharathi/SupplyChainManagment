@@ -15,15 +15,25 @@ from pathlib import Path
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from src.config import get_settings
+from src.platform.admin_db import admin_database_url
 
 BASE_AS_OF = date(2026, 12, 1)
 
 
+def _require_disposable_database() -> None:
+    """This script DELETEs whole allocation tables (every pending decision). Refuse unless explicitly allowed."""
+    import os
+    if os.getenv("ALLOW_DESTRUCTIVE_TESTS") != "1":
+        raise SystemExit(
+            "Refusing to run: this wipes scm.allocation_proposals/conflicts/events for every order. Set "
+            "ALLOW_DESTRUCTIVE_TESTS=1 only against a disposable database (e.g. a Neon branch). "
+            "On the shared database use scripts/eval_allocation_fast.py, which saves nothing."
+        )
+
+
 def seed_all():
-    settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    admin_url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    _require_disposable_database()
+    admin_url = admin_database_url()
 
     with psycopg.connect(admin_url) as conn, conn.transaction(), conn.cursor() as cur:
                 print("1. Seeding scm.allocation_cost_params (is_synthetic = TRUE)...")

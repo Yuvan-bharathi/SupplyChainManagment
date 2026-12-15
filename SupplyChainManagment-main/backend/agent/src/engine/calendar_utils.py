@@ -117,12 +117,19 @@ def confidence_from_sample_size(sample_n: int) -> str:
 
 
 def load_date_parameters(cur: Any | None = None) -> dict[str, Any]:
-    """Load seeded assumptions from `scm.date_parameters` merged cleanly over code defaults."""
+    """Load seeded assumptions from `scm.date_parameters` (Redis reference data in hybrid mode) over code defaults."""
+    from src.data.backend import is_hybrid
+
     params = dict(DEFAULT_DATE_PARAMETERS)
-    if cur is None:
+    if is_hybrid():
+        from src.data import refstore
+
+        rows: list[Any] = refstore.all_rows("date_parameters")
+    elif cur is None:
         return params
-    cur.execute("SELECT param_key, value_text, value_num FROM scm.date_parameters;")
-    rows = cur.fetchall()
+    else:
+        cur.execute("SELECT param_key, value_text, value_num FROM scm.date_parameters;")
+        rows = cur.fetchall()
     for r in rows:
         k = r["param_key"] if isinstance(r, dict) else r[0]
         vt = r["value_text"] if isinstance(r, dict) else r[1]
@@ -146,7 +153,9 @@ def resolve_percentile_value(cur: Any | None = None, percentile_label: str | Non
         from src.config import get_settings
 
         settings = get_settings()
-        db_p = load_date_parameters(cur) if cur is not None else {}
+        from src.data.backend import is_hybrid
+
+        db_p = load_date_parameters(cur) if (cur is not None or is_hybrid()) else {}
         lbl = str(db_p.get("DATE_PERCENTILE") or settings.date_percentile or "P80").strip().upper()
     return lbl, percentile_q_from_label(lbl)
 

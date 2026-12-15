@@ -16,6 +16,7 @@ from src.agents.rfq.agent import run_rfq_agent
 from src.agents.rfq.schemas import RFQRequest
 from src.agents.transport.agent import TransportRequest, plan_transport
 from src.config import get_settings
+from src.data.factory import get_worker_state_repo
 from src.engine.inventory_engine import parse_date
 from src.logging_setup import setup_logger
 from src.mcp_servers.inventory_server import get_inv_connection
@@ -101,19 +102,7 @@ def health_check():
 def healthz_check():
     """Deep health check returning dispatcher heartbeat age, pending count, and oldest pending event age."""
     with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """
-            SELECT service_name,
-                   status,
-                   last_heartbeat_at,
-                   EXTRACT(EPOCH FROM (now() - last_heartbeat_at)) AS heartbeat_age_s
-            FROM scm.service_heartbeats
-            WHERE service_name IN ('orchestrator', 'dispatcher')
-            ORDER BY last_heartbeat_at DESC
-            LIMIT 1;
-            """
-        )
-        hb = cur.fetchone()
+        hb = get_worker_state_repo().latest_heartbeat(("orchestrator", "dispatcher"), cur=cur)
         cur.execute(
             """
             SELECT COUNT(*) AS pending_count,
@@ -126,7 +115,7 @@ def healthz_check():
 
     pending_cnt = int(ev.get("pending_count") or 0)
     oldest_age_s = round(float(ev["oldest_pending_age_s"]), 2) if ev.get("oldest_pending_age_s") is not None else None
-    hb_age_s = round(float(hb["heartbeat_age_s"]), 2) if hb and hb.get("heartbeat_age_s") is not None else None
+    hb_age_s = round(float(hb["age_s"]), 2) if hb and hb.get("age_s") is not None else None
 
     if pending_cnt > 0 and oldest_age_s is not None and oldest_age_s > 300.0:
         logger.warning(

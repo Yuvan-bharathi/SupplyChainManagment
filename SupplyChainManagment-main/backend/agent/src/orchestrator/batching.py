@@ -16,6 +16,7 @@ from typing import Any
 from psycopg.rows import dict_row
 
 from src.agent.allocation_agent import run_allocation_for_conflict
+from src.data.backend import is_hybrid
 from src.engine.conflict_detector import (
     FG_RESOURCE_PREFIX,
     compute_orderset_hash,
@@ -33,6 +34,14 @@ from src.orchestrator.consumer import process_claimed_event, resolve_lock_plant
 from src.orchestrator.state_machine import run_orchestration_for_event
 
 
+def _origin_wh(plant_id: str) -> str:
+    if is_hybrid():
+        from src.engine.inventory_engine import origin_warehouse_for
+
+        return origin_warehouse_for(plant_id)
+    return "W02" if plant_id == "P01" else "W04"
+
+
 def _load_batch_order_demands(
     plant_id: str,
     events: list[dict[str, Any]],
@@ -45,6 +54,8 @@ def _load_batch_order_demands(
     free_rm: dict[str, Decimal] = {}
     if not oids:
         return fg_demand_by_order, rm_demand_by_order, free_fg, free_rm
+    if is_hybrid():
+        return _load_batch_order_demands_hybrid(plant_id, oids)
 
     with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         catalog = load_product_catalog(cur)
@@ -155,6 +166,50 @@ def _load_batch_order_demands(
     return fg_demand_by_order, rm_demand_by_order, free_fg, free_rm
 
 
+def _load_batch_order_demands_hybrid(
+    plant_id: str, oids: list[str]
+) -> tuple[dict[str, dict[str, Decimal]], dict[str, dict[str, Decimal]], dict[str, Decimal], dict[str, Decimal]]:
+    """Redis version of ``_load_batch_order_demands`` (same demand rules; stock from the Redis inventory store)."""
+    from datetime import date
+
+    from src.data import allocation_hybrid
+    from src.data.factory import get_order_store
+    from src.data.redis_orders import order_code
+    from src.data.views_hybrid import item_product_resolver
+
+    fg_demand_by_order: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    rm_demand_by_order: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(Decimal))
+    resolve = item_product_resolver()
+    want = set(oids)
+    for o in get_order_store().list_orders():
+        code = order_code(o)
+        if code not in want or not o.get("email_message_id") or o.get("status") not in INTAKE_ELIGIBLE_STATUSES:
+            continue
+        for it in o.get("items") or []:
+            pid = resolve(o, it)
+            if pid:
+                fg_demand_by_order[code][pid] += to_decimal(it.get("quantity"))
+    prod_ids = sorted({pid for pmap in fg_demand_by_order.values() for pid in pmap})
+    if not prod_ids:
+        return fg_demand_by_order, rm_demand_by_order, {}, {}
+    all_free_fg = allocation_hybrid.fg_free_by_product(plant_id)
+    free_fg = {pid: all_free_fg.get(pid, Decimal(0)) for pid in prod_ids}
+    bom_by_prod: dict[str, list[tuple[str, Decimal]]] = defaultdict(list)
+    for br in allocation_hybrid.active_bom_rows(None, product_ids=prod_ids):
+        bom_by_prod[br["product_id"]].append(
+            (br["material_id"], to_decimal(br["quantity"]) * (Decimal(1) + to_decimal(br["scrap_factor"]))))
+    for oid, pmap in fg_demand_by_order.items():
+        for pid, pqty in pmap.items():
+            fg_avail = free_fg.get(pid, Decimal(0))
+            rem_build = pqty if fg_avail <= 0 else max(Decimal(0), pqty - fg_avail)
+            if fg_avail == 0 or rem_build > 0:
+                for mid, per_u in bom_by_prod.get(pid, []):
+                    rm_demand_by_order[oid][mid] += pqty * per_u
+    mats = sorted({mid for rows in bom_by_prod.values() for mid, _ in rows})
+    free_rm = dict(allocation_hybrid.material_free_qty(mats, plant_id, date.today())) if mats else {}
+    return fg_demand_by_order, rm_demand_by_order, free_fg, free_rm
+
+
 def process_order_created_batch(
     events: list[dict[str, Any]],
     no_llm: bool,
@@ -164,10 +219,14 @@ def process_order_created_batch(
 ) -> list[dict[str, Any]]:
     """Group claimed order_created events by plant and route shared scarce FG/RM batches to v3."""
     by_plant: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+    if is_hybrid():
         for ev in events:
-            p = resolve_lock_plant(cur, ev)
-            by_plant[p].append(ev)
+            by_plant[resolve_lock_plant(None, ev)].append(ev)
+    else:
+        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            for ev in events:
+                p = resolve_lock_plant(cur, ev)
+                by_plant[p].append(ev)
 
     outcomes: list[dict[str, Any]] = []
     for plant_id, plant_evs in by_plant.items():
@@ -246,8 +305,9 @@ def process_order_created_batch(
         contested_resources = sorted([f"{FG_RESOURCE_PREFIX}{p}" for p in contested_fg_pids] + list(contested_rm_mats))
         contested_oids_sorted = sorted(contested_orders)
 
-        with get_inv_connection() as lock_conn, lock_conn.transaction(), lock_conn.cursor() as lcur:
-            lcur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", (plant_id,))
+        if not is_hybrid():  # detect_conflicts takes the per-plant Redis lock itself in hybrid mode
+            with get_inv_connection() as lock_conn, lock_conn.transaction(), lock_conn.cursor() as lcur:
+                lcur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", (plant_id,))
 
         confs = detect_conflicts(
             plant_id=plant_id,
@@ -263,6 +323,19 @@ def process_order_created_batch(
         )
         if target_conf is None:
             # Ensure a direct conflict row for exact batch orders & resources
+            oset_hash = compute_orderset_hash(plant_id, contested_resources, contested_oids_sorted)
+            cid = f"CONF-BATCH-{oset_hash[:8].upper()}"
+            if is_hybrid():
+                from src.data import allocation_hybrid
+
+                hit = next((c for c in allocation_hybrid.active_conflicts(plant_id) if c["orderset_hash"] == oset_hash), None)
+                if hit:
+                    cid = hit["conflict_id"]
+                elif not allocation_hybrid.conflicts().get(cid):
+                    allocation_hybrid.create_conflict(cid, plant_id, contested_resources, contested_oids_sorted, oset_hash,
+                                                      "batch_order_created", "open")
+                target_conf = {"conflict_id": cid}
+        if target_conf is None:
             oset_hash = compute_orderset_hash(plant_id, contested_resources, contested_oids_sorted)
             cid = f"CONF-BATCH-{oset_hash[:8].upper()}"
             with get_inv_connection() as wconn, wconn.transaction(), wconn.cursor(row_factory=dict_row) as wcur:
@@ -312,7 +385,7 @@ def process_order_created_batch(
                         "qty": lot_qty,
                         "source": "S4_rm_reallocation" if use_rm else "S2_fg_reallocation",
                         "status": "pending_planner_approval",
-                        "fg_origin_warehouse_id": ("W02" if plant_id == "P01" else "W04") if not use_rm else None,
+                        "fg_origin_warehouse_id": _origin_wh(plant_id) if not use_rm else None,
                         "bom_id": None,
                         "reserved_refs": [],
                         "donor_orders": [o for o in contested_oids_sorted if o != oid],

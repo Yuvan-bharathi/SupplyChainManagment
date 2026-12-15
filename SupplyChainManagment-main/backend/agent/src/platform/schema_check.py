@@ -12,6 +12,7 @@ REQUIRED_OBJECTS: dict[str, str] = {
     "scm.api_idempotency": "050_agent_platform.sql",
     "scm.agent_feedback": "050_agent_platform.sql",
     "scm.product_routings": "051_eta_writeback_and_routings.sql",
+    "scm.documents": "052_document_agent.sql",
 }
 REQUIRED_COLUMNS: dict[tuple[str, str], str] = {
     ("agent_calls", "policy_version"): "050_agent_platform.sql",

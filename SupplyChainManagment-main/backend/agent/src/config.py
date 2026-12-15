@@ -1,10 +1,14 @@
 """Application configuration managed via Pydantic Settings."""
 
-import os
+import logging
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from src.data.m360_guard import is_protected_url
+
+_PLACEHOLDER_DB_URL = "postgresql://neondb_owner:<PASSWORD>@ep-xxxx.us-east-2.aws.neon.tech/neondb?sslmode=require"
 
 
 class Settings(BaseSettings):
@@ -21,6 +25,67 @@ class Settings(BaseSettings):
     )
     db_pool_min_size: int = Field(default=1, ge=1)
     db_pool_max_size: int = Field(default=10, ge=1)
+
+    # Data backend (manufacturing360 + Redis migration; see agent_architecture_analysis/12_*.md).
+    # "postgres" keeps today's behaviour (every table in the current Postgres database).
+    # "hybrid" reads reference data from the read-only manufacturing360 database and keeps agent state in Redis.
+    data_backend: Literal["postgres", "hybrid"] = Field(
+        default="postgres",
+        description="postgres = current behaviour; hybrid = manufacturing360 (read-only) + Redis",
+    )
+    manufacturing_database_url: str | None = Field(
+        default=None,
+        description="Read-only manufacturing360 connection string (used only when DATA_BACKEND=hybrid)",
+    )
+    redis_url: str = Field(
+        default="redis://localhost:6379/0",
+        description="Redis connection URL for agent state and seeded data (used only when DATA_BACKEND=hybrid)",
+    )
+    redis_key_prefix: str = Field(default="scm", description="Namespace prefix for every Redis key")
+    seed_rng_seed: int = Field(default=360, description="Fixed seed so synthetic data is identical on every run")
+
+    blocked_protected_settings: list[str] = Field(
+        default_factory=list, exclude=True,
+        description="Names of legacy database settings that pointed at manufacturing360 and were disabled",
+    )
+
+    @model_validator(mode="after")
+    def _never_use_manufacturing360_as_a_legacy_database(self) -> "Settings":
+        """Hard rule: manufacturing360 is read-only and only reachable through src.data.m360.
+
+        A legacy URL (DATABASE_URL / INVENTORY_DATABASE_URL) that points at it would let old code paths write there,
+        so it is disabled. A DATABASE_URL that targets manufacturing360 is moved to MANUFACTURING_DATABASE_URL when that
+        is not set (the read-only sync uses it), then replaced by an unusable placeholder.
+        """
+        blocked: list[str] = []
+        mfg = self.manufacturing_database_url
+        if is_protected_url(self.database_url, mfg):
+            if not (mfg or "").strip():
+                self.manufacturing_database_url = self.database_url
+            self.database_url = _PLACEHOLDER_DB_URL
+            blocked.append("DATABASE_URL")
+        if is_protected_url(self.inventory_database_url, self.manufacturing_database_url):
+            self.inventory_database_url = None
+            blocked.append("INVENTORY_DATABASE_URL")
+        self.blocked_protected_settings = blocked
+        if blocked:
+            logging.getLogger("config").warning(
+                "%s pointed at manufacturing360 and was disabled: that database is read-only and only reachable "
+                "through the manufacturing360 sync (MANUFACTURING_DATABASE_URL).", ", ".join(blocked))
+        return self
+
+    @property
+    def effective_manufacturing_db_url(self) -> str:
+        """Return the manufacturing360 URL (fail fast if unset or still a placeholder)."""
+        url = (self.manufacturing_database_url or "").strip()
+        if not url:
+            raise ValueError(
+                "MANUFACTURING_DATABASE_URL is missing. Set it in .env when DATA_BACKEND=hybrid "
+                "(read-only manufacturing360 connection string)."
+            )
+        if any(ph in url for ph in ("<PASSWORD>", "YOUR_PASSWORD")):
+            raise ValueError("MANUFACTURING_DATABASE_URL contains an unreplaced placeholder.")
+        return url
 
     # Mailbox (Ethereal or Mailpit)
     mail_server_type: Literal["ethereal", "mailpit", "generic_imap"] = Field(default="ethereal")
@@ -94,6 +159,12 @@ class Settings(BaseSettings):
     signal_min_confidence: float = Field(default=0.8, ge=0.0, le=1.0, description="Minimum confidence for risk signals to affect cost")
     proposal_ttl_hours: int = Field(default=8, ge=1, description="How long a planner has to approve a proposal (hours before expiry)")
     auto_approve_max_value: float = Field(default=0.0, ge=0.0, description="Must remain 0.0; no autonomous allocation commits")
+    allocation_agent_mode: Literal["fast", "react"] = Field(
+        default="fast",
+        description="fast: code builds and prices the options, the AI reads notes and chooses (2 short calls, ~20-40 s). "
+        "react: the original tool-calling loop (12-20 calls, 4-9 min per conflict).",
+    )
+    allocation_parallel_workers: int = Field(default=4, ge=1, le=16, description="Conflicts worked on at the same time in a scan")
 
     # Event Dispatcher & Order Orchestrator Settings
     dispatch_poll_seconds: int = Field(default=10, ge=1, description="Fallback polling interval for scm.order_events dispatcher")
@@ -140,8 +211,13 @@ class Settings(BaseSettings):
 
     @property
     def effective_inventory_db_url(self) -> str:
-        """Return database URL, falling back to DATABASE_URL from backend/.env."""
-        url = (self.inventory_database_url or os.getenv("DATABASE_URL") or "").strip()
+        """Return required database URL using inventory_agent_service credentials (fail fast if unset)."""
+        url = (self.inventory_database_url or "").strip()
+        if not url and "INVENTORY_DATABASE_URL" in self.blocked_protected_settings:
+            raise ValueError(
+                "INVENTORY_DATABASE_URL pointed at manufacturing360 and was disabled (the application never writes "
+                "there). Use a different database, or run with DATA_BACKEND=hybrid."
+            )
         if not url:
             raise ValueError(
                 "INVENTORY_DATABASE_URL is missing. Set INVENTORY_DATABASE_URL in .env or environment "
@@ -203,6 +279,9 @@ class Settings(BaseSettings):
     mail_from_address: str = Field(default="", description="From address for outbound customer/supplier mail")
     comms_auto_send: bool = Field(default=False, description="Must stay false in production: drafts require approval")
     company_name: str = Field(default="Our Company")
+    company_address: str = Field(default="", description="Registered address printed on generated documents")
+    document_accent_color: str = Field(default="#0B7A6E", pattern=r"^#[0-9A-Fa-f]{6}$",
+                                       description="Brand colour for generated documents")
 
     # Quotes
     quote_validity_days: int = Field(default=15, ge=1)

@@ -477,12 +477,12 @@ def resolve_request_context(
                 role = mapped_stored_role
             else:
                 role = "Supply Chain Manager"
-                user_id = "USR-005"
+                user_id = "USR-05"
                 auth_kind = "dev"
                 verified_tenants = None
         else:
             role = dev_role or "Supply Chain Manager"
-            user_id = dev_user or "USR-005"
+            user_id = dev_user or "USR-05"
             auth_kind = "dev"
             verified_tenants = None
         store.ensure_user_scope_loaded(user_id)

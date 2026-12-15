@@ -21,6 +21,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
 from src.agents.order_changes.detector import ChangeIntent, detect_change_intent, fallback_extract
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 from src.platform.db import connection, fetch_all, fetch_one, to_jsonable
 from src.platform.errors import AppError, ErrorCode
@@ -44,6 +45,10 @@ def _email_domain(addr: str) -> str:
 
 def match_order(intent: ChangeIntent, sender: str) -> tuple[str | None, float, str]:
     """Find the order the change refers to. Returns (order_id, confidence, basis)."""
+    if is_hybrid():
+        from src.data import order_changes_hybrid
+
+        return order_changes_hybrid.match_order(intent, sender)
     for ref in intent.order_refs:
         row = fetch_one("SELECT order_id FROM scm.v_orders_unified WHERE UPPER(order_id) = %s LIMIT 1;", (ref,))
         if row:
@@ -121,6 +126,10 @@ def extract_changes(intent: ChangeIntent, subject: str, body: str) -> tuple[str,
 
 
 def assess_impact(order_id: str) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import order_changes_hybrid
+
+        return order_changes_hybrid.assess_impact(order_id)
     res = fetch_one(
         """
         SELECT
@@ -174,6 +183,15 @@ def create_change_request(
     status = "pending_review" if order_id else "unmatched"
     change_id = f"CHG-{uuid.uuid4().hex[:10].upper()}"
     po = intent.po_numbers[0] if intent.po_numbers else None
+    if is_hybrid():
+        from src.data import order_changes_hybrid
+
+        return order_changes_hybrid.create(
+            change_id=change_id, order_id=order_id, source=source, email_message_id=email_message_id, change_type=ctype,
+            po_number=po, requested_changes=to_jsonable(changes),
+            impact=to_jsonable({**impact, "match_basis": basis, "extraction": method, "signals": intent.signals}),
+            match_confidence=round(match_conf * min(1.0, intent.confidence or 1.0), 3), status=status, actor=actor,
+        )
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """
@@ -316,6 +334,10 @@ def _apply(cur: Any, req: dict[str, Any], actor: str) -> dict[str, Any]:
 
 
 def decide_change(*, change_id: str, approve: bool, actor: str, note: str = "") -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import order_changes_hybrid
+
+        return to_jsonable(order_changes_hybrid.decide(change_id=change_id, approve=approve, actor=actor, note=note))
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM scm.order_change_requests WHERE change_id=%s FOR UPDATE;", (change_id,))
         req = cur.fetchone()
@@ -339,6 +361,10 @@ def decide_change(*, change_id: str, approve: bool, actor: str, note: str = "") 
 
 def assign_order(*, change_id: str, order_id: str, actor: str) -> dict[str, Any]:
     """Resolve an 'unmatched' change request by pointing it at the right order."""
+    if is_hybrid():
+        from src.data import order_changes_hybrid
+
+        return order_changes_hybrid.assign(change_id=change_id, order_id=order_id, actor=actor)
     if not fetch_one("SELECT 1 AS x FROM scm.v_orders_unified WHERE order_id=%s;", (order_id,)):
         raise AppError(ErrorCode.NOT_FOUND, f"Order '{order_id}' not found.")
     impact = assess_impact(order_id)

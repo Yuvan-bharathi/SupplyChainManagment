@@ -2,25 +2,31 @@
 
 import sys
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 import psycopg
 from psycopg import sql
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.config import get_settings
+from src.platform.admin_db import admin_database_url, secret_setting
 
 
 def main() -> None:
-    settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
 
-    password = "SupplyChain#2026!Colleague"
+    # The password lives only in the git-ignored .env (SUPPLY_CHAIN_USER_DATABASE_URL), never in code.
+    colleague_url = secret_setting("SUPPLY_CHAIN_USER_DATABASE_URL")
+    if not colleague_url:
+        raise SystemExit(
+            "Set SUPPLY_CHAIN_USER_DATABASE_URL=postgresql://supply_chain_user:<password>@<host>/supply_chain_management"
+            "?sslmode=require in .env first (generate the password with: python -c \"import secrets; print(secrets.token_urlsafe(24))\")."
+        )
+    password = unquote(urlsplit(colleague_url).password or "")
     role_name = "supply_chain_user"
     co_owner_role = "supply_chain_admin"
 
     # 1. Connect to neondb to manage login role, co-ownership role, and DB-level CONNECT/CREATE isolation
-    owner_url_neondb = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/neondb?sslmode=require"
+    owner_url_neondb = admin_database_url("neondb")
     with psycopg.connect(owner_url_neondb, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s;", (co_owner_role,))
@@ -80,7 +86,7 @@ def main() -> None:
             print("Database privileges configured: full access on supply_chain_management, neondb blocked.")
 
     # 2. Connect to supply_chain_management to grant schema & table DDL + DML ownership/privileges
-    owner_url_scm = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    owner_url_scm = admin_database_url()
     with psycopg.connect(owner_url_scm, autocommit=True) as conn:
         with conn.cursor() as cur:
             # Co-own scm (and public if permitted) + grant ALL on both schemas
@@ -178,8 +184,6 @@ def main() -> None:
                     )
             print("Schema-level & table-level DDL + DML CRUD permissions granted successfully.")
 
-    encoded_pw = quote_plus(password)
-    colleague_url = f"postgresql://{role_name}:{encoded_pw}@{host_part}/supply_chain_management?sslmode=require"
 
     # Also set default privileges as supply_chain_user so objects it creates are shared cleanly with co-owners
     with psycopg.connect(colleague_url, autocommit=True) as conn, conn.cursor() as cur:
@@ -226,7 +230,7 @@ def main() -> None:
                 print("4. SELECT on customer_orders: SUCCESS -> count =", cur.fetchone()[0])
 
     # Test blocked connection to neondb (Should FAIL)
-    blocked_url = f"postgresql://{role_name}:{encoded_pw}@{host_part}/neondb?sslmode=require"
+    blocked_url = urlunsplit(urlsplit(colleague_url)._replace(path="/neondb"))
     try:
         with psycopg.connect(blocked_url):
             print("5. Connection to neondb: UNEXPECTED SUCCESS (security violation!)")
@@ -236,7 +240,7 @@ def main() -> None:
         print("5. Connection to neondb: EXPECTED FAILURE -> permission denied for database 'neondb'")
 
     # Test order_intake_service still connects to neondb
-    with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+    with psycopg.connect(get_settings().database_url) as conn, conn.cursor() as cur:
         cur.execute("SELECT current_user, current_database();")
         print("6. Existing order_intake_service connection: INTACT ->", cur.fetchone())
 

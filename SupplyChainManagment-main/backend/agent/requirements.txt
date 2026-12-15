@@ -31,3 +31,6 @@ pypdfium2>=4.30.0,<6.0.0
 # Optional: OpenTelemetry tracing (enabled when OTEL_EXPORTER_OTLP_ENDPOINT is set)
 # opentelemetry-sdk>=1.27.0
 # opentelemetry-exporter-otlp-proto-http>=1.27.0
+# Redis backend (DATA_BACKEND=hybrid): agent state and seeded data; fakeredis is for offline tests only
+redis>=5.0.0,<6.0.0
+fakeredis>=2.23.0,<3.0.0

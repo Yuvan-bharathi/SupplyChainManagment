@@ -18,6 +18,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from src.platform.admin_db import admin_database_url
 from src.api import app
 from src.config import get_settings
 from src.engine.inventory_engine import OrderNotEligibleError
@@ -26,7 +27,10 @@ from src.services.allocation_approval import approve_proposal, reject_proposal
 
 SETTINGS = get_settings()
 _HOST_PART = SETTINGS.database_url.split("@")[1].split("/")[0]
-ADMIN_URL = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{_HOST_PART}/supply_chain_management?sslmode=require"
+try:
+    ADMIN_URL = admin_database_url()
+except RuntimeError as _exc:  # owner URL lives only in .env
+    pytest.skip(str(_exc), allow_module_level=True)
 TEST_TAG = uuid.uuid4().hex[:6].upper()
 
 
@@ -38,7 +42,7 @@ def _cleanup_orchtest_artifacts() -> None:
             """
             SELECT stock_id, SUM(quantity)
             FROM scm.stock_reservations
-            WHERE (order_id LIKE 'SO-ORCHTEST-%' OR reservation_id LIKE 'RES-AL-%')
+            WHERE order_id LIKE 'SO-ORCHTEST-%'
               AND released_at IS NULL
             GROUP BY stock_id;
             """
@@ -50,7 +54,7 @@ def _cleanup_orchtest_artifacts() -> None:
             """
             SELECT fg_stock_id, SUM(quantity)
             FROM scm.fg_reservations
-            WHERE (order_id LIKE 'SO-ORCHTEST-%' OR reservation_id LIKE 'FGR-AL-%')
+            WHERE order_id LIKE 'SO-ORCHTEST-%'
               AND released_at IS NULL
             GROUP BY fg_stock_id;
             """
@@ -58,11 +62,17 @@ def _cleanup_orchtest_artifacts() -> None:
         for fg_id, qty in cur.fetchall():
             cur.execute("UPDATE scm.finished_goods_stock SET reserved = GREATEST(0, reserved - %s) WHERE fg_stock_id = %s;", (qty, fg_id))
 
-        cur.execute("DELETE FROM scm.stock_reservations WHERE order_id LIKE 'SO-ORCHTEST-%' OR reservation_id LIKE 'RES-ORCH-%' OR reservation_id LIKE 'RES-AL-%';")
-        cur.execute("DELETE FROM scm.fg_reservations WHERE order_id LIKE 'SO-ORCHTEST-%' OR reservation_id LIKE 'FGR-ORCH-%' OR reservation_id LIKE 'FGR-AL-%';")
+        cur.execute("DELETE FROM scm.stock_reservations WHERE order_id LIKE 'SO-ORCHTEST-%' OR reservation_id LIKE 'RES-ORCH-%';")
+        cur.execute("DELETE FROM scm.fg_reservations WHERE order_id LIKE 'SO-ORCHTEST-%' OR reservation_id LIKE 'FGR-ORCH-%';")
         cur.execute("DELETE FROM scm.shortage_alerts WHERE order_id LIKE 'SO-ORCHTEST-%';")
         cur.execute("DELETE FROM scm.replenishment_proposals WHERE rationale LIKE '%SO-ORCHTEST-%';")
-        cur.execute("DELETE FROM scm.allocation_events WHERE order_id LIKE 'SO-ORCHTEST-%' OR proposal_id LIKE 'PROP-L%' OR proposal_id LIKE 'PROP-%';")
+        # Only this test's proposals: 'PROP-%' alone would match every real proposal's audit trail.
+        cur.execute(
+            "DELETE FROM scm.allocation_events WHERE order_id LIKE 'SO-ORCHTEST-%' OR proposal_id LIKE 'PROP-L%' "
+            "OR proposal_id IN (SELECT proposal_id FROM scm.allocation_proposals WHERE conflict_id IN "
+            "(SELECT conflict_id FROM scm.allocation_conflicts WHERE order_ids::text LIKE '%SO-ORCHTEST-%' "
+            "OR conflict_id LIKE 'CONF-L%' OR conflict_id LIKE 'CONF-BATCH-%'));"
+        )
         cur.execute("DELETE FROM scm.allocation_proposals WHERE conflict_id IN (SELECT conflict_id FROM scm.allocation_conflicts WHERE order_ids::text LIKE '%SO-ORCHTEST-%' OR conflict_id LIKE 'CONF-L%' OR conflict_id LIKE 'CONF-BATCH-%');")
         cur.execute("DELETE FROM scm.allocation_proposals WHERE conflict_id LIKE 'CONF-L%' OR conflict_id LIKE 'CONF-BATCH-%';")
         cur.execute("DELETE FROM scm.allocation_conflicts WHERE order_ids::text LIKE '%SO-ORCHTEST-%' OR conflict_id LIKE 'CONF-L%' OR conflict_id LIKE 'CONF-BATCH-%';")

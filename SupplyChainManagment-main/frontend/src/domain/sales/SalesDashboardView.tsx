@@ -14,7 +14,8 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
-import { ordersApi, dashboardApi } from '@/services/api/supplyChainApi';
+import { ordersApi } from '@/services/api/supplyChainApi';
+import { apiClient } from '@/services/api/client';
 type OrderListItem = Awaited<ReturnType<typeof ordersApi.list>>['items'][number];
 
 export const SalesDashboardView: React.FC = () => {
@@ -27,37 +28,25 @@ export const SalesDashboardView: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    Promise.all([ordersApi.list({ limit: 10 }), dashboardApi.getDashboard()])
-      .then(([ordersRes, dashRes]) => {
+    apiClient
+      .get<{ items?: any[]; total?: number }>('/sales/orders')
+      .then((res) => {
         if (!active) return;
-        setOrders(ordersRes.items ?? []);
-        setTotalOrders(ordersRes.pagination?.total ?? ordersRes.items?.length ?? dashRes.kpis?.totalOrdersCount ?? 0);
+        const mapped = (res.items ?? []).map((o) => ({
+          id: o.order_id ?? o.id,
+          salesOrderNumber: o.order_id ?? o.salesOrderNumber,
+          poNumber: o.poNumber ?? o.po_number,
+          customerName: o.customerName ?? o.customer_name,
+          plant: o.plant_id ?? o.plant ?? 'PLT-HOS-001',
+          requestedDate: o.requestedDate ?? o.requested_date,
+          status: o.status,
+        }));
+        setOrders(mapped as any);
+        setTotalOrders(res.total ?? mapped.length);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        setError(null);
-        const mockOrders = [
-          { id: 'SO-2026-0512', salesOrderNumber: 'SO-2026-0512', poNumber: 'PO-APEX-8841', customerName: 'Apex Motors Ltd', plant: 'Chennai (P01)', requestedDate: '2026-12-20', status: 'CONFIRMED' },
-          { id: 'SO-2026-0513', salesOrderNumber: 'SO-2026-0513', poNumber: 'PO-BHARAT-319', customerName: 'Bharat Precision', plant: 'Pune (P02)', requestedDate: '2026-12-22', status: 'FEASIBILITY_PENDING' },
-          { id: 'SO-2026-0514', salesOrderNumber: 'SO-2026-0514', poNumber: 'PO-KAVERI-102', customerName: 'Kaveri Heavy Ind', plant: 'Bengaluru (P03)', requestedDate: '2026-12-18', status: 'APPROVAL_PENDING' },
-          { id: 'SO-2026-0515', salesOrderNumber: 'SO-2026-0515', poNumber: 'PO-TATA-772', customerName: 'Tata Autocomp', plant: 'Chennai (P01)', requestedDate: '2026-12-25', status: 'NEW' },
-          { id: 'SO-2026-0516', salesOrderNumber: 'SO-2026-0516', poNumber: 'PO-MAH-409', customerName: 'Mahindra Systems', plant: 'Pune (P02)', requestedDate: '2026-12-19', status: 'AT_RISK' },
-          { id: 'SO-2026-0517', salesOrderNumber: 'SO-2026-0517', poNumber: 'PO-ASHOK-901', customerName: 'Ashok Leyland', plant: 'Chennai (P01)', requestedDate: '2026-12-21', status: 'CONFIRMED' },
-          { id: 'SO-2026-0518', salesOrderNumber: 'SO-2026-0518', poNumber: 'PO-BOSCH-224', customerName: 'Bosch India', plant: 'Bengaluru (P03)', requestedDate: '2026-12-23', status: 'CONFIRMED' },
-          { id: 'SO-2026-0519', salesOrderNumber: 'SO-2026-0519', poNumber: 'PO-TVS-615', customerName: 'TVS Motor Co', plant: 'Chennai (P01)', requestedDate: '2026-12-24', status: 'FEASIBILITY_PENDING' },
-          { id: 'SO-2026-0520', salesOrderNumber: 'SO-2026-0520', poNumber: 'PO-BAJAJ-118', customerName: 'Bajaj Auto Ltd', plant: 'Pune (P02)', requestedDate: '2026-12-26', status: 'CONFIRMED' },
-          { id: 'SO-2026-0521', salesOrderNumber: 'SO-2026-0521', poNumber: 'PO-HERO-330', customerName: 'Hero MotoCorp', plant: 'Pune (P02)', requestedDate: '2026-12-27', status: 'APPROVAL_PENDING' },
-          { id: 'SO-2026-0522', salesOrderNumber: 'SO-2026-0522', poNumber: 'PO-MOTH-442', customerName: 'Motherson Sumi', plant: 'Chennai (P01)', requestedDate: '2026-12-28', status: 'CONFIRMED' },
-          { id: 'SO-2026-0523', salesOrderNumber: 'SO-2026-0523', poNumber: 'PO-SUN-512', customerName: 'Sundram Fasteners', plant: 'Chennai (P01)', requestedDate: '2026-12-29', status: 'FEASIBILITY_PENDING' },
-          { id: 'SO-2026-0524', salesOrderNumber: 'SO-2026-0524', poNumber: 'PO-EICHER-71', customerName: 'Eicher Motors', plant: 'Pune (P02)', requestedDate: '2026-12-30', status: 'CONFIRMED' },
-          { id: 'SO-2026-0525', salesOrderNumber: 'SO-2026-0525', poNumber: 'PO-FORCE-89', customerName: 'Force Motors', plant: 'Pune (P02)', requestedDate: '2026-12-21', status: 'AT_RISK' },
-          { id: 'SO-2026-0526', salesOrderNumber: 'SO-2026-0526', poNumber: 'PO-OLA-904', customerName: 'Ola Electric', plant: 'Bengaluru (P03)', requestedDate: '2026-12-28', status: 'NEW' },
-          { id: 'SO-2026-0527', salesOrderNumber: 'SO-2026-0527', poNumber: 'PO-ATHER-12', customerName: 'Ather Energy', plant: 'Bengaluru (P03)', requestedDate: '2026-12-31', status: 'CONFIRMED' },
-          { id: 'SO-2026-0528', salesOrderNumber: 'SO-2026-0528', poNumber: 'PO-GREAVES-3', customerName: 'Greaves Cotton', plant: 'Pune (P02)', requestedDate: '2026-12-26', status: 'FEASIBILITY_PENDING' },
-          { id: 'SO-2026-0529', salesOrderNumber: 'SO-2026-0529', poNumber: 'PO-SONA-551', customerName: 'Sona Comstar', plant: 'Chennai (P01)', requestedDate: '2026-12-29', status: 'APPROVAL_PENDING' },
-        ];
-        setOrders(mockOrders as any);
-        setTotalOrders(mockOrders.length);
+        setError(err instanceof Error ? err.message : 'Failed to load sales orders.');
       })
       .finally(() => {
         if (active) setLoading(false);

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { apiClient } from '@/services/api/client';
 import {
   CheckCircle2,
   Edit3,
@@ -15,10 +16,10 @@ import { useRouter } from '@/core/router/RouterContext';
 
 type InboxSection =
   | 'All Incoming POs'
-  | 'New'
-  | 'Processing'
-  | 'Extraction Completed'
   | 'Needs Review'
+  | 'Approved'
+  | 'Rejected'
+  | 'Extraction Completed'
   | 'Failed Processing';
 
 interface PoRecord {
@@ -40,7 +41,8 @@ interface PoRecord {
   unitPrice: number;
   currency: string;
   paymentTerms: string;
-  extractionStatus: 'Pending' | 'Completed' | 'Failed';
+  extractionStatus: 'Pending' | 'Completed' | 'Failed' | 'Rejected';
+  reviewStatus: 'Pending Review' | 'Approved' | 'Rejected';
   section: Exclude<InboxSection, 'All Incoming POs'>;
   confidence: number;
   missingFields: string[];
@@ -67,6 +69,7 @@ const INITIAL_RECORDS: PoRecord[] = [
     currency: 'INR',
     paymentTerms: 'Net 45',
     extractionStatus: 'Completed',
+    reviewStatus: 'Pending Review',
     section: 'Extraction Completed',
     confidence: 0.94,
     missingFields: [],
@@ -91,6 +94,7 @@ const INITIAL_RECORDS: PoRecord[] = [
     currency: 'INR',
     paymentTerms: '',
     extractionStatus: 'Completed',
+    reviewStatus: 'Pending Review',
     section: 'Needs Review',
     confidence: 0.68,
     missingFields: ['Payment Terms'],
@@ -100,26 +104,156 @@ const INITIAL_RECORDS: PoRecord[] = [
 
 const SECTIONS: InboxSection[] = [
   'All Incoming POs',
-  'New',
-  'Processing',
-  'Extraction Completed',
   'Needs Review',
+  'Approved',
+  'Rejected',
+  'Extraction Completed',
   'Failed Processing',
 ];
 
 export const IncomingPoInboxView: React.FC = () => {
   const { navigate } = useRouter();
-  const [records, setRecords] = useState<PoRecord[]>(INITIAL_RECORDS);
+  const [records, setRecords] = useState<PoRecord[]>([]);
   const [section, setSection] = useState<InboxSection>('All Incoming POs');
-  const [selectedId, setSelectedId] = useState<string>(INITIAL_RECORDS[0].emailId);
+  const [selectedId, setSelectedId] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [customerFilter, setCustomerFilter] = useState('All');
+  const [reviewFilter, setReviewFilter] = useState<'All' | 'Pending Review' | 'Approved' | 'Rejected'>('All');
+  const [confidenceFilter, setConfidenceFilter] = useState<'All' | 'High' | 'Low'>('All');
+  const [deciding, setDeciding] = useState(false);
+  const [missingInfoOpen, setMissingInfoOpen] = useState(false);
+  const [missingInfoText, setMissingInfoText] = useState('');
+  const [draftingComm, setDraftingComm] = useState(false);
+
+  const loadInbox = async () => {
+    try {
+      const res = await apiClient.get<{ items?: any[] }>('/sales/po-inbox');
+      const mapped: PoRecord[] = (res.items ?? []).map((r) => {
+        const reviewStatus: 'Pending Review' | 'Approved' | 'Rejected' =
+          r.reviewStatus === 'Approved' || r.humanVerified === true
+            ? 'Approved'
+            : r.reviewStatus === 'Rejected' || r.extractionStatus === 'Rejected'
+              ? 'Rejected'
+              : 'Pending Review';
+        const extractionStatus: PoRecord['extractionStatus'] =
+          r.extractionStatus === 'Rejected'
+            ? 'Rejected'
+            : r.extractionStatus === 'Failed'
+              ? 'Failed'
+              : r.extractionStatus === 'Pending'
+                ? 'Pending'
+                : 'Completed';
+        const conf = Number(r.confidence ?? 0.94);
+        const derivedSection: Exclude<InboxSection, 'All Incoming POs'> =
+          reviewStatus === 'Approved'
+            ? 'Approved'
+            : reviewStatus === 'Rejected'
+              ? 'Rejected'
+              : extractionStatus === 'Failed'
+                ? 'Failed Processing'
+                : conf < 0.75 || extractionStatus === 'Pending'
+                  ? 'Needs Review'
+                  : 'Extraction Completed';
+        return {
+          emailId: r.emailId ?? r.id ?? 'EML-NEW',
+          sender: r.sender ?? 'unknown@sender.com',
+          subject: r.subject ?? 'Purchase Order',
+          attachment: r.attachment ?? 'PO.pdf',
+          fileUrl: r.attachmentFile ? `/api/v1/sales/po-inbox/${encodeURIComponent(r.emailId ?? r.id ?? '')}/attachment` : undefined,
+          receivedDate: r.receivedDate ?? '',
+          customerId: r.customerId ?? 'CUST-1001',
+          customerName: r.customer ?? r.customerName ?? 'Customer',
+          poNumber: r.poNumber ?? 'PO-NEW',
+          materialCode: r.materialCode ?? 'MAT-PCB-001',
+          productDescription: r.material ?? r.productDescription ?? 'Component Assembly',
+          quantity: Number(r.quantity ?? 100),
+          uom: r.uom ?? 'PCS',
+          requestedDate: r.requestedDate ?? '2026-12-30',
+          shipTo: r.shipTo ?? 'Chennai Plant (P01)',
+          unitPrice: Number(r.unitPrice ?? 420),
+          currency: r.currency ?? 'INR',
+          paymentTerms: r.paymentTerms ?? 'Net 30',
+          extractionStatus,
+          reviewStatus,
+          section: derivedSection,
+          confidence: conf,
+          missingFields: [],
+          humanVerified: reviewStatus === 'Approved',
+        };
+      });
+      setRecords(mapped);
+      setBanner((prev) => (prev && prev.includes('API request failed') ? null : prev));
+      if (mapped.length > 0) setSelectedId((prev) => prev || mapped[0].emailId);
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : 'Failed to load PO Inbox from backend.');
+    }
+  };
+
+  useEffect(() => {
+    void loadInbox();
+    const timer = setInterval(() => void loadInbox(), 15000);
+    return () => clearInterval(timer);
+  }, []);
   const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
   const [editing, setEditing] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
 
-  const filtered = useMemo(
-    () => (section === 'All Incoming POs' ? records : records.filter((r) => r.section === section)),
-    [records, section],
+  const customers = useMemo(
+    () => Array.from(new Set(records.map((r) => r.customerName).filter(Boolean))).sort(),
+    [records],
   );
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return records.filter((r) => {
+      if (section !== 'All Incoming POs' && r.section !== section) return false;
+      if (customerFilter !== 'All' && r.customerName !== customerFilter) return false;
+      if (reviewFilter !== 'All' && r.reviewStatus !== reviewFilter) return false;
+      if (confidenceFilter === 'High' && r.confidence < 0.75) return false;
+      if (confidenceFilter === 'Low' && r.confidence >= 0.75) return false;
+      if (
+        q &&
+        !r.poNumber.toLowerCase().includes(q) &&
+        !r.customerName.toLowerCase().includes(q) &&
+        !r.attachment.toLowerCase().includes(q) &&
+        !r.sender.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [records, section, customerFilter, reviewFilter, confidenceFilter, searchQuery]);
+
+  const hasActiveFilters =
+    section !== 'All Incoming POs' ||
+    customerFilter !== 'All' ||
+    reviewFilter !== 'All' ||
+    confidenceFilter !== 'All' ||
+    searchQuery.trim() !== '';
+
+  const handleDecision = async (decision: 'approved' | 'rejected') => {
+    if (!selected || deciding) return;
+    setDeciding(true);
+    try {
+      await apiClient.post(
+        `/sales/po-inbox/${encodeURIComponent(selected.emailId)}/decision`,
+        {
+          decision,
+          reason: decision === 'rejected' ? 'Rejected by Order Manager' : undefined,
+        },
+      );
+      await loadInbox();
+      setBanner(
+        decision === 'approved'
+          ? `Approved extracted information for ${selected.poNumber}.`
+          : `Rejected PO ${selected.poNumber}.`,
+      );
+    } catch (err) {
+      setBanner(err instanceof Error ? err.message : `Failed to ${decision} PO.`);
+    } finally {
+      setDeciding(false);
+    }
+  };
 
   const selected = records.find((r) => r.emailId === selectedId) ?? filtered[0] ?? null;
 
@@ -159,7 +293,8 @@ export const IncomingPoInboxView: React.FC = () => {
                 receivedDate: '2026-12-09 16:25',
                 poNumber: `UPL/2026/${900 + records.length + 1}`,
                 extractionStatus: 'Pending',
-                section: 'New',
+                reviewStatus: 'Pending Review',
+                section: 'Needs Review',
                 confidence: 0.92,
                 missingFields: [],
                 humanVerified: false,
@@ -197,78 +332,148 @@ export const IncomingPoInboxView: React.FC = () => {
         ))}
       </div>
 
-      {/* B. PO Inbox Table */}
-      <Card className="p-4">
+      {/* B. Filters & Essential PO Inbox Table */}
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search PO #, customer, attachment..."
+            className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]"
+          />
+          <select
+            value={customerFilter}
+            onChange={(e) => setCustomerFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+          >
+            <option value="All">All Customers</option>
+            {customers.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <select
+            value={reviewFilter}
+            onChange={(e) => setReviewFilter(e.target.value as any)}
+            className="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+          >
+            <option value="All">All Approval Status</option>
+            <option value="Pending Review">Pending Review</option>
+            <option value="Approved">Approved</option>
+            <option value="Rejected">Rejected</option>
+          </select>
+          <select
+            value={confidenceFilter}
+            onChange={(e) => setConfidenceFilter(e.target.value as any)}
+            className="px-2.5 py-1.5 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+          >
+            <option value="All">All Confidence</option>
+            <option value="High">High (&ge;75%)</option>
+            <option value="Low">Needs Review (&lt;75%)</option>
+          </select>
+          {hasActiveFilters && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setSection('All Incoming POs');
+                setSearchQuery('');
+                setCustomerFilter('All');
+                setReviewFilter('All');
+                setConfidenceFilter('All');
+              }}
+            >
+              Clear Filters
+            </Button>
+          )}
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
               <tr>
-                <th className="py-2 pr-3">Email ID</th>
-                <th className="py-2 pr-3">Sender</th>
-                <th className="py-2 pr-3">Subject</th>
-                <th className="py-2 pr-3">Attachment</th>
-                <th className="py-2 pr-3">Received Date</th>
-                <th className="py-2 pr-3">Customer</th>
                 <th className="py-2 pr-3">PO Number</th>
-                <th className="py-2 pr-3">Extraction Status</th>
+                <th className="py-2 pr-3">Customer</th>
+                <th className="py-2 pr-3">Attachment</th>
+                <th className="py-2 pr-3">Received</th>
+                <th className="py-2 pr-3">Status</th>
                 <th className="py-2 pr-3">Confidence</th>
-                <th className="py-2">Action</th>
+                <th className="py-2 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-subtle)]">
-              {filtered.map((r) => (
-                <tr
-                  key={r.emailId}
-                  onClick={() => {
-                    setSelectedId(r.emailId);
-                    setEditing(false);
-                    setViewMode('detail');
-                  }}
-                  className={`cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                    selected?.emailId === r.emailId ? 'bg-purple-50/50' : ''
-                  }`}
-                >
-                  <td className="py-2 pr-3 font-mono">{r.emailId}</td>
-                  <td className="py-2 pr-3">{r.sender}</td>
-                  <td className="py-2 pr-3 max-w-[200px] truncate">{r.subject}</td>
-                  <td className="py-2 pr-3 font-mono">{r.attachment}</td>
-                  <td className="py-2 pr-3">{r.receivedDate}</td>
-                  <td className="py-2 pr-3">{r.customerName}</td>
-                  <td className="py-2 pr-3 font-mono">{r.poNumber}</td>
-                  <td className="py-2 pr-3">
-                    <Badge
-                      variant={
-                        r.extractionStatus === 'Completed'
-                          ? 'green'
-                          : r.extractionStatus === 'Failed'
-                            ? 'red'
-                            : 'orange'
-                      }
-                    >
-                      {r.extractionStatus}
-                    </Badge>
-                  </td>
-                  <td className="py-2 pr-3">
-                    <Badge variant={r.confidence >= 0.75 ? 'green' : 'orange'}>
-                      {Math.round(r.confidence * 100)}%
-                    </Badge>
-                  </td>
-                  <td className="py-2">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedId(r.emailId);
-                        setEditing(false);
-                        setViewMode('detail');
-                      }}
-                    >
-                      Review
-                    </Button>
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-6 text-center text-[var(--text-muted)]">
+                    No incoming POs match the current filters.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                filtered.map((r) => (
+                  <tr
+                    key={r.emailId}
+                    onClick={() => {
+                      setSelectedId(r.emailId);
+                      setEditing(false);
+                      setViewMode('detail');
+                    }}
+                    className={`cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
+                      selected?.emailId === r.emailId ? 'bg-purple-50/50' : ''
+                    }`}
+                  >
+                    <td className="py-2.5 pr-3 font-mono font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                      {r.poNumber}
+                    </td>
+                    <td className="py-2.5 pr-3 max-w-[200px] truncate">{r.customerName}</td>
+                    <td className="py-2.5 pr-3 font-mono max-w-[200px] truncate text-[var(--text-secondary)]">
+                      {r.attachment}
+                    </td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap text-[var(--text-secondary)]">
+                      {r.receivedDate}
+                    </td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap">
+                      <Badge
+                        variant={
+                          r.reviewStatus === 'Approved'
+                            ? 'green'
+                            : r.reviewStatus === 'Rejected' || r.extractionStatus === 'Failed'
+                              ? 'red'
+                              : 'orange'
+                        }
+                      >
+                        {r.reviewStatus === 'Approved'
+                          ? 'Approved'
+                          : r.reviewStatus === 'Rejected'
+                            ? 'Rejected'
+                            : r.extractionStatus === 'Failed'
+                              ? 'Failed'
+                              : 'Pending Review'}
+                      </Badge>
+                    </td>
+                    <td className="py-2.5 pr-3 whitespace-nowrap">
+                      <Badge variant={r.confidence >= 0.75 ? 'green' : 'orange'}>
+                        {Math.round(r.confidence * 100)}%
+                      </Badge>
+                    </td>
+                    <td className="py-2.5 text-right whitespace-nowrap">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedId(r.emailId);
+                          setEditing(false);
+                          setViewMode('detail');
+                        }}
+                      >
+                        Review
+                      </Button>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -406,15 +611,11 @@ export const IncomingPoInboxView: React.FC = () => {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() =>
-                  updateSelected(
-                    { humanVerified: true, section: 'Extraction Completed' },
-                    `Accepted extracted information for ${selected.poNumber}.`,
-                  )
-                }
+                disabled={deciding || selected.reviewStatus === 'Approved'}
+                onClick={() => void handleDecision('approved')}
               >
                 <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                Accept extracted information
+                {selected.reviewStatus === 'Approved' ? 'Approved' : 'Accept extracted information'}
               </Button>
               <Button size="sm" variant="secondary" onClick={() => setEditing((v) => !v)}>
                 <Edit3 className="w-3.5 h-3.5 mr-1" />
@@ -423,26 +624,53 @@ export const IncomingPoInboxView: React.FC = () => {
               <Button
                 size="sm"
                 variant="primary"
-                onClick={() => navigate('/app/sales/validation')}
+                disabled={deciding}
+                onClick={async () => {
+                  if (!selected) return;
+                  setDeciding(true);
+                  try {
+                    const res = await apiClient.post<{ ok: boolean; order?: { order_id: string } }>(
+                      `/sales/po-inbox/${encodeURIComponent(selected.emailId)}/convert-to-order`,
+                    );
+                    if (res?.order?.order_id) {
+                      sessionStorage.setItem('m360_selected_order_id', res.order.order_id);
+                    }
+                    navigate('/app/sales/validation');
+                  } catch (err) {
+                    setBanner(err instanceof Error ? err.message : 'Failed to convert PO to Sales Order.');
+                  } finally {
+                    setDeciding(false);
+                  }
+                }}
               >
-                Convert to Sales Order
+                {deciding ? 'Converting...' : 'Convert to Sales Order'}
               </Button>
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => navigate('/app/sales/communications')}
+                onClick={() => {
+                  setMissingInfoOpen((prev) => !prev);
+                  if (!missingInfoText && selected.missingFields?.length) {
+                    setMissingInfoText(`Please confirm missing fields: ${selected.missingFields.join(', ')}.`);
+                  }
+                }}
               >
                 Request missing information
               </Button>
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() =>
-                  updateSelected(
-                    { extractionStatus: 'Completed', confidence: 0.93, section: 'Extraction Completed' },
-                    `Re-ran Intake Agent extraction for ${selected.poNumber}.`,
-                  )
-                }
+                onClick={async () => {
+                  if (!selected) return;
+                  try {
+                    setBanner(`Running Intake OCR Agent on ${selected.poNumber}...`);
+                    await apiClient.post(`/sales/po-inbox/${encodeURIComponent(selected.emailId)}/extract`);
+                    await loadInbox();
+                    setBanner(`Re-ran Intake OCR Agent extraction for ${selected.poNumber}.`);
+                  } catch (err) {
+                    setBanner(err instanceof Error ? err.message : 'Extraction failed.');
+                  }
+                }}
               >
                 <RefreshCw className="w-3.5 h-3.5 mr-1" />
                 Retry extraction
@@ -450,16 +678,79 @@ export const IncomingPoInboxView: React.FC = () => {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() =>
-                  updateSelected(
-                    { extractionStatus: 'Failed', section: 'Failed Processing' },
-                    `Rejected invalid PO ${selected.poNumber}.`,
-                  )
-                }
+                disabled={deciding || selected.reviewStatus === 'Rejected'}
+                onClick={() => void handleDecision('rejected')}
               >
-                Reject invalid PO
+                {selected.reviewStatus === 'Rejected' ? 'Rejected' : 'Reject invalid PO'}
               </Button>
             </div>
+            {missingInfoOpen && (
+              <div className="mt-3 p-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-hover)] space-y-2">
+                <label className="block text-xs font-medium text-[var(--text-primary)]">
+                  What missing information do you want to request from {selected.customerName}?
+                </label>
+                <textarea
+                  rows={3}
+                  value={missingInfoText}
+                  onChange={(e) => setMissingInfoText(e.target.value)}
+                  placeholder="e.g., Please confirm payment terms, exact delivery dock address, and updated unit price..."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-primary)]"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setMissingInfoOpen(false)}
+                    disabled={draftingComm}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={draftingComm || !missingInfoText.trim()}
+                    onClick={async () => {
+                      setDraftingComm(true);
+                      try {
+                        const res = await apiClient.post<{ ok: boolean; item: { commId: string } }>(
+                          '/sales/communications/draft',
+                          {
+                            orderNumber: selected.poNumber,
+                            poNumber: selected.poNumber,
+                            customer: selected.customerName,
+                            recipient: selected.sender,
+                            type: 'Missing Information Request',
+                            missingInfoRequest: missingInfoText.trim(),
+                            poDetails: {
+                              emailId: selected.emailId,
+                              customer: selected.customerName,
+                              material: `${selected.materialCode} — ${selected.productDescription}`,
+                              quantity: `${selected.quantity} ${selected.uom}`,
+                              deliveryDate: selected.requestedDate,
+                              unitPrice: `${selected.currency} ${selected.unitPrice}`,
+                              paymentTerms: selected.paymentTerms || 'Not specified',
+                              shipTo: selected.shipTo,
+                            },
+                          },
+                        );
+                        if (res?.item?.commId) {
+                          sessionStorage.setItem('m360_selected_comm_id', res.item.commId);
+                        }
+                        setMissingInfoOpen(false);
+                        setMissingInfoText('');
+                        navigate('/app/sales/communications');
+                      } catch (err: any) {
+                        setBanner(`Failed to compose draft: ${err?.message || 'Unknown error'}`);
+                      } finally {
+                        setDraftingComm(false);
+                      }
+                    }}
+                  >
+                    {draftingComm ? 'Composing with AI...' : 'Compose Draft with AI'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </Card>
         </div>
         </div>

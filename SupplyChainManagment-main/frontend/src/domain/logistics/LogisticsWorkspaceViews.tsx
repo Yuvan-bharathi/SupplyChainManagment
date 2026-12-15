@@ -44,7 +44,7 @@ const useLogisticsShipments = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiClient.get<{ items?: ShipmentRow[]; shipments?: ShipmentRow[] }>('/api/v1/logistics/shipments');
+      const res = await apiClient.get<{ items?: ShipmentRow[]; shipments?: ShipmentRow[] }>('/logistics/shipments');
       setShipments(res.items || res.shipments || []);
     } catch (err) {
       setError(null);

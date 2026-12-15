@@ -13,6 +13,8 @@ from src.agents.rfq.lead_time_model import (
 )
 from src.agents.rfq.schemas import ShortfallInput, SupplierCandidate
 from src.config import get_settings
+from src.data import rfq_hybrid
+from src.data.backend import is_hybrid
 from src.engine.calendar_utils import add_working_days, load_date_parameters, resolve_percentile_value
 from src.engine.inventory_engine import parse_date
 
@@ -63,119 +65,149 @@ def build_candidates_for_material(
     mat_id = shortfall.material_id.strip()
     need_by = parse_date(shortfall.need_by_date) or as_of_date
 
-    # Load FX multipliers to INR
-    cur.execute("SELECT currency_code, COALESCE(rate_to_inr, 1.0)::float AS fx FROM scm.currencies;")
-    fx_map = {str(r["currency_code"]).upper(): float(r["fx"]) for r in cur.fetchall()}
+    if is_hybrid():  # Redis reference data: manufacturing360 snapshot + seeded supplier history
+        fx_map = rfq_hybrid.currency_rates()
+        sm_rows = rfq_hybrid.approved_supplier_rows(mat_id)
+        if not sm_rows:
+            return {"candidates": [], "excluded": [], "split_option": None, "params": params, "percentile": pct_lbl}
+        sup_ids = [str(r["supplier_id"]) for r in sm_rows]
+        risk_map = rfq_hybrid.latest_risk(sup_ids)
+        sc_map = rfq_hybrid.latest_scorecards(sup_ids)
+        from src.data import stats_hybrid
 
-    # Load approved supplier_materials rows (strictly approved=TRUE)
-    cur.execute(
-        """
-        SELECT sm.supplier_id, s.name AS supplier_name, COALESCE(s.risk_tier, 'medium') AS sup_risk_tier,
-               sm.current_price::float AS current_price, COALESCE(sm.currency_code, 'INR') AS currency_code,
-               COALESCE(sm.avg_lead_time, 7)::float AS avg_lead_time,
-               COALESCE(sm.moq, 1)::float AS moq,
-               COALESCE(sm.order_multiple, 1)::float AS order_multiple,
-               sm.approved
-        FROM scm.supplier_materials sm
-        JOIN scm.suppliers s ON s.supplier_id = sm.supplier_id
-        WHERE sm.material_id = %s
-          AND sm.approved = TRUE
-        ORDER BY sm.supplier_id ASC;
-        """,
-        (mat_id,),
-    )
-    sm_rows = cur.fetchall()
-    if not sm_rows:
-        return {"candidates": [], "excluded": [], "split_option": None, "params": params, "percentile": pct_lbl}
+        stats_map: dict[str, Any] = {}  # the daily statistics from Redis; used only when computed for today
+        for st_rec in stats_hybrid.lead_time_stats(plant_id=plant_id, material_id=mat_id):
+            if st_rec["supplier_id"] in sup_ids:
+                stats_map[st_rec["supplier_id"]] = {**st_rec, "as_of_date": parse_date(st_rec["as_of_date"])}
+        quotes_by_sup: dict[str, list[dict[str, float]]] = {}
+        for q in rfq_hybrid.quotes_for(sup_ids):
+            base_inr = float(q["price"]) * fx_map.get(str(q.get("currency_code") or "INR").upper(), 1.0)
+            if base_inr > 0:
+                quotes_by_sup.setdefault(str(q["supplier_id"]), []).append({
+                    "freight_ratio": max(0.0, float(q.get("freight") or 0) / base_inr),
+                    "duty_ratio": max(0.0, float(q.get("duty_tax") or 0) / base_inr)})
+        delay_signals_by_sup: dict[str, list[dict[str, Any]]] = {}
+        for srow in rfq_hybrid.open_po_delay_signals(sup_ids, mat_id):
+            delay_signals_by_sup.setdefault(str(srow["supplier_id"]), []).append({
+                "po_id": str(srow["po_id"]), "old_date": str(srow["old_date"] or ""),
+                "new_date": str(srow["new_date"] or ""), "signal": "current_slippage_signal"})
+    else:
+        # Load FX multipliers to INR
+        cur.execute("SELECT currency_code, COALESCE(rate_to_inr, 1.0)::float AS fx FROM scm.currencies;")
+        fx_map = {str(r["currency_code"]).upper(): float(r["fx"]) for r in cur.fetchall()}
 
-    sup_ids = [str(r["supplier_id"]) for r in sm_rows]
+        # Load approved supplier_materials rows (strictly approved=TRUE)
+        cur.execute(
+            """
+            SELECT sm.supplier_id, s.name AS supplier_name, COALESCE(s.risk_tier, 'medium') AS sup_risk_tier,
+                   sm.current_price::float AS current_price, COALESCE(sm.currency_code, 'INR') AS currency_code,
+                   COALESCE(sm.avg_lead_time, 7)::float AS avg_lead_time,
+                   COALESCE(sm.moq, 1)::float AS moq,
+                   COALESCE(sm.order_multiple, 1)::float AS order_multiple,
+                   sm.approved
+            FROM scm.supplier_materials sm
+            JOIN scm.suppliers s ON s.supplier_id = sm.supplier_id
+            WHERE sm.material_id = %s
+              AND sm.approved = TRUE
+            ORDER BY sm.supplier_id ASC;
+            """,
+            (mat_id,),
+        )
+        sm_rows = cur.fetchall()
+        if not sm_rows:
+            return {"candidates": [], "excluded": [], "split_option": None, "params": params, "percentile": pct_lbl}
 
-    # Latest risk assessments per supplier
-    cur.execute(
-        """
-        SELECT DISTINCT ON (supplier_id) supplier_id, LOWER(TRIM(risk_level)) AS risk_level, reason
-        FROM scm.supplier_risk_assessments
-        WHERE supplier_id = ANY(%s)
-        ORDER BY supplier_id, updated_at DESC, created_at DESC;
-        """,
-        (sup_ids,),
-    )
-    risk_map = {str(r["supplier_id"]): r for r in cur.fetchall()}
+        sup_ids = [str(r["supplier_id"]) for r in sm_rows]
 
-    # Latest scorecards per supplier
-    cur.execute(
-        """
-        SELECT DISTINCT ON (supplier_id) supplier_id, on_time_pct, fill_rate, reject_rate
-        FROM scm.supplier_scorecards
-        WHERE supplier_id = ANY(%s)
-        ORDER BY supplier_id, period DESC, updated_at DESC;
-        """,
-        (sup_ids,),
-    )
-    sc_map = {str(r["supplier_id"]): r for r in cur.fetchall()}
+        # Latest risk assessments per supplier
+        cur.execute(
+            """
+            SELECT DISTINCT ON (supplier_id) supplier_id, LOWER(TRIM(risk_level)) AS risk_level, reason
+            FROM scm.supplier_risk_assessments
+            WHERE supplier_id = ANY(%s)
+            ORDER BY supplier_id, updated_at DESC, created_at DESC;
+            """,
+            (sup_ids,),
+        )
+        risk_map = {str(r["supplier_id"]): r for r in cur.fetchall()}
 
-    # Load persisted stats first; fallback to on-demand model if absent/older
-    cur.execute(
-        """
-        SELECT * FROM scm.supplier_lead_time_stats
-        WHERE plant_id = %s AND material_id = %s AND supplier_id = ANY(%s);
-        """,
-        (plant_id, mat_id, sup_ids),
-    )
-    stats_map = {str(r["supplier_id"]): r for r in cur.fetchall()}
+        # Latest scorecards per supplier
+        cur.execute(
+            """
+            SELECT DISTINCT ON (supplier_id) supplier_id, on_time_pct, fill_rate, reject_rate
+            FROM scm.supplier_scorecards
+            WHERE supplier_id = ANY(%s)
+            ORDER BY supplier_id, period DESC, updated_at DESC;
+            """,
+            (sup_ids,),
+        )
+        sc_map = {str(r["supplier_id"]): r for r in cur.fetchall()}
+
+        # Load persisted stats first; fallback to on-demand model if absent/older
+        cur.execute(
+            """
+            SELECT * FROM scm.supplier_lead_time_stats
+            WHERE plant_id = %s AND material_id = %s AND supplier_id = ANY(%s);
+            """,
+            (plant_id, mat_id, sup_ids),
+        )
+        stats_map = {str(r["supplier_id"]): r for r in cur.fetchall()}
+
+        obs_cache = None
+        cyc_cache = None
+
+        # Median quote freight/duty ratios in INR per supplier from historical supplier_quotes
+        cur.execute(
+            """
+            SELECT sq.supplier_id, sq.price::float AS price, sq.currency_code,
+                   COALESCE(sq.freight, 0)::float AS freight,
+                   COALESCE(sq.duty_tax, 0)::float AS duty_tax,
+                   COALESCE(sq.landed_cost, 0)::float AS landed_cost
+            FROM scm.supplier_quotes sq
+            WHERE sq.supplier_id = ANY(%s)
+              AND sq.price > 0;
+            """,
+            (sup_ids,),
+        )
+        quotes_by_sup: dict[str, list[dict[str, float]]] = {}
+        for q in cur.fetchall():
+            sid = str(q["supplier_id"])
+            q_fx = fx_map.get(str(q["currency_code"] or "INR").upper(), 1.0)
+            base_inr = float(q["price"]) * q_fx
+            if base_inr <= 0:
+                continue
+            quotes_by_sup.setdefault(sid, []).append({
+                "freight_ratio": max(0.0, float(q["freight"]) / base_inr),
+                "duty_ratio": max(0.0, float(q["duty_tax"]) / base_inr),
+            })
+
+        # Open POs with supplier_delay_events -> current_slippage_signal (flagged, not silently added)
+        cur.execute(
+            """
+            SELECT po.supplier_id, po.po_id, pol.material_id, pol.promised_date,
+                   sde.old_date, sde.new_date, sde.created_at
+            FROM scm.purchase_orders po
+            JOIN scm.purchase_order_lines pol ON pol.po_id = po.po_id
+            JOIN scm.supplier_delay_events sde ON sde.po_id = po.po_id
+            WHERE po.supplier_id = ANY(%s)
+              AND po.status NOT IN ('closed', 'cancelled', 'received')
+              AND (pol.material_id = %s)
+            ORDER BY sde.created_at DESC;
+            """,
+            (sup_ids, mat_id),
+        )
+        delay_signals_by_sup: dict[str, list[dict[str, Any]]] = {}
+        for srow in cur.fetchall():
+            delay_signals_by_sup.setdefault(str(srow["supplier_id"]), []).append({
+                "po_id": str(srow["po_id"]),
+                "old_date": str(srow["old_date"] or ""),
+                "new_date": str(srow["new_date"] or ""),
+                "signal": "current_slippage_signal",
+            })
+
 
     obs_cache = None
     cyc_cache = None
-
-    # Median quote freight/duty ratios in INR per supplier from historical supplier_quotes
-    cur.execute(
-        """
-        SELECT sq.supplier_id, sq.price::float AS price, sq.currency_code,
-               COALESCE(sq.freight, 0)::float AS freight,
-               COALESCE(sq.duty_tax, 0)::float AS duty_tax,
-               COALESCE(sq.landed_cost, 0)::float AS landed_cost
-        FROM scm.supplier_quotes sq
-        WHERE sq.supplier_id = ANY(%s)
-          AND sq.price > 0;
-        """,
-        (sup_ids,),
-    )
-    quotes_by_sup: dict[str, list[dict[str, float]]] = {}
-    for q in cur.fetchall():
-        sid = str(q["supplier_id"])
-        q_fx = fx_map.get(str(q["currency_code"] or "INR").upper(), 1.0)
-        base_inr = float(q["price"]) * q_fx
-        if base_inr <= 0:
-            continue
-        quotes_by_sup.setdefault(sid, []).append({
-            "freight_ratio": max(0.0, float(q["freight"]) / base_inr),
-            "duty_ratio": max(0.0, float(q["duty_tax"]) / base_inr),
-        })
-
-    # Open POs with supplier_delay_events -> current_slippage_signal (flagged, not silently added)
-    cur.execute(
-        """
-        SELECT po.supplier_id, po.po_id, pol.material_id, pol.promised_date,
-               sde.old_date, sde.new_date, sde.created_at
-        FROM scm.purchase_orders po
-        JOIN scm.purchase_order_lines pol ON pol.po_id = po.po_id
-        JOIN scm.supplier_delay_events sde ON sde.po_id = po.po_id
-        WHERE po.supplier_id = ANY(%s)
-          AND po.status NOT IN ('closed', 'cancelled', 'received')
-          AND (pol.material_id = %s)
-        ORDER BY sde.created_at DESC;
-        """,
-        (sup_ids, mat_id),
-    )
-    delay_signals_by_sup: dict[str, list[dict[str, Any]]] = {}
-    for srow in cur.fetchall():
-        delay_signals_by_sup.setdefault(str(srow["supplier_id"]), []).append({
-            "po_id": str(srow["po_id"]),
-            "old_date": str(srow["old_date"] or ""),
-            "new_date": str(srow["new_date"] or ""),
-            "signal": "current_slippage_signal",
-        })
-
     raw_cands: list[SupplierCandidate] = []
     excluded: list[dict[str, Any]] = []
 

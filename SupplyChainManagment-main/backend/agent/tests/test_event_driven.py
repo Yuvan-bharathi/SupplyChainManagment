@@ -17,6 +17,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from src.platform.admin_db import admin_database_url
 from src.agent.inventory_agent import run_inventory_check
 from src.agent.schemas import InventoryCheckRequest
 from src.api import app
@@ -31,7 +32,10 @@ from src.services.allocation_approval import expire_stale_proposals
 
 SETTINGS = get_settings()
 _HOST_PART = SETTINGS.database_url.split("@")[1].split("/")[0]
-ADMIN_URL = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{_HOST_PART}/supply_chain_management?sslmode=require"
+try:
+    ADMIN_URL = admin_database_url()
+except RuntimeError as _exc:  # owner URL lives only in .env
+    pytest.skip(str(_exc), allow_module_level=True)
 TEST_TAG = uuid.uuid4().hex[:6].upper()
 
 

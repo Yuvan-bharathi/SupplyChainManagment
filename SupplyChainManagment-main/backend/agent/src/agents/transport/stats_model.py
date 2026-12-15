@@ -43,6 +43,31 @@ def normalize_city(raw_dest: str | None) -> str:
     return parts[0].lower()
 
 
+def load_shipment_observations_redis(as_of_date: date, history_months: int = 18) -> list[ShipmentObs]:
+    """Delivered shipments with a proof of delivery, from the seeded Redis history (same filters as the SQL version)."""
+    from src.data import refstore
+
+    cutoff_start = as_of_date - timedelta(days=int(history_months * 31))
+    pods = {p["shipment_id"]: p for p in refstore.all_rows("proof_of_delivery") if p.get("delivered_at")}
+    carriers = {c["carrier_id"]: c for c in refstore.all_rows("carriers")}
+    out: list[ShipmentObs] = []
+    for s in refstore.all_rows("shipments"):
+        pod = pods.get(s["shipment_id"])
+        dd = parse_date(str(s.get("dispatch_date") or "")[:10])
+        del_d = parse_date(str((pod or {}).get("delivered_at") or "")[:10])
+        if pod is None or dd is None or del_d is None or del_d > as_of_date or dd < cutoff_start:
+            continue
+        eta_d = parse_date(str(s["eta"])[:10]) if s.get("eta") else None
+        mode = str(s.get("mode") or (carriers.get(s.get("carrier_id")) or {}).get("mode") or "road").strip().lower()
+        out.append(ShipmentObs(
+            shipment_id=str(s["shipment_id"]),
+            origin_plant=str(s.get("origin_plant") or s.get("plant_id") or "").strip().upper(),
+            dest_city=normalize_city(s.get("dest_city")), mode=mode, carrier_id=str(s.get("carrier_id") or ""),
+            dispatch_date=dd, eta_date=eta_d, delivered_date=del_d, transit_days=float(max(1, (del_d - dd).days)),
+            on_time=1.0 if (eta_d is None or del_d <= eta_d) else 0.0))
+    return out
+
+
 def load_shipment_observations(cur: Any, as_of_date: date, history_months: int = 18) -> list[ShipmentObs]:
     """Load delivered shipments with POD strictly on or before `as_of_date`."""
     cutoff_start = as_of_date - timedelta(days=int(history_months * 31))
@@ -206,6 +231,14 @@ def estimate_transport_duration(
 
 def refresh_transport_stats(as_of_date: date | None = None, history_months: int = 18, min_samples: int = 5) -> int:
     """Compute and upsert `scm.transport_stats` for observed lanes and plant-mode fallbacks."""
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.config import get_settings
+        from src.data import stats_hybrid
+
+        h_date = as_of_date or current_plant_date(get_settings().default_plant_id)
+        return stats_hybrid.refresh_transport_stats(h_date, history_months, min_samples)
     eval_date = as_of_date or current_plant_date("P01")
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         obs = load_shipment_observations(cur, eval_date, history_months=history_months)

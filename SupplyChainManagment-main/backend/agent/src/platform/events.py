@@ -14,7 +14,8 @@ from typing import Any
 
 import psycopg
 
-from src.platform.db import fetch_all, to_jsonable
+from src.data.backend import is_hybrid
+from src.platform.db import fetch_all, fetch_one, to_jsonable
 
 # Public, documented catalogue. UI teams subscribe to these names; treat renames as breaking changes.
 EVENT_CATALOGUE: dict[str, str] = {
@@ -56,13 +57,17 @@ EVENT_CATALOGUE: dict[str, str] = {
     "supplier.eta_written_back": "An applied supplier ETA was recorded on the purchase order (system of record).",
     "supplier.update_received": "Supplier quote/ETA update parsed from email.",
     "feedback.recorded": "Human feedback captured for agent learning.",
+    "document.created": "Document agent generated a new document version (draft, awaiting review).",
+    "document.approved": "A reviewer approved a document.",
+    "document.rejected": "A reviewer rejected a document (reason recorded).",
+    "document.issued": "An approved document was issued (sent or released).",
     "ops.dead_letter_retry": "An admin re-queued a failed outbox event.",
     "ops.dead_letter_skip": "An admin skipped a failed outbox event.",
 }
 
 
 def emit_event(
-    cur: psycopg.Cursor[Any],
+    cur: psycopg.Cursor[Any] | None,
     *,
     event_type: str,
     entity_type: str,
@@ -72,9 +77,19 @@ def emit_event(
     payload: dict[str, Any] | None = None,
     actor: str = "system",
 ) -> int:
-    """Emit inside the caller's transaction (atomic with the state change). Returns event_id."""
+    """Emit inside the caller's transaction (atomic with the state change). Returns event_id.
+
+    In hybrid mode the event goes to the Redis event log and ``cur`` is not used (it may be None)."""
+    if is_hybrid():
+        from src.data.factory import get_domain_events
+
+        return get_domain_events().emit(
+            event_type=event_type, entity_type=entity_type, entity_id=entity_id, order_id=order_id,
+            plant_id=plant_id, payload=payload, actor=actor,
+        )
+    assert cur is not None, "a cursor is required outside hybrid mode"
     cur.execute(
-        "SELECT scm.fn_emit_domain_event(%s, %s, %s, %s, %s, %s::jsonb, %s);",
+        "SELECT scm.fn_emit_domain_event(%s, %s, %s, %s, %s, %s::jsonb, %s) AS event_id;",
         (
             event_type,
             entity_type,
@@ -86,7 +101,10 @@ def emit_event(
         ),
     )
     row = cur.fetchone()
-    return int(row[0]) if row else 0
+    if not row:
+        return 0
+    # Callers pass both tuple cursors and dict_row cursors; read the value either way.
+    return int(row["event_id"] if isinstance(row, dict) else row[0])
 
 
 def matches(event_type: str, patterns: list[str]) -> bool:
@@ -108,6 +126,14 @@ def scan_events(
 
     The scanned cursor advances past non-matching rows too, so type-filtered consumers never stall.
     """
+    if is_hybrid():
+        from src.data.factory import get_domain_events
+
+        h_rows = [to_jsonable(r) for r in get_domain_events().scan(after_id=after_id, order_id=order_id, limit=limit)]
+        h_scanned = max((int(r["event_id"]) for r in h_rows), default=after_id)
+        if types:
+            h_rows = [r for r in h_rows if matches(r["event_type"], types)]
+        return h_rows, h_scanned
     clauses = ["event_id > %s"]
     params: list[Any] = [after_id]
     if order_id:
@@ -122,6 +148,16 @@ def scan_events(
     if types:
         rows = [r for r in rows if matches(r["event_type"], types)]
     return rows, scanned_to
+
+
+def max_event_id() -> int:
+    """Highest domain event id (0 when none): where a new subscriber starts from."""
+    if is_hybrid():
+        from src.data.factory import get_domain_events
+
+        return get_domain_events().max_id()
+    row = fetch_one("SELECT COALESCE(MAX(event_id), 0) AS m FROM scm.domain_events;")
+    return int(row["m"]) if row else 0
 
 
 def list_events(

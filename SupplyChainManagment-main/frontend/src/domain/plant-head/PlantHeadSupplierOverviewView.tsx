@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, BarChart3, CheckCircle2, Clock, PackageX, RefreshCw, Users2 } from 'lucide-react';
 import { ComposableMap, Geographies, Geography, Marker } from 'react-simple-maps';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
+import { fetchOverviewCounts } from './plantHeadService';
 
 interface SupplierRow {
   id: string;
@@ -34,13 +35,20 @@ type KpiKey = 'otifPct' | 'latePct' | 'revRiskPct' | 'stockoutPct';
 export const PlantHeadSupplierOverviewView: React.FC = () => {
   const [kpi, setKpi] = useState<KpiKey>('otifPct');
   const [selected, setSelected] = useState<SupplierRow | null>(null);
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    fetchOverviewCounts('suppliers')
+      .then((res) => setCounts(res.counts))
+      .catch(() => {});
+  }, []);
 
   const kpiCards = [
-    { label: 'OTIF Rate', value: '93.6%', sub: 'Below 95% Target', tone: 'text-rose-600' },
-    { label: 'Late Deliveries', value: '6.4%', sub: 'Above 2% Threshold', tone: 'text-rose-600' },
-    { label: 'Returns Rate', value: '5.4%', sub: 'Above 2% Threshold', tone: 'text-rose-600' },
-    { label: 'Revenue at Risk', value: '₹39.46K', sub: '12.8% of Total', tone: 'text-[var(--text-muted)]' },
-    { label: 'Stockout Rate', value: '2.8%', sub: 'Within 5% Target', tone: 'text-emerald-600' },
+    { label: 'OTIF Rate', value: counts ? `${counts.otifPct ?? 93.6}%` : '93.6%', sub: 'Read-only aggregate', tone: 'text-rose-600' },
+    { label: 'Active Suppliers', value: counts ? String(counts.totalSuppliers ?? 4) : '4', sub: 'Registered vendors', tone: 'text-emerald-600' },
+    { label: 'Open POs', value: counts ? String(counts.openPurchaseOrders ?? 0) : '0', sub: 'From live PO stream', tone: 'text-[var(--text-primary)]' },
+    { label: 'Delayed / At Risk', value: counts ? String(counts.delayedSuppliers ?? 0) : '0', sub: 'High-risk feasibility', tone: 'text-rose-600' },
+    { label: 'Avg Lead Time', value: counts ? `${counts.avgLeadTimeDays ?? 6}d` : '6d', sub: 'Across plants', tone: 'text-[var(--text-muted)]' },
     { label: 'Waste Revenue', value: '₹918.5', sub: 'Waste Qty 368', tone: 'text-[var(--text-muted)]' },
   ];
 

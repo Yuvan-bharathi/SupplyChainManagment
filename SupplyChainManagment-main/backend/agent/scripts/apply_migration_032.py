@@ -9,6 +9,7 @@ import psycopg
 from psycopg import sql
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 
 ROLE_NAME = "inventory_agent_service"
@@ -17,8 +18,7 @@ ROLE_NAME = "inventory_agent_service"
 def apply_migration() -> None:
     """Apply migrations/032_orchestrator_and_ladder.sql as neondb_owner."""
     settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    admin_url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    admin_url = admin_database_url()
 
     mig_path = Path(__file__).resolve().parent.parent / "migrations" / "032_orchestrator_and_ladder.sql"
     sql_032 = mig_path.read_text(encoding="utf-8")

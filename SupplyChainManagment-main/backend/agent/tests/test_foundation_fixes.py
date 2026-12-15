@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import json
 import os
 import threading
@@ -54,8 +55,16 @@ def test_env_example_and_src_contain_no_old_inventory_literal():
     src_text = Path("src/config.py").read_text(encoding="utf-8") + Path(".env.example").read_text(encoding="utf-8")
     assert "InventoryAgent%23" not in src_text
     assert "InventoryAgent#" not in src_text
-    assert "npg_0dl7" not in Path("src/main.py").read_text(encoding="utf-8")
-    assert "npg_0dl7" not in Path("scripts/reconcile_reserved.py").read_text(encoding="utf-8")
+    # No database password token may live in code: the owner URL belongs only in the git-ignored .env.
+    secret = re.compile(r"npg_[A-Za-z0-9]{8,}")
+    leaks = [str(f) for d in ("src", "scripts", "tests") for f in Path(d).rglob("*.py")
+             if secret.search(f.read_text(encoding="utf-8"))]
+    assert leaks == []
+    # Nor any other literal password: a `password = "..."` assignment or a user:password@ URL in code.
+    literal = re.compile(r"""password\s*=\s*["'][^"'<{]{6,}["']|postgres(?:ql)?://\w+:[^@<{*\s"']{6,}@""", re.IGNORECASE)
+    leaks = [str(f) for d in ("src", "scripts") for f in Path(d).rglob("*.py")
+             if literal.search(f.read_text(encoding="utf-8"))]
+    assert leaks == []
 
 
 # ---------------------------------------------------------------------------

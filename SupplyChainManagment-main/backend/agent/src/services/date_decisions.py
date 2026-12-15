@@ -7,6 +7,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
+from src.data.backend import is_hybrid
 from src.engine.calendar_utils import is_working_day
 from src.platform.db import connection, to_jsonable
 from src.platform.errors import AppError, ErrorCode
@@ -14,6 +15,31 @@ from src.platform.events import emit_event
 from src.services.feedback import FeedbackRecord, record_feedback
 
 REVIEWABLE = ("ready_for_review", "provisional", "needs_planner_attention")
+
+
+def _override_redis(*, order_id: str, delivery_date: date, reason: str, actor: str, now: datetime) -> dict[str, Any]:
+    from src.data.factory import get_date_proposal_store, get_run_store
+
+    store = get_date_proposal_store()
+    row = store.confirmable_for_order(order_id)
+    if not row:
+        raise AppError(ErrorCode.INVALID_STATE, f"No reviewable date proposal for order '{order_id}'.")
+    store.set_status(row["proposal_id"], "confirmed", decided_by=actor, note=f"OVERRIDE: {reason}",
+                     override_delivery_date=delivery_date.isoformat(), override_reason=reason)
+    if row.get("run_id"):
+        get_run_store().set_state(row["run_id"], "confirmed")
+    agent_date = row.get("complete_delivery_date")
+    record_feedback(FeedbackRecord(
+        agent="date", feedback_type="date_override", entity_type="date_proposal", entity_id=str(row["proposal_id"]),
+        order_id=order_id, field_name="complete_delivery_date", agent_value=agent_date, human_value=delivery_date,
+        agreed=False, reason=reason, actor=actor,
+        context={"agent_confidence": row.get("confidence"), "previous_status": row.get("status")}))
+    emit_event(None, event_type="date.overridden", entity_type="date_proposal", entity_id=str(row["proposal_id"]),
+               order_id=order_id, payload={"agent_date": agent_date, "override_date": delivery_date, "reason": reason},
+               actor=actor)
+    return to_jsonable({"proposal_id": row["proposal_id"], "order_id": order_id, "status": "confirmed",
+                        "agent_complete_delivery_date": agent_date, "override_delivery_date": delivery_date,
+                        "decided_by": actor, "decided_at": now})
 
 
 def override_order_date(
@@ -43,6 +69,8 @@ def override_order_date(
         )
 
     now = datetime.now(UTC)
+    if is_hybrid():
+        return _override_redis(order_id=order_id, delivery_date=delivery_date, reason=reason, actor=actor, now=now)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """

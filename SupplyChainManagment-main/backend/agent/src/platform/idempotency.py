@@ -109,7 +109,14 @@ _store: IdempotencyStore | None = None
 def get_store() -> IdempotencyStore:
     global _store
     if _store is None:
-        _store = PostgresIdempotencyStore()
+        from src.config import get_settings
+
+        if get_settings().data_backend == "hybrid":
+            from src.data.redis_idempotency import RedisIdempotencyStore
+
+            _store = RedisIdempotencyStore()
+        else:
+            _store = PostgresIdempotencyStore()
     return _store
 
 

@@ -25,6 +25,7 @@ import psycopg
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 from src.platform.db import connection, fetch_all, fetch_one, to_jsonable
 from src.platform.errors import AppError, ErrorCode
@@ -35,6 +36,10 @@ logger = setup_logger("supplier_agent")
 
 
 def find_supplier_by_sender(sender: str) -> dict[str, Any] | None:
+    if is_hybrid():
+        from src.data import suppliers_hybrid
+
+        return suppliers_hybrid.find_supplier_by_sender(sender)
     m = re.search(r"[\w.+-]+@([\w.-]+)", sender or "")
     if not m:
         return None
@@ -102,6 +107,22 @@ def ingest_supplier_email(*, supplier: dict[str, Any], email_message_id: str, su
             new_eta = None
     material_id = None
     previous_eta = None
+    if is_hybrid():
+        from src.data import suppliers_hybrid
+
+        if upd.po_number:
+            h_line = suppliers_hybrid.po_line_for(upd.po_number, supplier["supplier_id"])
+            if h_line:
+                material_id, previous_eta = h_line["material_id"], h_line.get("promised_date")
+        if material_id is None and upd.material:
+            material_id = suppliers_hybrid.material_by_code(upd.material)
+        return to_jsonable(suppliers_hybrid.save_update(to_jsonable({
+            "update_id": f"SUP-{uuid.uuid4().hex[:10].upper()}", "email_message_id": email_message_id,
+            "supplier_id": supplier["supplier_id"], "po_number": upd.po_number, "material_id": material_id,
+            "update_type": upd.update_type, "quoted_unit_price": upd.quoted_unit_price, "currency": upd.currency,
+            "quantity": upd.quantity, "new_eta": new_eta, "previous_eta": previous_eta,
+            "extracted": {**upd.model_dump(), "method": method}, "confidence": conf,
+        })))
     if upd.po_number:
         line = fetch_one(
             "SELECT pol.material_id, pol.promised_date FROM scm.purchase_order_lines pol JOIN scm.purchase_orders po "
@@ -168,6 +189,10 @@ def _write_back_eta(cur: Any, u: dict[str, Any]) -> dict[str, Any]:
 
 
 def decide_supplier_update(*, update_id: str, apply: bool, actor: str) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import suppliers_hybrid
+
+        return to_jsonable(suppliers_hybrid.decide(update_id=update_id, apply=apply, actor=actor))
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM scm.supplier_updates WHERE update_id=%s FOR UPDATE;", (update_id,))
         u = cur.fetchone()
@@ -201,9 +226,12 @@ def decide_supplier_update(*, update_id: str, apply: bool, actor: str) -> dict[s
 
 def draft_po_followups(*, within_days: int = 7, today: date | None = None) -> dict[str, int]:
     """Draft follow-up requests for open PO lines due within ``within_days`` and not yet confirmed."""
-    from src.agents.communications.agent import create_draft
 
     today = today or datetime.now(UTC).date()
+    if is_hybrid():
+        from src.data import suppliers_hybrid
+
+        return _draft_followups(suppliers_hybrid.followup_rows(today, within_days))
     rows = fetch_all(
         """
         SELECT po.po_id, po.supplier_id, s.name AS supplier_name, s.email, pol.po_line_id, pol.material_id,
@@ -219,6 +247,12 @@ def draft_po_followups(*, within_days: int = 7, today: date | None = None) -> di
         """,
         (today, today + timedelta(days=within_days)),
     )
+    return _draft_followups(rows)
+
+
+def _draft_followups(rows: list[dict[str, Any]]) -> dict[str, int]:
+    from src.agents.communications.agent import create_draft
+
     made = skipped = 0
     for r in rows:
         if not r.get("email"):

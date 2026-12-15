@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from src.agent.domo_llm import DomoChatModel, extract_first_json_object
 from src.agents.rfq.schemas import RFQMaterialRecommendation, RFQRequest, RFQResponse
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.db.resilience import run_with_operror_retry
 from src.logging_setup import setup_logger
 from src.mcp_servers.inventory_server import get_inv_connection, reset_inv_pool
@@ -104,7 +105,12 @@ def _load_existing_rfq(request_id: str) -> RFQResponse | None:
             cur.execute("SELECT * FROM scm.rfq_recommendations WHERE request_id = %s;", (request_id,))
             return cur.fetchone()
 
-    row = run_with_operror_retry(_op, op_name=f"rfq_lookup:{request_id}", reset_fn=reset_inv_pool)
+    if is_hybrid():
+        from src.data.factory import get_doc_store
+
+        row = get_doc_store("rfq_recommendations").get(request_id)
+    else:
+        row = run_with_operror_retry(_op, op_name=f"rfq_lookup:{request_id}", reset_fn=reset_inv_pool)
     if not row:
         return None
     la = row.get("latest_arrival_date")
@@ -117,8 +123,8 @@ def _load_existing_rfq(request_id: str) -> RFQResponse | None:
         plant_id=str(row["plant_id"]),
         status=row["status"],
         critical_material_id=row.get("critical_material_id"),
-        latest_arrival_date=la.isoformat() if la else None,
-        material_ready_date=mr.isoformat() if mr else None,
+        latest_arrival_date=(la.isoformat() if hasattr(la, "isoformat") else la) or None,
+        material_ready_date=(mr.isoformat() if hasattr(mr, "isoformat") else mr) or None,
         materials=[RFQMaterialRecommendation.model_validate(m) for m in (row.get("materials") or [])],
         rationale=str(row.get("rationale") or ""),
         mode=row["mode"],
@@ -131,6 +137,19 @@ def _load_existing_rfq(request_id: str) -> RFQResponse | None:
 
 
 def _persist_rfq_response(resp: RFQResponse) -> None:
+    if is_hybrid():
+        from src.data.factory import get_doc_store
+
+        get_doc_store("rfq_recommendations").put(resp.request_id, {
+            "recommendation_id": resp.recommendation_id, "request_id": resp.request_id, "order_id": resp.order_id,
+            "lot_id": resp.lot_id, "plant_id": resp.plant_id, "status": resp.status,
+            "critical_material_id": resp.critical_material_id, "latest_arrival_date": resp.latest_arrival_date,
+            "material_ready_date": resp.material_ready_date, "materials": [m.model_dump() for m in resp.materials],
+            "rationale": resp.rationale, "mode": resp.mode, "verifier_report": resp.verifier_report,
+            "llm_calls": resp.llm_calls, "repair_count": resp.repair_count, "flags": list(resp.flags),
+            "assumptions": list(resp.assumptions)}, nx=True)
+        return
+
     def _op() -> None:
         with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute(

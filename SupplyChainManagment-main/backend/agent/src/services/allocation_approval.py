@@ -20,6 +20,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.engine.allocation_cost import evaluate_allocation_option
 from src.engine.conflict_detector import (
     FG_RESOURCE_PREFIX,
@@ -40,6 +41,10 @@ logger = setup_logger("allocation_approval")
 
 def list_proposals(status_filter: str | None = "pending_approval") -> list[dict[str, Any]]:
     """List allocation proposals optionally filtered by status."""
+    if is_hybrid():
+        from src.data import allocation_approval_hybrid
+
+        return allocation_approval_hybrid.list_proposals(status_filter)
     with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             if status_filter:
                 cur.execute(
@@ -78,6 +83,13 @@ def list_proposals(status_filter: str | None = "pending_approval") -> list[dict[
 
 def get_proposal_detail(proposal_id: str) -> dict[str, Any]:
     """Return full proposal details including baselines, risk signals, verifier report, and synthetic warnings."""
+    if is_hybrid():
+        from src.data import allocation_approval_hybrid
+
+        row = allocation_approval_hybrid.get_proposal_detail(proposal_id)
+        if not row:
+            raise ValueError(f"Proposal '{proposal_id}' not found.")
+        return {**row, "synthetic_data_warnings": _SYNTHETIC_WARNINGS}
     with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
@@ -97,14 +109,17 @@ def get_proposal_detail(proposal_id: str) -> dict[str, Any]:
         if isinstance(d.get(k), datetime):
             d[k] = d[k].isoformat()
 
-    d["synthetic_data_warnings"] = [
-        "scm.allocation_cost_params contains business ASSUMPTIONS (is_synthetic=TRUE) pending financial sign-off.",
-        "scm.customer_commercial_terms contains synthetic customer tiers, penalty rates, and line-stop flags (is_synthetic=TRUE).",
-        "scm.approved_substitutes contains synthetic engineering substitute rules (is_synthetic=TRUE).",
-        "Business calendar CAL-STD is status 'proposed_default_pending_owner_confirmation'.",
-        "All cost and delay metrics are indicative planning figures, NOT final customer promise dates.",
-    ]
+    d["synthetic_data_warnings"] = _SYNTHETIC_WARNINGS
     return d
+
+
+_SYNTHETIC_WARNINGS = [
+    "scm.allocation_cost_params contains business ASSUMPTIONS (is_synthetic=TRUE) pending financial sign-off.",
+    "scm.customer_commercial_terms contains synthetic customer tiers, penalty rates, and line-stop flags (is_synthetic=TRUE).",
+    "scm.approved_substitutes contains synthetic engineering substitute rules (is_synthetic=TRUE).",
+    "Business calendar CAL-STD is status 'proposed_default_pending_owner_confirmation'.",
+    "All cost and delay metrics are indicative planning figures, NOT final customer promise dates.",
+]
 
 
 def _reopen_conflict_if_orders_open(cur: psycopg.Cursor[Any], conflict_id: str) -> bool:
@@ -180,6 +195,8 @@ def approve_proposal(
     confs_lower = [c.strip().lower() for c in (confirmations or []) if c.strip()]
     eval_date = as_of_date or current_plant_date()
     expired_info: tuple[str, str] | None = None
+    if is_hybrid():
+        return _approve_hybrid(clean_pid, clean_oid, clean_by, note, confirmations, eval_date)
 
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         for _once in (1,):
@@ -747,9 +764,37 @@ def approve_proposal(
     }
 
 
+def _approve_hybrid(pid: str, option_id: str, decided_by: str, note: str, confirmations: list[str] | None,
+                    eval_date: date) -> dict[str, Any]:
+    from src.agent.allocation_agent import run_allocation_for_conflict
+    from src.data import allocation_approval_hybrid as aah
+
+    res = aah.approve(pid, option_id, decided_by, note, confirmations, eval_date)
+    if "_expired" in res:
+        exp_cid, exp_ts = res["_expired"]
+        regen = run_allocation_for_conflict(exp_cid, as_of_date=eval_date, no_llm=True)
+        raise ValueError(
+            f"Proposal '{pid}' expired at {exp_ts} (PROPOSAL_TTL_HOURS exceeded); "
+            f"reopened conflict '{exp_cid}' and generated replacement proposal '{regen.get('proposal_id')}'.")
+    if "_stale" in res:
+        stale_cid, stale_mats, plant_id = res["_stale"]
+        detect_conflicts(plant_id=plant_id, as_of=eval_date, trigger="stock_status_change",
+                         material_filter=stale_mats[0] if stale_mats else None, persist=True)
+        new_cid = aah.newest_open_conflict(plant_id, stale_mats)
+        regen_res = run_allocation_for_conflict(new_cid, as_of_date=eval_date, no_llm=True) if new_cid else None
+        return {"proposal_id": pid, "conflict_id": stale_cid, "status": "stale", "regenerated": regen_res,
+                "message": "Stock or constraints changed since proposal generation. Old proposal marked stale and "
+                           "regenerated; new approval required."}
+    return res
+
+
 def reject_proposal(proposal_id: str, decided_by: str, note: str = "") -> dict[str, Any]:
     """Reject a pending allocation proposal with zero reservation changes."""
     clean_pid = proposal_id.strip()
+    if is_hybrid():
+        from src.data import allocation_approval_hybrid
+
+        return allocation_approval_hybrid.reject(clean_pid, decided_by, note)
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                 cur.execute("SELECT conflict_id, status FROM scm.allocation_proposals WHERE proposal_id = %s FOR UPDATE;", (clean_pid,))
                 row = cur.fetchone()
@@ -776,6 +821,11 @@ def reject_proposal(proposal_id: str, decided_by: str, note: str = "") -> dict[s
 def rerun_proposal(proposal_id: str, as_of_date: date | None = None, no_llm: bool = False) -> dict[str, Any]:
     """Supersede existing proposal and rerun allocation evaluation on live data."""
     clean_pid = proposal_id.strip()
+    if is_hybrid():
+        from src.agent.allocation_agent import run_allocation_for_conflict as _run
+        from src.data import allocation_approval_hybrid
+
+        return _run(allocation_approval_hybrid.supersede_for_rerun(clean_pid), as_of_date=as_of_date, no_llm=no_llm)
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
                 cur.execute("SELECT conflict_id, status FROM scm.allocation_proposals WHERE proposal_id = %s FOR UPDATE;", (clean_pid,))
                 row = cur.fetchone()
@@ -794,6 +844,11 @@ def expire_stale_proposals(no_llm: bool = False, as_of_date: date | None = None)
     reopened_cids: list[str] = []
     expired_by_cid: dict[str, list[str]] = {}
     expired_count = 0
+    if is_hybrid():
+        from src.data import allocation_approval_hybrid
+
+        expired_count, expired_by_cid, reopened_cids = allocation_approval_hybrid.expire_due()
+        return _after_expiry(expired_count, expired_by_cid, reopened_cids, no_llm, as_of_date)
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -815,7 +870,11 @@ def expire_stale_proposals(no_llm: bool = False, as_of_date: date | None = None)
             seen_cids.add(cid)
             if _reopen_conflict_if_orders_open(cur, cid):
                 reopened_cids.append(cid)
+    return _after_expiry(expired_count, expired_by_cid, reopened_cids, no_llm, as_of_date)
 
+
+def _after_expiry(expired_count: int, expired_by_cid: dict[str, list[str]], reopened_cids: list[str], no_llm: bool,
+                  as_of_date: date | None) -> int:
     from src.agent.allocation_agent import run_allocation_for_conflict
     from src.orchestrator.state_machine import sync_paused_runs_after_expiry
 

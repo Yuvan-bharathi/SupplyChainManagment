@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, text
 
 # Add repo root to sys.path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 
 
@@ -32,9 +33,8 @@ def psql_insert_copy(table, conn, keys, data_iter):
 
 def main():
     settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
     db_name = "supply_chain_management"
-    url = f"postgresql+psycopg://neondb_owner:npg_0dl7KytrDCgL@{host_part}/{db_name}?sslmode=require"
+    url = admin_database_url(db_name, driver="postgresql+psycopg")
     
     print(f"Connecting to database '{db_name}'...")
     engine = create_engine(url, pool_pre_ping=True)

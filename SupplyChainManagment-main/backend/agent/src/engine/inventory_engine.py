@@ -41,6 +41,12 @@ class NoOrderItemsYetError(ValueError):
     """Raised when an intake order exists but has zero line items committed yet."""
 
 
+def origin_warehouse_for(plant_id: str | None) -> str:
+    """Finished-goods origin for a plant: the legacy W02/W04 warehouses for P01/P02, else the plant itself
+    (manufacturing360 tracks stock per plant, not per warehouse)."""
+    return {"P01": "W02", "P02": "W04"}.get(str(plant_id or ""), str(plant_id or ""))
+
+
 def current_plant_date(plant_id: str | None = None) -> date:
     """Return today's calendar date in the target manufacturing plant's local timezone."""
     clean = (plant_id or "P01").strip().upper()
@@ -93,6 +99,19 @@ class ProductCatalogMaps:
 
 def load_product_maps(cur: Any) -> tuple[dict[str, str], dict[str, str]]:
     """Load exact uppercase-SKU and lowercase-name mappings from scm.products."""
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data import refstore
+
+        sku_h: dict[str, str] = {}
+        name_h: dict[str, str] = {}
+        for p in refstore.all_rows("products"):
+            if p.get("sku"):
+                sku_h[str(p["sku"]).strip().upper()] = p["product_id"]
+            if p.get("name"):
+                name_h[str(p["name"]).strip().lower()] = p["product_id"]
+        return sku_h, name_h
     cur.execute("SELECT product_id, sku, name FROM scm.products;")
     all_prods = cur.fetchall()
     sku_map: dict[str, str] = {}
@@ -108,8 +127,45 @@ def load_product_maps(cur: Any) -> tuple[dict[str, str], dict[str, str]]:
     return sku_map, name_map
 
 
+def _load_product_catalog_redis() -> ProductCatalogMaps:
+    """Catalogue from the Redis reference collections: manufacturing360 products, runtime aliases, seeded customers."""
+    from src.data import refstore
+
+    cat = ProductCatalogMaps(valid_product_ids=set(), sku_map={}, name_norm_map={})
+    for p in refstore.all_rows("products"):
+        pid = str(p["product_id"]).strip()
+        cat.valid_product_ids.add(pid.upper())
+        if p.get("sku"):
+            cat.sku_map[str(p["sku"]).strip().upper()] = pid
+        norm = normalize_product_name(str(p["name"])) if p.get("name") else ""
+        if norm:
+            cat.name_norm_map[norm] = pid
+    from src.data.intake_admin_hybrid import runtime_aliases
+
+    aliases = [*refstore.all_rows("product_aliases"), *runtime_aliases()]  # snapshot aliases + planner-created ones
+    for a in sorted(aliases, key=lambda x: str(x.get("alias_id"))):
+        apid = str(a.get("product_id") or "").strip()
+        if not apid:
+            continue
+        cid = str(a["customer_id"]).strip().upper() if a.get("customer_id") and str(a["customer_id"]).strip() else None
+        if a.get("alias_sku") and str(a["alias_sku"]).strip():
+            sku_u = str(a["alias_sku"]).strip().upper()
+            (cat.customer_alias_sku.__setitem__((cid, sku_u), apid) if cid else cat.global_alias_sku.__setitem__(sku_u, apid))
+        nm = normalize_product_name(str(a["alias_name_norm"])) if a.get("alias_name_norm") else ""
+        if nm:
+            (cat.customer_alias_name.__setitem__((cid, nm), apid) if cid else cat.global_alias_name.__setitem__(nm, apid))
+    for c in refstore.all_rows("customers"):
+        if c.get("customer_id") and c.get("name"):
+            cat.customer_name_to_id[normalize_product_name(str(c["name"]))] = str(c["customer_id"]).strip().upper()
+    return cat
+
+
 def load_product_catalog(cur: Any) -> ProductCatalogMaps:
     """Load scm.products plus optional scm.product_aliases for exact multi-step matching."""
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        return _load_product_catalog_redis()
     cur.execute("SELECT product_id, sku, name FROM scm.products;")
     all_prods = cur.fetchall()
     valid_ids: set[str] = set()
@@ -541,7 +597,7 @@ class InventoryEngine:
         fg_info: dict[str, Any] = {
             "available_qty": Decimal("0.0"),
             "reserved_qty": Decimal("0.0"),
-            "origin_warehouse_id": "W02" if snapshot.plant_id == "P01" else "W04",
+            "origin_warehouse_id": origin_warehouse_for(snapshot.plant_id),
             "reservation_ids": []
         }
         lot_a_info: dict[str, Any] = {"qty": Decimal(0), "reserved": []}
@@ -746,7 +802,11 @@ class InventoryEngine:
             )
             need_by_str = need_by.isoformat()
 
-            other_plant = "P02" if snapshot.plant_id == "P01" else "P01"
+            if snapshot.plant_id in ("P01", "P02"):
+                other_plant = "P02" if snapshot.plant_id == "P01" else "P01"
+            else:  # any other plant that holds stock (informational availability at "the other plant")
+                other_plant = next((p for p in sorted({b.plant_id for b in snapshot.rm_stock if b.plant_id})
+                                    if p != snapshot.plant_id), "")
 
             for bi in bom.items:
                 mat_id = bi.material_id

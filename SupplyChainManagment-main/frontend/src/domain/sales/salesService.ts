@@ -361,17 +361,17 @@ export const INITIAL_COMMUNICATIONS: CommunicationDraft[] = [
 import { apiClient } from '@/services/api/client';
 
 export async function fetchSalesCustomersFromApi() {
-  return apiClient.get<{ items: unknown[]; source: string }>('/api/v1/sales/customers');
+  return apiClient.get<{ items: unknown[]; source: string }>('/sales/customers');
 }
 
 export async function fetchSalesPoInboxFromApi() {
-  return apiClient.get<{ items: unknown[]; source: string }>('/api/v1/sales/po-inbox');
+  return apiClient.get<{ items: unknown[]; source: string }>('/sales/po-inbox');
 }
 
 export async function fetchSalesFeasibilityFromApi() {
-  return apiClient.get<{ items: unknown[]; source: string }>('/api/v1/sales/feasibility');
+  return apiClient.get<{ items: unknown[]; source: string }>('/sales/feasibility');
 }
 
 export async function fetchSalesCommunicationsFromApi() {
-  return apiClient.get<{ items: unknown[]; source: string }>('/api/v1/sales/communications');
+  return apiClient.get<{ items: unknown[]; source: string }>('/sales/communications');
 }

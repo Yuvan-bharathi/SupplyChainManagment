@@ -259,11 +259,20 @@ def handle_shutdown(signum, frame):
 
 def backfill_intake_events(dry_run: bool = False) -> list[dict[str, object]]:
     """Backfill order_created events for eligible non-legacy intake orders with no check run."""
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data import intake_admin_hybrid
+
+        return intake_admin_hybrid.backfill_intake_events(INTAKE_ELIGIBLE_STATUSES, dry_run)
     db_url = (
         os.getenv("ADMIN_DATABASE_URL")
         or os.getenv("OWNER_DATABASE_URL")
         or settings.effective_inventory_db_url
     )
+    from src.data.m360_guard import assert_not_protected
+
+    assert_not_protected(db_url, "the intake backfill", settings.manufacturing_database_url)
     with psycopg.connect(db_url, **KEEPALIVE_KWARGS) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -322,6 +331,14 @@ def map_product_alias_and_requeue(
 
     alias_id = f"ALIAS-{uuid.uuid4().hex[:10].upper()}"
     requeued_orders: list[str] = []
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data import intake_admin_hybrid
+
+        return intake_admin_hybrid.map_product_alias(
+            alias_id=alias_id, product_id=clean_pid, sku=clean_sku, name_norm=clean_name_norm, customer_id=clean_cust,
+            resolved_by=resolved_by, normalize=normalize_product_name)
 
     with psycopg.connect(settings.effective_inventory_db_url, **KEEPALIVE_KWARGS) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT product_id FROM scm.products WHERE product_id = %s;", (clean_pid,))

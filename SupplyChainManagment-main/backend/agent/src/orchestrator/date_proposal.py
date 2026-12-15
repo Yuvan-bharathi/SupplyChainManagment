@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 
 from src.agents.planning.provider import release_tentative_load_for_order
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.db.resilience import run_with_operror_retry
 from src.engine.calendar_utils import load_date_parameters
 from src.engine.inventory_engine import current_plant_date, parse_date
@@ -28,6 +29,18 @@ _DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 def load_item_requested_dates(cur: Any, order_id: str, items: list[dict[str, Any]]) -> dict[str, str]:
     """Resolve per-item requested dates: item expected_delivery_date -> header requested_date."""
     out: dict[str, str] = {}
+    if is_hybrid():
+        from src.data.factory import get_order_store
+
+        order = get_order_store().find_by_ref(order_id)
+        pub_items = {str(i["item_id"]): i.get("expected_delivery_date") for i in (order or {}).get("items", [])}
+        hdr_date = (order or {}).get("requested_date")
+        for it in items:
+            iid = str(it.get("order_item_id") or "")
+            d = parse_date(pub_items.get(iid) or it.get("requested_date") or hdr_date)
+            if d is not None:
+                out[iid] = d.isoformat()
+        return out
     cur.execute(
         """
         SELECT COALESCE(NULLIF(TRIM(item_id), ''), id::text) AS iid,
@@ -57,6 +70,12 @@ def load_item_requested_dates(cur: Any, order_id: str, items: list[dict[str, Any
 
 def supersede_date_proposals_for_order(cur: Any, order_id: str, reason: str = "superseded_by_rerun", release_load: bool = True) -> int:
     """Optionally release tentative planning load and supersede active date proposals."""
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store
+
+        if release_load:
+            release_tentative_load_for_order(None, order_id)
+        return int(get_date_proposal_store().supersede_for_order(order_id, reason))
     if release_load:
         release_tentative_load_for_order(cur, order_id)
     cur.execute(
@@ -73,10 +92,7 @@ def supersede_date_proposals_for_order(cur: Any, order_id: str, reason: str = "s
     return cur.rowcount or 0
 
 
-def _collect_donor_audit(cur: Any, lots_eval: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    proposal_ids = sorted({str(l["proposal_id"]) for l in lots_eval if l.get("proposal_id")})
-    if not proposal_ids:
-        return []
+def _donor_rows_from_sql(cur: Any, proposal_ids: list[str]) -> dict[str, dict[str, Any]]:
     cur.execute(
         """
         SELECT ae.order_id AS donor_order_id, ae.event_type, ae.proposal_id, ae.payload,
@@ -107,6 +123,14 @@ def _collect_donor_audit(cur: Any, lots_eval: list[dict[str, Any]]) -> list[dict
             rec["promise_at_risk"] = True
         if r.get("rerun_event_status"):
             rec["rerun_event_status"] = str(r["rerun_event_status"])
+    return by_donor
+
+
+def _collect_donor_audit(cur: Any, lots_eval: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    proposal_ids = sorted({str(l["proposal_id"]) for l in lots_eval if l.get("proposal_id")})
+    if not proposal_ids:
+        return []
+    by_donor: dict[str, dict[str, Any]] = {} if is_hybrid() else _donor_rows_from_sql(cur, proposal_ids)
     # Also ensure every donor listed on a lot appears in audit even if pre-approval/mocked
     for lt in lots_eval:
         for doid in lt.get("donor_orders") or []:
@@ -118,6 +142,26 @@ def _collect_donor_audit(cur: Any, lots_eval: list[dict[str, Any]]) -> list[dict
                     "rerun_event_status": "pending_approval",
                 }
     return list(by_donor.values())
+
+
+def _iso(v: Any) -> str | None:
+    """ISO string for a date/datetime/str value (None for empty)."""
+    if not v:
+        return None
+    return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+
+def _as_paragraph(text: str) -> str:
+    """Flatten a list-style reply into one paragraph: drop a leading 'Here is...:' line and '1.'/'-' markers.
+
+    List markers otherwise count as sentence ends (and their digits as ungrounded numbers), so an accurate
+    numbered answer was always rejected in favour of the deterministic text.
+    """
+    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    if len(lines) > 1 and lines[0].endswith(":"):
+        lines = lines[1:]
+    lines = [re.sub(r"^(?:\d{1,2}[.)]|[-*•])\s+", "", ln) for ln in lines]
+    return " ".join(lines).strip()
 
 
 def _safe_llm_explanation(
@@ -142,12 +186,13 @@ def _safe_llm_explanation(
             temperature=0.0,
         )
         prompt = (
-            "Write at most 6 plain factual sentences explaining this delivery-date proposal. "
+            "Write at most 6 plain factual sentences explaining this delivery-date proposal, as ONE paragraph: "
+            "no list, no numbering, no heading or preamble. "
             "Every date and number MUST appear verbatim in the JSON below. "
             f"JSON: {json.dumps(proposal_summary, default=str)}"
         )
         reply = client.invoke([HumanMessage(content=prompt)])
-        txt = str(getattr(reply, "content", reply) or "").strip()
+        txt = _as_paragraph(str(getattr(reply, "content", reply) or ""))
         if not txt:
             return base_explanation
         sentences = [s for s in re.split(r"[.!?]+(?:\s+|$)", txt) if s.strip()]
@@ -160,7 +205,7 @@ def _safe_llm_explanation(
         for dt_t in _DATE_RE.findall(txt):
             if dt_t not in allowed_tokens:
                 return base_explanation
-        cleaned = re.sub(r"\b[A-Z]{2,}-\w+\b", " ", _DATE_RE.sub(" ", txt))
+        cleaned = re.sub(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b", " ", _DATE_RE.sub(" ", txt))
         for n_t in _NUM_RE.findall(cleaned):
             if n_t.replace(",", "") not in allowed_tokens:
                 return base_explanation
@@ -209,17 +254,28 @@ def build_and_persist_order_date_proposal(
                 _collect_donor_audit(cur, lots_eval),
             )
 
-    existing_dp, params, req_dates_map, donor_audit = run_with_operror_retry(
-        _read_inputs, op_name=f"dp_read:{order_id}", reset_fn=reset_inv_pool
-    )
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store
+
+        existing_dp = get_date_proposal_store().active_for_run(run_id)
+        if existing_dp:
+            params, req_dates_map, donor_audit = {}, {}, []
+        else:
+            params = load_date_parameters(None)
+            req_dates_map = load_item_requested_dates(None, order_id, items)
+            donor_audit = _collect_donor_audit(None, lots_eval)
+    else:
+        existing_dp, params, req_dates_map, donor_audit = run_with_operror_retry(
+            _read_inputs, op_name=f"dp_read:{order_id}", reset_fn=reset_inv_pool
+        )
     if existing_dp is not None:
         return {
             "proposal_id": str(existing_dp["proposal_id"]),
             "order_id": order_id,
             "run_id": run_id,
             "status": str(existing_dp["status"]),
-            "first_delivery_date": existing_dp["first_delivery_date"].isoformat() if existing_dp.get("first_delivery_date") else None,
-            "complete_delivery_date": existing_dp["complete_delivery_date"].isoformat() if existing_dp.get("complete_delivery_date") else None,
+            "first_delivery_date": _iso(existing_dp.get("first_delivery_date")),
+            "complete_delivery_date": _iso(existing_dp.get("complete_delivery_date")),
             "requested_date": (existing_dp.get("requested_dates") or {}).get("order_requested_date"),
             "meets_request": existing_dp.get("meets_request"),
             "days_late": int(existing_dp.get("days_late") or 0),
@@ -478,7 +534,17 @@ def build_and_persist_order_date_proposal(
             )
             return None
 
-    dup = run_with_operror_retry(_write_proposal, op_name=f"dp_write:{order_id}", reset_fn=reset_inv_pool)
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store
+
+        dup = get_date_proposal_store().create({
+            "proposal_id": prop_id, "order_id": order_id, "run_id": run_id, "status": prop_status, "lots": lots_eval,
+            "items": items_summary, "first_delivery_date": order_first, "complete_delivery_date": order_comp,
+            "requested_dates": req_payload_json, "meets_request": order_meets, "days_late": order_late,
+            "confidence": weakest_conf, "critical_stage": weakest_stage, "flags": sorted(global_flags),
+            "validation_report": val_report, "assumptions": global_assumps, "explanation": explanation})
+    else:
+        dup = run_with_operror_retry(_write_proposal, op_name=f"dp_write:{order_id}", reset_fn=reset_inv_pool)
     if dup is not None:
         prop_id = str(dup["proposal_id"])
         prop_status = str(dup["status"])
@@ -521,7 +587,12 @@ def get_latest_order_date_proposal(order_id: str) -> dict[str, Any]:
             )
             return cur.fetchone()
 
-    row = run_with_operror_retry(_op, op_name=f"dp_get:{clean_oid}", reset_fn=reset_inv_pool)
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store
+
+        row = get_date_proposal_store().latest_for_order(clean_oid)
+    else:
+        row = run_with_operror_retry(_op, op_name=f"dp_get:{clean_oid}", reset_fn=reset_inv_pool)
     if not row:
         raise ValueError(f"No delivery date proposal found for order '{clean_oid}'.")
     out = dict(row)
@@ -577,6 +648,18 @@ def confirm_order_date_proposal(order_id: str, decided_by: str, note: str = "") 
             "decided_at": now_utc.isoformat(),
         }
 
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store, get_run_store
+
+        store = get_date_proposal_store()
+        row = store.confirmable_for_order(clean_oid)
+        if not row:
+            raise ValueError(f"No active confirmable date proposal found for order '{clean_oid}'.")
+        store.set_status(row["proposal_id"], "confirmed", decided_by=decided_by.strip(), note=note)
+        if row.get("run_id"):
+            get_run_store().set_state(row["run_id"], "confirmed")
+        return {"proposal_id": row["proposal_id"], "order_id": clean_oid, "status": "confirmed",
+                "decided_by": decided_by.strip(), "decided_at": now_utc.isoformat()}
     return run_with_operror_retry(_op, op_name=f"dp_confirm:{clean_oid}", reset_fn=reset_inv_pool)
 
 
@@ -652,4 +735,24 @@ def reject_order_date_proposal(order_id: str, decided_by: str, note: str = "") -
             "rerun_event_enqueued": bool(ev),
         }
 
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store, get_order_store, get_outbox, get_run_store
+
+        store = get_date_proposal_store()
+        row = store.confirmable_for_order(clean_oid)
+        if not row:
+            raise ValueError(f"No active rejectable date proposal found for order '{clean_oid}'.")
+        pid = str(row["proposal_id"])
+        store.set_status(pid, "rejected", decided_by=decided_by.strip(), note=note)
+        release_tentative_load_for_order(None, clean_oid)
+        src = "intake" if get_order_store().find_by_ref(clean_oid) else "dataset"
+        run = get_run_store().get(row["run_id"]) if row.get("run_id") else None
+        ev = get_outbox().enqueue(
+            event_type="date_proposal_rejected", order_id=clean_oid, source=src,
+            plant_id=(run or {}).get("plant_id"), dedupe_key=f"date_proposal_rejected:{pid}",
+            payload={"rejected_proposal_id": pid, "decided_by": decided_by.strip(), "note": note})
+        if row.get("run_id"):
+            get_run_store().set_state(row["run_id"], "rejected")
+        return {"proposal_id": pid, "order_id": clean_oid, "status": "rejected", "decided_by": decided_by.strip(),
+                "rerun_event_enqueued": bool(ev)}
     return run_with_operror_retry(_op, op_name=f"dp_reject:{clean_oid}", reset_fn=reset_inv_pool)

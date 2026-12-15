@@ -6,6 +6,7 @@ import psycopg
 from psycopg import sql
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 
 
@@ -13,8 +14,8 @@ def main():
     settings = get_settings()
     host_part = settings.database_url.split("@")[1].split("/")[0]
     
-    owner_url_neondb = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/neondb?sslmode=require"
-    owner_url_scm = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    owner_url_neondb = admin_database_url("neondb")
+    owner_url_scm = admin_database_url()
     
     print("1. Applying DDL migrations to 'supply_chain_management'...")
     with psycopg.connect(owner_url_scm, autocommit=True) as conn:

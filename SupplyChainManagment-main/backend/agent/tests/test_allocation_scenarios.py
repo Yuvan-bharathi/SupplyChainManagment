@@ -6,6 +6,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+from src.platform.admin_db import admin_database_url
 from src.agent.allocation_agent import (
     run_allocation_for_conflict,
     run_allocation_scan_and_propose,
@@ -20,7 +21,10 @@ from src.services.allocation_approval import (
 
 settings = get_settings()
 _host_part = settings.database_url.split("@")[1].split("/")[0]
-ADMIN_URL = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{_host_part}/supply_chain_management?sslmode=require"
+try:
+    ADMIN_URL = admin_database_url()
+except RuntimeError as _exc:  # owner URL lives only in .env
+    pytest.skip(str(_exc), allow_module_level=True)
 AS_OF = date(2026, 12, 1)
 
 client = TestClient(app)

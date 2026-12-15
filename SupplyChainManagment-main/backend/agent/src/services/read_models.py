@@ -9,6 +9,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from src.data.backend import is_hybrid
 from src.platform.db import Page, fetch_all, fetch_one, paginate
 from src.platform.errors import AppError, ErrorCode
 
@@ -38,9 +39,29 @@ def list_orders(
     at_risk: bool | None = None,
     q: str | None = None,
     sort: str = "created_desc",
+    stage: int | None = None,
+    open_only: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        if sort not in ORDER_SORTS:
+            raise AppError(ErrorCode.VALIDATION_ERROR, f"Unknown sort '{sort}'.", details={"allowed": sorted(ORDER_SORTS)})
+        rows, meta = views_hybrid.list_orders(
+            page=page, workflow_state=workflow_state, date_status=date_status, plant_id=plant_id, customer=customer,
+            source=source, requested_from=requested_from, requested_to=requested_to, at_risk=at_risk, q=q, sort=sort,
+            stage=stage, open_only=open_only)
+        return [_decorate_order(r) for r in rows], meta
+    from src.services.ui_views import CLOSED_STATUSES, ORDERS_WITH_STAGE_SQL
+
     clauses: list[str] = ["TRUE"]
     params: list[Any] = []
+    if stage is not None:
+        clauses.append("stage = %s")
+        params.append(stage)
+    if open_only:
+        clauses.append("(status IS NULL OR status <> ALL(%s))")
+        params.append(list(CLOSED_STATUSES))
     if workflow_state:
         clauses.append("workflow_state = %s")
         params.append(workflow_state)
@@ -72,7 +93,7 @@ def list_orders(
     order_by = ORDER_SORTS.get(sort)
     if order_by is None:
         raise AppError(ErrorCode.VALIDATION_ERROR, f"Unknown sort '{sort}'.", details={"allowed": sorted(ORDER_SORTS)})
-    sql = f"SELECT * FROM scm.v_order_overview WHERE {' AND '.join(clauses)} ORDER BY {order_by}"
+    sql = f"SELECT * FROM ({ORDERS_WITH_STAGE_SQL}) s WHERE {' AND '.join(clauses)} ORDER BY {order_by}"
     rows, meta = paginate(sql, params, page)
     return [_decorate_order(r) for r in rows], meta
 
@@ -86,6 +107,10 @@ def _decorate_order(r: dict[str, Any]) -> dict[str, Any]:
         reasons.append("date_misses_request")
     if r.get("workflow_state") in ("failed", "needs_planner_attention"):
         reasons.append(f"workflow_{r.get('workflow_state')}")
+    from src.services.ui_views import stage_name
+
+    if "stage" in r:
+        r["stage_name"] = stage_name(r.get("stage"))
     r["at_risk"] = bool(reasons)
     r["at_risk_reasons"] = reasons
     r["needs_action"] = r.get("workflow_state") in ("awaiting_planner_approval", "needs_planner_attention") or r.get(
@@ -95,6 +120,10 @@ def _decorate_order(r: dict[str, Any]) -> dict[str, Any]:
 
 
 def order_items(order_id: str) -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        return views_hybrid.order_items(order_id)
     rows = fetch_all(
         """
         SELECT item_id, product_id, NULL::text AS sku, NULL::text AS product_text, quantity, unit_price, uom,
@@ -120,7 +149,21 @@ def order_items(order_id: str) -> list[dict[str, Any]]:
 
 
 def get_order(order_id: str) -> dict[str, Any]:
-    row = fetch_one("SELECT * FROM scm.v_order_overview WHERE order_id = %s;", (order_id,))
+    from src.services.ui_views import ORDERS_WITH_STAGE_SQL, order_checks
+
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        hrow = views_hybrid.get_order_row(order_id)
+        if hrow is None:
+            raise AppError(ErrorCode.NOT_FOUND, f"Order '{order_id}' not found.")
+        horder = _decorate_order(hrow)
+        horder["items"] = order_items(order_id)
+        horder.update(views_hybrid.order_detail_extras(order_id))
+        horder["checks"] = order_checks(horder)
+        horder["available_actions"] = available_order_actions(horder)
+        return horder
+    row = fetch_one(f"SELECT * FROM ({ORDERS_WITH_STAGE_SQL}) s WHERE order_id = %s;", (order_id,))
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, f"Order '{order_id}' not found.")
     order = _decorate_order(row)
@@ -150,6 +193,7 @@ def get_order(order_id: str) -> dict[str, Any]:
         "WHERE order_id = %s AND status = 'pending_review' ORDER BY created_at DESC;",
         (order_id,),
     )
+    order["checks"] = order_checks(order)
     order["available_actions"] = available_order_actions(order)
     return order
 
@@ -173,6 +217,11 @@ def available_order_actions(order: dict[str, Any]) -> list[str]:
 
 
 def order_value(order_id: str) -> Decimal | None:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        v = views_hybrid.order_value(order_id)
+        return None if v is None else Decimal(str(v))
     row = fetch_one("SELECT total_amount FROM scm.v_orders_unified WHERE order_id = %s LIMIT 1;", (order_id,))
     if not row or row.get("total_amount") is None:
         return None
@@ -181,6 +230,15 @@ def order_value(order_id: str) -> Decimal | None:
 
 def proposal_value_at_stake(proposal_id: str) -> Decimal | None:
     """Sum of order values in the proposal's conflict (used for approval-limit enforcement)."""
+    if is_hybrid():
+        from src.data import views_hybrid
+        from src.data.factory import get_doc_store
+
+        prop = get_doc_store("allocation_proposals").get(proposal_id)
+        if not prop:
+            return None
+        vals = [views_hybrid.order_value(o) for o in prop.get("order_ids") or []]
+        return Decimal(str(sum(float(v) for v in vals if v is not None))) if any(v is not None for v in vals) else None
     row = fetch_one(
         """
         SELECT SUM(COALESCE(o.total_amount, 0)) AS v
@@ -212,35 +270,37 @@ def _lot_stage_breakdown(lot: dict[str, Any]) -> dict[str, Any]:
             "qty": lot.get("qty"),
         }
     )
-    for key in ("rfq", "procurement_rfq", "rfq_response"):
+    # lots written by the state machine use rfq_result / planning_result / transport_plan; older keys are still accepted
+    for key in ("rfq_result", "rfq", "procurement_rfq", "rfq_response"):
         rfq = lot.get(key)
         if isinstance(rfq, dict):
-            recs = rfq.get("recommendations") or []
+            recs = rfq.get("recommendations") or rfq.get("materials") or []
             for m in recs if isinstance(recs, list) else []:
                 stages.append(
                     {
                         "stage": "procurement",
                         "material_id": m.get("material_id"),
                         "supplier_id": m.get("supplier_id"),
-                        "available_date": m.get("material_available_date") or m.get("available_date"),
+                        "available_date": m.get("material_available_date") or m.get("available_date")
+                        or m.get("expected_arrival_p80"),
                         "confidence": m.get("confidence"),
                     }
                 )
             break
-    for key in ("planning", "production_planning", "planning_response"):
+    for key in ("planning_result", "planning", "production_planning", "planning_response"):
         pl = lot.get(key)
         if isinstance(pl, dict):
             stages.append(
                 {
                     "stage": "production",
                     "status": pl.get("status"),
-                    "start_date": pl.get("start_date"),
-                    "finish_date": pl.get("finish_date") or pl.get("ready_date"),
+                    "start_date": pl.get("start_date") or pl.get("planned_start_date"),
+                    "finish_date": pl.get("finish_date") or pl.get("ready_date") or pl.get("planned_finish_date"),
                     "is_indicative": True,
                 }
             )
             break
-    for key in ("transport", "transport_response"):
+    for key in ("transport_plan", "transport", "transport_response"):
         tr = lot.get(key)
         if isinstance(tr, dict):
             stages.append(
@@ -248,7 +308,7 @@ def _lot_stage_breakdown(lot: dict[str, Any]) -> dict[str, Any]:
                     "stage": "transport",
                     "dispatch_date": tr.get("dispatch_date"),
                     "delivery_date": tr.get("delivery_date"),
-                    "transit_days": tr.get("transit_days") or tr.get("duration_days"),
+                    "transit_days": tr.get("transit_days") or tr.get("duration_days") or tr.get("transit_days_used"),
                     "confidence": tr.get("confidence"),
                 }
             )
@@ -297,11 +357,16 @@ def build_date_explanation(dp: dict[str, Any], *, planning_is_indicative: bool) 
 def get_date_explanation(order_id: str) -> dict[str, Any]:
     from src.config import get_settings
 
-    dp = fetch_one(
-        "SELECT * FROM scm.order_date_proposals WHERE order_id = %s AND status <> 'superseded' "
-        "ORDER BY created_at DESC LIMIT 1;",
-        (order_id,),
-    )
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        dp = views_hybrid.date_proposal_for_explanation(order_id)
+    else:
+        dp = fetch_one(
+            "SELECT * FROM scm.order_date_proposals WHERE order_id = %s AND status <> 'superseded' "
+            "ORDER BY created_at DESC LIMIT 1;",
+            (order_id,),
+        )
     if dp is None:
         raise AppError(ErrorCode.NOT_FOUND, f"No delivery date proposal for order '{order_id}'.")
     return build_date_explanation(dp, planning_is_indicative=get_settings().planning_provider == "dummy")
@@ -313,6 +378,10 @@ def get_date_explanation(order_id: str) -> dict[str, Any]:
 
 
 def order_audit(order_id: str, page: Page) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        return views_hybrid.order_audit(order_id, page)
     return paginate(
         "SELECT * FROM scm.v_order_audit_timeline WHERE order_id = %s ORDER BY at ASC",
         [order_id],
@@ -321,6 +390,10 @@ def order_audit(order_id: str, page: Page) -> tuple[list[dict[str, Any]], dict[s
 
 
 def list_intake_emails(*, page: Page, classification: str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        return views_hybrid.list_intake_emails(page=page, classification=classification)
     params: list[Any] = []
     where = "TRUE"
     if classification:
@@ -341,6 +414,10 @@ def list_intake_emails(*, page: Page, classification: str | None = None) -> tupl
 
 
 def list_enquiries(*, page: Page, status: str | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        return views_hybrid.list_enquiries(page=page, status=status)
     params: list[Any] = []
     where = "TRUE"
     if status:
@@ -360,6 +437,10 @@ def list_enquiries(*, page: Page, status: str | None = None) -> tuple[list[dict[
 
 
 def list_unmapped_products(*, page: Page, status: str = "open") -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        return views_hybrid.list_unmapped_products(page=page, status=status)
     return paginate(
         "SELECT item_id, order_id, sku, product_text, status, created_at, resolved_by, resolved_at "
         "FROM scm.unmapped_product_queue WHERE status = %s ORDER BY created_at ASC, item_id",
@@ -369,6 +450,10 @@ def list_unmapped_products(*, page: Page, status: str = "open") -> tuple[list[di
 
 
 def list_review_queue(*, page: Page, status: str = "open") -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if is_hybrid():
+        from src.data import views_hybrid
+
+        return views_hybrid.list_review_queue(page=page, status=status)
     return paginate(
         "SELECT review_id, conflict_id, proposal_id, order_id, reason, missing_fields, errors, status, created_at "
         "FROM scm.inventory_review_queue WHERE status = %s ORDER BY created_at ASC",

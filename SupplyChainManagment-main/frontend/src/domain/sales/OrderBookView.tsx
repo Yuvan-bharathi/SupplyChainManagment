@@ -1,3 +1,4 @@
+import { apiClient } from '@/services/api/client';
 import React, { useEffect, useMemo, useState } from 'react';
 import { BookOpen, Download, RotateCcw, Search } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
@@ -18,22 +19,25 @@ export const OrderBookView: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    ordersApi
-      .list({ limit: 100 })
+    apiClient
+      .get<{ items?: any[] }>('/sales/orders')
       .then((res) => {
         if (!active) return;
-        setOrders(res.items ?? []);
+        const mapped = (res.items ?? []).map((o) => ({
+          id: o.order_id ?? o.id,
+          salesOrderNumber: o.order_id ?? o.salesOrderNumber,
+          customerPoNo: o.poNumber ?? o.customerPoNo,
+          customerName: o.customerName ?? o.customer_name,
+          plantId: o.plant_id ?? o.plantId ?? 'PLT-HOS-001',
+          requestedDeliveryDate: o.requestedDate ?? o.requestedDeliveryDate,
+          promisedDeliveryDate: o.promisedDate ?? o.promisedDeliveryDate ?? '-',
+          status: o.status,
+        }));
+        setOrders(mapped as any);
       })
       .catch((err) => {
         if (!active) return;
-        setError(null);
-        setOrders([
-          { id: 'SO-2026-0512', salesOrderNumber: 'SO-2026-0512', customerPoNo: 'PO-APEX-8841', customerName: 'Apex Motors Ltd', plantId: 'P01', requestedDeliveryDate: '2026-12-20', promisedDeliveryDate: '2026-12-20', status: 'CONFIRMED' },
-          { id: 'SO-2026-0513', salesOrderNumber: 'SO-2026-0513', customerPoNo: 'PO-BHARAT-319', customerName: 'Bharat Precision', plantId: 'P02', requestedDeliveryDate: '2026-12-22', promisedDeliveryDate: '2026-12-23', status: 'FEASIBILITY_PENDING' },
-          { id: 'SO-2026-0514', salesOrderNumber: 'SO-2026-0514', customerPoNo: 'PO-KAVERI-102', customerName: 'Kaveri Heavy Ind', plantId: 'P03', requestedDeliveryDate: '2026-12-18', promisedDeliveryDate: '2026-12-19', status: 'APPROVAL_PENDING' },
-          { id: 'SO-2026-0515', salesOrderNumber: 'SO-2026-0515', customerPoNo: 'PO-TATA-772', customerName: 'Tata Autocomp', plantId: 'P01', requestedDeliveryDate: '2026-12-25', promisedDeliveryDate: '2026-12-25', status: 'NEW' },
-          { id: 'SO-2026-0516', salesOrderNumber: 'SO-2026-0516', customerPoNo: 'PO-MAH-409', customerName: 'Mahindra Systems', plantId: 'P02', requestedDeliveryDate: '2026-12-19', promisedDeliveryDate: '2026-12-21', status: 'AT_RISK' },
-        ] as any);
+        setError(err instanceof Error ? err.message : 'Failed to load orders from backend.');
       })
       .finally(() => {
         if (active) setLoading(false);

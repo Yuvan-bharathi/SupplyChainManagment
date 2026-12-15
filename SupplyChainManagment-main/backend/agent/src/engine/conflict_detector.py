@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections import defaultdict, deque
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -20,6 +22,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.engine.inventory_engine import (
     INTAKE_ELIGIBLE_STATUSES,
     current_plant_date,
@@ -100,6 +103,10 @@ def compute_orderset_hash(plant_id: str, material_ids: list[str], order_ids: lis
 
 def fetch_started_order_ids(cur: psycopg.Cursor[Any]) -> set[str]:
     """Return all order IDs with active/completed production work orders or started statuses."""
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.started_order_ids(STARTED_OR_CLOSED_STATUSES)
     cur.execute(
         """
         SELECT DISTINCT order_id FROM scm.production_work_orders
@@ -142,6 +149,15 @@ def get_material_pool_snapshots_batch(
         )
         for mid in material_ids
     }
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        allocation_hybrid.material_pool_snapshots(snaps, list(material_ids), plant_id, as_of_date, started_order_ids,
+                                                  ACTIVE_PO_STATUSES)
+        for snap in snaps.values():
+            snap.inbound_etas.sort(key=lambda x: x["eta"])
+            snap.movable_pool = snap.free_available + snap.movable_soft_qty
+        return snaps
 
     # 1. Stock rows across all materials at target plant
     cur.execute(
@@ -335,6 +351,14 @@ def get_fg_pool_snapshots_batch(
         )
         for pid in product_ids
     }
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        allocation_hybrid.fg_pool_snapshots(snaps, list(product_ids), plant_id, started_order_ids, FG_RESOURCE_PREFIX)
+        for snap in snaps.values():
+            snap.inbound_etas.sort(key=lambda x: x["eta"])
+            snap.movable_pool = snap.free_available + snap.movable_soft_qty
+        return snaps
 
     cur.execute(
         """
@@ -435,6 +459,10 @@ def fetch_unified_order_rows(
     order_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Fetch competing order+item rows from BOTH scm.customer_orders (dataset/synthetic) and eligible public.customer_orders (intake)."""
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.unified_order_rows(plant_id, as_of_date, order_ids, INTAKE_ELIGIBLE_STATUSES)
     if order_ids is not None:
         cur.execute(
             """
@@ -580,6 +608,31 @@ def _fetch_competing_order_lines(
     order_rows = fetch_unified_order_rows(cur, plant_id, as_of_date)
 
     # Load active BOMs valid on as_of_date
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        bom_rows: list[dict[str, Any]] = allocation_hybrid.active_bom_rows(as_of_date)
+    else:
+        bom_rows = _legacy_bom_rows(cur, as_of_date)
+    bom_by_id: dict[str, list[tuple[str, Decimal, Decimal]]] = defaultdict(list)
+    bom_by_prod: dict[str, list[str]] = defaultdict(list)
+    for b in bom_rows:
+        bid, pid, mid = b["bom_id"], b["product_id"], b["material_id"]
+        bom_by_id[bid].append((mid, to_decimal(b["quantity"]), to_decimal(b["scrap_factor"])))
+        if bid not in bom_by_prod[pid]:
+            bom_by_prod[pid].append(bid)
+
+    # Load active soft and hard reservations grouped by (order_id, material_id)
+    if is_hybrid():
+        soft_map, hard_map = allocation_hybrid.reservation_maps(plant_id)
+        fg_avail_map = allocation_hybrid.fg_free_by_product(plant_id)
+    else:
+        soft_map, hard_map, fg_avail_map = _legacy_reservation_and_fg_maps(cur, plant_id)
+    return _explode_lines(order_rows, started_ids, bom_by_id, bom_by_prod, soft_map, hard_map, fg_avail_map,
+                          plant_id, as_of_date, horizon_end, lead_days, buffer_days)
+
+
+def _legacy_bom_rows(cur: psycopg.Cursor[Any], as_of_date: date) -> list[dict[str, Any]]:
     cur.execute(
         """
         SELECT b.bom_id, b.product_id, bi.material_id, bi.quantity, bi.scrap_factor
@@ -591,19 +644,13 @@ def _fetch_competing_order_lines(
         """,
         (as_of_date, as_of_date),
     )
-    bom_by_id: dict[str, list[tuple[str, Decimal, Decimal]]] = defaultdict(list)
-    bom_by_prod: dict[str, list[str]] = defaultdict(list)
-    for b in cur.fetchall():
-        bid = b["bom_id"] if isinstance(b, dict) else b[0]
-        pid = b["product_id"] if isinstance(b, dict) else b[1]
-        mid = b["material_id"] if isinstance(b, dict) else b[2]
-        qty = to_decimal(b["quantity"] if isinstance(b, dict) else b[3])
-        scrap = to_decimal(b["scrap_factor"] if isinstance(b, dict) else b[4])
-        bom_by_id[bid].append((mid, qty, scrap))
-        if bid not in bom_by_prod[pid]:
-            bom_by_prod[pid].append(bid)
+    return [b if isinstance(b, dict) else {"bom_id": b[0], "product_id": b[1], "material_id": b[2], "quantity": b[3],
+                                           "scrap_factor": b[4]} for b in cur.fetchall()]
 
-    # Load active soft and hard reservations grouped by (order_id, material_id)
+
+def _legacy_reservation_and_fg_maps(
+    cur: psycopg.Cursor[Any], plant_id: str
+) -> tuple[dict[tuple[str, str], Decimal], dict[tuple[str, str], Decimal], dict[str, Decimal]]:
     cur.execute(
         """
         SELECT r.order_id, s.material_id, r.reservation_type, SUM(r.quantity) AS res_qty
@@ -641,7 +688,14 @@ def _fetch_competing_order_lines(
     for r in cur.fetchall():
         pid = r["product_id"] if isinstance(r, dict) else r[0]
         fg_avail_map[pid] = to_decimal(r["fg_avail"] if isinstance(r, dict) else r[1])
+    return soft_map, hard_map, fg_avail_map
 
+
+def _explode_lines(
+    order_rows: list[dict[str, Any]], started_ids: set[str], bom_by_id: dict[str, list[tuple[str, Decimal, Decimal]]],
+    bom_by_prod: dict[str, list[str]], soft_map: dict[tuple[str, str], Decimal], hard_map: dict[tuple[str, str], Decimal],
+    fg_avail_map: dict[str, Decimal], plant_id: str, as_of_date: date, horizon_end: date, lead_days: int, buffer_days: int,
+) -> tuple[list[CompetingOrderLine], set[str]]:
     lines: list[CompetingOrderLine] = []
     for r in order_rows:
         oid = r["order_id"] if isinstance(r, dict) else r[0]
@@ -703,6 +757,46 @@ def _fetch_competing_order_lines(
     return lines, started_ids
 
 
+@contextmanager
+def _detection_cursor(plant_id: str) -> Iterator[Any]:
+    """One transaction for detection + persistence; in hybrid mode a per-plant Redis lock and no cursor."""
+    if is_hybrid():
+        from src.data.redis_lock import named_lock
+
+        with named_lock(f"conflicts:{plant_id}"):
+            yield None
+        return
+    with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        yield cur
+
+
+def _persist_conflict_hybrid(ah: Any, plant_id: str, conflict_id: str, oset_hash: str, mats: list[str],
+                             orders: list[str], trigger: str, pool_sig: str) -> dict[str, Any]:
+    """Redis version of the persistence block of ``detect_conflicts`` (same rules, same outputs)."""
+    existing = [c for c in ah.active_conflicts(plant_id)
+                if c["orderset_hash"] == oset_hash or set(c.get("material_ids") or []) & set(mats)]
+    exact = [c for c in existing if c["orderset_hash"] == oset_hash]
+    supersede = False
+    if exact and trigger in ("supplier_delay", "stock_status_change"):
+        supersede = True
+    elif exact:
+        active = ah.proposals_for_conflict(exact[0]["conflict_id"], ("pending_approval", "needs_information"))
+        prev_sig = (active[0].get("baselines") or {}).get("pool_sig") if active else None
+        if prev_sig and prev_sig != pool_sig:
+            supersede = True
+    base = {"plant_id": plant_id, "material_ids": mats, "order_ids": orders, "orderset_hash": oset_hash,
+            "pool_sig": pool_sig}
+    if exact and not supersede:
+        return {"conflict_id": exact[0]["conflict_id"], **base, "status": exact[0]["status"], "is_new": False}
+    for e in existing:
+        ah.supersede_open_proposals(e["conflict_id"])
+        ah.set_conflict_status(e["conflict_id"], "superseded")
+    if ah.conflicts().get(conflict_id):
+        conflict_id = f"CONF-{oset_hash[:8].upper()}-{uuid.uuid4().hex[:4].upper()}"
+    ah.create_conflict(conflict_id, plant_id, mats, orders, oset_hash, trigger, "open")
+    return {"conflict_id": conflict_id, **base, "status": "open", "is_new": True}
+
+
 def detect_conflicts(
     plant_id: str | None = None,
     as_of: date | str | None = None,
@@ -723,7 +817,7 @@ def detect_conflicts(
     as_of_date = parse_date(as_of) or current_plant_date(clean_plant)
     filter_set = set(material_filters) if material_filters else ({material_filter} if material_filter else None)
 
-    with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with _detection_cursor(clean_plant) as cur:
                 lines, started_ids = _fetch_competing_order_lines(
                     cur,
                     clean_plant,
@@ -891,6 +985,13 @@ def detect_conflicts(
 
                     conflict_id = f"CONF-{oset_hash[:12].upper()}"
 
+                    if persist and is_hybrid():
+                        from src.data import allocation_hybrid
+
+                        detected_conflicts.append(_persist_conflict_hybrid(
+                            allocation_hybrid, clean_plant, conflict_id, oset_hash, comp_mats_list, comp_orders_list,
+                            trigger, pool_sig))
+                        continue
                     if persist:
                         # Check for existing active conflicts sharing hash or overlapping materials at this plant
                         cur.execute(

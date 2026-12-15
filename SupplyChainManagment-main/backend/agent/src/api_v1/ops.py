@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from src.api_v1.deps import ADMIN, OPS, READ, idempotency_key, idempotent, page_params
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.platform.auth import Principal
 from src.platform.db import Page, connection, fetch_all, fetch_one, paginate
 from src.platform.errors import AppError, ErrorCode, envelope
@@ -43,6 +44,8 @@ def metrics(
     hours: int = Query(default=24, ge=1, le=24 * 31),
     _p: Principal = Depends(OPS),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        return envelope(_metrics_hybrid(hours))
     outbox = fetch_one(
         """
         SELECT COUNT(*) FILTER (WHERE status = 'pending') AS pending,
@@ -109,12 +112,51 @@ def metrics(
     )
 
 
+def _metrics_hybrid(hours: int) -> dict[str, Any]:
+    from src.data import factory
+    from src.data.webhooks_hybrid import delivery_counts
+
+    ob = factory.get_outbox()
+    outbox: dict[str, Any] = dict(ob.counts())
+    age = ob.pending_stats()["oldest_age_s"]
+    outbox["oldest_pending_s"] = int(age) if age is not None else None
+    runs = factory.get_run_store()
+    orders = runs.counts_since(hours)
+    calls = factory.get_agent_call_repo().stats(hours)
+    total_cost = float(calls["total_cost_usd"] or 0)
+    n_orders = int(orders["orders"])
+    return {
+        "window_hours": hours,
+        "outbox": outbox,
+        "stuck_runs": runs.stuck_count(30),
+        "orders": orders,
+        "agents": calls["agents"],
+        "llm_cost_usd": total_cost,
+        "llm_cost_per_order_usd": round(total_cost / n_orders, 6) if n_orders else None,
+        "webhooks": delivery_counts(),
+        "degraded_mode": degraded_mode(),
+    }
+
+
+_DLQ_FIELDS = ("event_id", "event_type", "order_id", "source", "plant_id", "attempts", "last_error", "created_at", "processed_at")
+
+
 @router.get("/ops/dead-letter", summary="Failed outbox events and dead webhook deliveries")
 def dead_letter(
     kind: Literal["order_events", "webhooks"] = "order_events",
     page: Page = Depends(page_params),
     _p: Principal = Depends(OPS),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import factory, views_hybrid
+        from src.data.webhooks_hybrid import dead_deliveries
+
+        if kind == "order_events":
+            failed = [{k: e.get(k) for k in _DLQ_FIELDS} for e in factory.get_outbox().list_failed(limit=10_000)]
+        else:
+            failed = dead_deliveries()
+        rows, meta = views_hybrid.paginate_rows(failed, page)
+        return envelope(rows, meta=meta)
     if kind == "order_events":
         rows, meta = paginate(
             "SELECT event_id, event_type, order_id, source, plant_id, attempts, last_error, created_at, processed_at "
@@ -142,7 +184,22 @@ class DeadLetterAction(BaseModel):
 def act_on_failed_event(
     event_id: int, body: DeadLetterAction, principal: Principal = Depends(ADMIN), key: str | None = Depends(idempotency_key)
 ) -> dict[str, Any]:
+    def _do_hybrid() -> Any:
+        from src.data import factory
+
+        ob = factory.get_outbox()
+        rec = ob.get(event_id)
+        note = f"{(rec or {}).get('last_error') or ''} | {body.action} by {principal.audit_name}: {body.reason}"
+        ok = ob.requeue_failed(event_id) if body.action == "retry" else ob.skip_failed(event_id, note)
+        if not ok or rec is None:
+            raise AppError(ErrorCode.INVALID_STATE, f"Event {event_id} is not in failed state.")
+        emit_event(None, event_type=f"ops.dead_letter_{body.action}", entity_type="order_event", entity_id=str(event_id),
+                   order_id=rec.get("order_id"), payload={"reason": body.reason}, actor=principal.audit_name)
+        return {"event_id": event_id, "action": body.action}
+
     def _do() -> Any:
+        if is_hybrid():
+            return _do_hybrid()
         with connection() as conn, conn.transaction(), conn.cursor() as cur:
             if body.action == "retry":
                 cur.execute(
@@ -170,6 +227,12 @@ def act_on_failed_event(
 def retry_webhook(delivery_id: int, _p: Principal = Depends(ADMIN)) -> dict[str, Any]:
     from src.platform.db import execute
 
+    if is_hybrid():
+        from src.data.webhooks_hybrid import retry_dead
+
+        if not retry_dead(delivery_id):
+            raise AppError(ErrorCode.INVALID_STATE, f"Delivery {delivery_id} is not dead.")
+        return envelope({"delivery_id": delivery_id, "status": "pending"})
     n = execute(
         "UPDATE scm.webhook_deliveries SET status='pending', attempts=0, next_attempt_at=now() "
         "WHERE delivery_id=%s AND status='dead';",

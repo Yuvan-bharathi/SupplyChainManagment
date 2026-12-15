@@ -23,6 +23,7 @@ from src.agent.domo_llm import DomoChatModel
 from src.agent.prompts import INVENTORY_SYSTEM_PROMPT
 from src.agent.schemas import InventoryCheckRequest, InventoryResult
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 from src.mcp_servers.inventory_server import (
     check_bom_availability,
@@ -266,6 +267,11 @@ def run_deterministic_check(request: InventoryCheckRequest, force: bool = False)
 
 def _update_run_duration(request_id: str, duration_ms: int) -> None:
     """Update execution duration on the recorded run."""
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        inventory_hybrid.update_run_duration(request_id, duration_ms)
+        return
     try:
         with get_inv_connection() as conn:
             with conn.transaction():
@@ -280,6 +286,16 @@ def _update_run_duration(request_id: str, duration_ms: int) -> None:
 
 def _record_error_run(request: InventoryCheckRequest, error_msg: str, duration_ms: int) -> None:
     """Record an error run in scm.inventory_check_runs if execution fails completely."""
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        try:
+            inventory_hybrid.record_error_run(
+                request.order_id, request.request_id or f"REQ-ERR-{uuid.uuid4().hex[:10].upper()}", request.trigger,
+                "agent" if not getattr(request, "no_llm", False) else "deterministic", error_msg, duration_ms)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Failed to record error run: {e}")
+        return
     try:
         run_id = f"RUN-ERR-{uuid.uuid4().hex[:12].upper()}"
         with get_inv_connection() as conn:

@@ -114,15 +114,26 @@ def enrich_order(order: Any, notes: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {"field_confidence": field_confidence(order, notes)}
     out["low_confidence_fields"] = low_confidence_fields(out["field_confidence"], s.field_review_confidence)
     def lookup() -> dict[str, Any]:
-        from src.platform.db import fetch_all, fetch_one
+        from src.data.backend import is_hybrid
 
         res: dict[str, Any] = {}
-        match = match_customer(order.client_name, fetch_all("SELECT customer_id, name FROM scm.customers;"),
-                               s.customer_match_threshold)
+        if is_hybrid():  # customer master and account controls come from the seeded Redis reference data
+            from src.data import refstore
+
+            candidates = [{"customer_id": c["customer_id"], "name": c["name"]} for c in refstore.all_rows("customers")]
+            match = match_customer(order.client_name, candidates, s.customer_match_threshold)
+            control = refstore.get_row("customer_account_controls", match["customer_id"]) if match["customer_id"] else None
+        else:
+            from src.platform.db import fetch_all, fetch_one
+
+            match = match_customer(order.client_name, fetch_all("SELECT customer_id, name FROM scm.customers;"),
+                                   s.customer_match_threshold)
+            control = None
+            if match["customer_id"]:
+                control = fetch_one("SELECT customer_id, credit_hold, blocked, credit_limit, reason "
+                                    "FROM scm.customer_account_controls WHERE customer_id = %s;", (match["customer_id"],))
         res["customer_match"] = match
         if match["customer_id"]:
-            control = fetch_one("SELECT customer_id, credit_hold, blocked, credit_limit, reason "
-                                "FROM scm.customer_account_controls WHERE customer_id = %s;", (match["customer_id"],))
             res["account_flags"] = account_flags(control)
             if control and control.get("reason"):
                 res["account_reason"] = control["reason"]

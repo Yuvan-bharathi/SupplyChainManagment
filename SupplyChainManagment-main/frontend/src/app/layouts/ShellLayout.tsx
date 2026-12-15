@@ -11,6 +11,7 @@ import {
   Badge } from '@/components/primitives/Badge';
 import {
   systemApi } from '@/services/api/supplyChainApi';
+import { apiClient } from '@/services/api/client';
 import {
   classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import {
@@ -54,7 +55,29 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<Array<Record<string, string>>>([]);
+  const [deptAlerts, setDeptAlerts] = useState<Array<any>>([]);
+  const [alertBusyId, setAlertBusyId] = useState<string | null>(null);
+  const [alertBanner, setAlertBanner] = useState<string | null>(null);
   const [notifError, setNotifError] = useState<ClassifiedApiError | null>(null);
+
+  const loadDeptAlerts = async () => {
+    try {
+      const res = await apiClient.get<{ items?: any[] }>(
+        `/sales/department-alerts?userId=${encodeURIComponent(currentUser.id)}&role=${encodeURIComponent(currentUser.role)}`,
+      );
+      setDeptAlerts(res.items ?? []);
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
+  useEffect(() => {
+    void loadDeptAlerts();
+    const timer = setInterval(() => void loadDeptAlerts(), 15000);
+    return () => clearInterval(timer);
+  }, [currentUser.id, currentUser.role]);
+
+  const pendingDeptCount = currentUser.role === 'Order Manager' ? deptAlerts.filter((a) => a.status === 'Approved').length : deptAlerts.filter((a) => a.status === 'Pending').length;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -72,12 +95,38 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   const openNotifications = async () => {
     setNotifOpen(true);
     setNotifError(null);
+    setAlertBanner(null);
+    void loadDeptAlerts();
     try {
       const list = await systemApi.getNotifications();
       setNotifications(list);
     } catch (err) {
       setNotifications([]);
       setNotifError(classifyApiError(err, 'Unable to load notifications.'));
+    }
+  };
+
+  const handleDeptDecision = async (alertId: string, decision: 'approved' | 'rejected') => {
+    setAlertBusyId(alertId);
+    try {
+      const res = await apiClient.post<{
+        ok: boolean;
+        allDepartmentsApproved?: boolean;
+        forwardedToPlantHead?: boolean;
+      }>(`/sales/department-alerts/${encodeURIComponent(alertId)}/decision`, {
+        decision,
+        decidedBy: `${currentUser.name} (${currentUser.role})`,
+      });
+      await loadDeptAlerts();
+      if (res.forwardedToPlantHead) {
+        setAlertBanner('All 4 departments approved! Forwarded to Plant Head for final review.');
+      } else {
+        setAlertBanner(`Department ${decision === 'approved' ? 'approved' : 'rejected'} alert ${alertId}.`);
+      }
+    } catch (err) {
+      setAlertBanner(err instanceof Error ? err.message : 'Failed to submit decision.');
+    } finally {
+      setAlertBusyId(null);
     }
   };
 
@@ -473,10 +522,15 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           <button
             type="button"
             onClick={openNotifications}
-            className="p-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] hover:bg-[var(--brand-purple-soft)] text-[var(--text-secondary)] hover:text-[var(--brand-purple)] cursor-pointer transition-colors"
+            className="relative p-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] hover:bg-[var(--brand-purple-soft)] text-[var(--text-secondary)] hover:text-[var(--brand-purple)] cursor-pointer transition-colors"
             title="Platform Notifications"
           >
             <Bell className="w-4 h-4" />
+            {pendingDeptCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                {pendingDeptCount}
+              </span>
+            )}
           </button>
 
           {/* Active Tenant / Plant Indicator */}
@@ -640,10 +694,79 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
         subtitle={`Recent system & agent events for ${currentUser.name}`}
         width="md"
       >
-        <div className="flex flex-col gap-2.5 text-xs">
+        <div className="flex flex-col gap-3 text-xs">
+          {alertBanner && (
+            <div className="p-2.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900">
+              {alertBanner}
+            </div>
+          )}
+
+          {deptAlerts.length > 0 && (
+            <div className="space-y-2">
+              <div className="font-semibold text-[var(--text-primary)] uppercase tracking-wider text-[10px]">
+                {currentUser.role === 'Order Manager' ? `Approved Updates (${deptAlerts.length})` : `Department Action Alerts (${pendingDeptCount} pending)`}
+              </div>
+              {deptAlerts.map((a) => (
+                <div
+                  key={a.alertId}
+                  className="p-3 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-[var(--text-primary)]">{a.department}</span>
+                    <Badge
+                      variant={a.status === 'Approved' ? 'green' : a.status === 'Rejected' ? 'red' : 'orange'}
+                      size="sm"
+                    >
+                      {a.status}
+                    </Badge>
+                  </div>
+                  <div className="font-medium text-[var(--text-primary)]">{a.title}</div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">{a.summary}</div>
+                  <div className="text-[10px] text-[var(--text-muted)]">
+                    Customer: {a.customer} • Qty: {a.quantity} • Proposed: {a.proposedDate}
+                  </div>
+                  {a.status === 'Pending' && a.department === 'Plant Head' && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotifOpen(false);
+                          navigate('/app/plant-head/approvals');
+                        }}
+                        className="px-2.5 py-1 rounded bg-purple-600 text-white text-[11px] font-medium hover:bg-purple-700"
+                      >
+                        Open Plant Head Approval Queue
+                      </button>
+                    </div>
+                  )}
+                  {a.status === 'Pending' && a.department !== 'Plant Head' && currentUser.role !== 'Order Manager' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={alertBusyId === a.alertId}
+                        onClick={() => void handleDeptDecision(a.alertId, 'approved')}
+                        className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-medium hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {alertBusyId === a.alertId ? 'Saving...' : 'Approve'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={alertBusyId === a.alertId}
+                        onClick={() => void handleDeptDecision(a.alertId, 'rejected')}
+                        className="px-2.5 py-1 rounded border border-rose-300 text-rose-700 text-[11px] font-medium hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           {notifError ? (
             <ApiErrorState error={notifError} onRetry={openNotifications} compact />
-          ) : notifications.length === 0 ? (
+          ) : notifications.length === 0 && deptAlerts.length === 0 ? (
             <div className="p-6 text-center text-[var(--text-muted)]">No notifications recorded.</div>
           ) : (
             notifications.map((n) => (

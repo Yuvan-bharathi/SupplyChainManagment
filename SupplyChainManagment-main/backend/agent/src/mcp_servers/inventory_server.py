@@ -23,6 +23,7 @@ from src.agent.schemas import (
     InventoryResult,
 )
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.db.resilience import KEEPALIVE_KWARGS, run_with_operror_retry
 from src.engine.inventory_engine import (
     BOMDef,
@@ -56,7 +57,10 @@ def get_inv_pool() -> ConnectionPool:
     """Initialize or return the persistent connection pool for inventory service."""
     global _pool
     if _pool is None:
-        conninfo = settings.effective_inventory_db_url
+        from src.data.m360_guard import assert_not_protected
+
+        conninfo = assert_not_protected(settings.effective_inventory_db_url, "the inventory connection pool",
+                                        settings.manufacturing_database_url)
         _pool = ConnectionPool(
             conninfo=conninfo,
             min_size=settings.db_pool_min_size,
@@ -105,6 +109,10 @@ def get_inv_connection():
 
 def preflight_order_eligibility(order_id: str, source: str = "dataset", force: bool = False) -> None:
     """Validate order status eligibility (and item presence for intake) before running check/LLM."""
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.preflight_order_eligibility(order_id, source, force)
     clean_order = order_id.strip()
     with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         if source == "intake":
@@ -169,6 +177,12 @@ def load_order_lines(
     Returns:
         Dictionary containing plan_id, order_id, plant_id, plant_source, and summary of mapped order lines.
     """
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.load_order_lines(
+            order_id, source, plant_id, request_id, trigger, as_of, dry_run, force, enable_ladder, skip_ladder_steps
+        )
     clean_order = order_id.strip()
     req_plant = (plant_id or "").strip().upper() or None
     clean_plant = req_plant or settings.default_plant_id.strip().upper()
@@ -413,6 +427,10 @@ def check_finished_goods(plan_id: str) -> dict[str, Any]:
     Returns:
         Summary of finished goods availability and remaining quantity to build per line.
     """
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.check_finished_goods(plan_id)
     clean_plan = plan_id.strip()
 
     with get_inv_connection() as conn:
@@ -529,6 +547,10 @@ def check_bom_availability(plan_id: str) -> dict[str, Any]:
     Returns:
         Summary of the evaluation: overall_route, per-line buildable units, lot splits, and shortfalls.
     """
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.check_bom_availability(plan_id)
     clean_plan = plan_id.strip()
 
     with get_inv_connection() as conn:
@@ -800,6 +822,10 @@ def reserve_stock(plan_id: str) -> dict[str, Any]:
     Returns:
         Confirmation of created reservation IDs and updated stock counters.
     """
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.reserve_stock(plan_id)
     clean_plan = plan_id.strip()
 
     with get_inv_connection() as conn:
@@ -1097,6 +1123,10 @@ def record_shortfall(plan_id: str) -> dict[str, Any]:
     Returns:
         Summary of created shortage alerts and replenishment proposals.
     """
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.record_shortfall(plan_id)
     clean_plan = plan_id.strip()
 
     with get_inv_connection() as conn:
@@ -1225,6 +1255,10 @@ def get_inventory_result(plan_id: str, explanation: str = "") -> dict[str, Any]:
     Returns:
         Structured InventoryResult object matching the Orchestrator contract.
     """
+    if is_hybrid():
+        from src.data import inventory_hybrid
+
+        return inventory_hybrid.get_inventory_result(plan_id, explanation)
     clean_plan = plan_id.strip()
 
     with get_inv_connection() as conn:
