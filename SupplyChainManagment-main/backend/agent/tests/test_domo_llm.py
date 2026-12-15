@@ -93,10 +93,12 @@ def test_domo_chat_model_json_inside_fences():
 
 
 def test_domo_chat_model_garbage_output_retry_then_error():
+    # An agent with tools bound must get the JSON protocol; prose is retried, then fails.
     model = DomoChatModel(
         domo_instance="testinstance",
         domo_developer_token=SecretStr("mock_secret_token"),
-        max_retries=2
+        max_retries=2,
+        bound_tools=[{"name": "save_order", "description": "save order", "parameters": {}}],
     )
 
     mock_resp = httpx.Response(
@@ -110,6 +112,33 @@ def test_domo_chat_model_garbage_output_retry_then_error():
             model.invoke([HumanMessage(content="Hello")])
         # Verify it retried 2 times (total 3 attempts)
         assert mock_post.call_count == 3
+
+
+def test_domo_chat_model_plain_text_without_tools_is_returned_in_one_call():
+    """Regression: plain calls (delivery-date explanation, orchestration summary) bind no tools and were forced
+    through the JSON protocol, wasting three paid requests and always falling back."""
+    model = DomoChatModel(domo_instance="testinstance", domo_developer_token=SecretStr("mock_secret_token"), max_retries=2)
+    mock_resp = httpx.Response(
+        status_code=200,
+        json={"output": "The order ships on 2026-12-18 because material arrives on 2026-12-12.", "modelId": "domo-v1"},
+        request=httpx.Request("POST", "https://testinstance.domo.com/api/ai/v1/text/generation"),
+    )
+    with patch("httpx.Client.post", return_value=mock_resp) as mock_post:
+        res = model.invoke([HumanMessage(content="Explain the date")])
+    assert res.content == "The order ships on 2026-12-18 because material arrives on 2026-12-12."
+    assert res.tool_calls == [] and mock_post.call_count == 1
+
+
+def test_domo_chat_model_empty_output_without_tools_retries_then_errors():
+    model = DomoChatModel(domo_instance="testinstance", domo_developer_token=SecretStr("mock_secret_token"), max_retries=1)
+    mock_resp = httpx.Response(
+        status_code=200, json={"output": "  ", "modelId": "domo-v1"},
+        request=httpx.Request("POST", "https://testinstance.domo.com/api/ai/v1/text/generation"),
+    )
+    with patch("httpx.Client.post", return_value=mock_resp) as mock_post:
+        with pytest.raises(ValueError, match="Empty response"):
+            model.invoke([HumanMessage(content="Explain")])
+    assert mock_post.call_count == 2
 
 
 def test_domo_chat_model_disallowed_tool_name():
@@ -211,3 +240,13 @@ def test_domo_chat_model_live():
     res = model.invoke([HumanMessage(content="Respond with 'DOMO_LIVE_OK'")])
     assert isinstance(res, AIMessage)
     assert len(res.content) > 0
+
+
+def test_date_explanation_list_reply_is_flattened_before_grounding_checks():
+    """Regression: an accurate numbered reply counted '1.' markers as sentences and was always discarded."""
+    from src.orchestrator.date_proposal import _as_paragraph
+
+    reply = "Here is a plain factual explanation:\n\n1. Ships 2026-12-18.\n2. Material ready 2026-12-12.\n- Transit 3 days."
+    assert _as_paragraph(reply) == "Ships 2026-12-18. Material ready 2026-12-12. Transit 3 days."
+    assert _as_paragraph("One paragraph already. Second sentence.") == "One paragraph already. Second sentence."
+    assert _as_paragraph("   ") == ""

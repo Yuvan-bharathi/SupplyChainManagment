@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from psycopg.rows import dict_row
 
+from src.data.backend import is_hybrid
 from src.platform.db import connection, to_jsonable
 from src.platform.errors import AppError, ErrorCode
 from src.services.feedback import FeedbackRecord, record_feedback
@@ -94,6 +95,12 @@ def correct_order_fields(
     unknown = sorted(set(header) - set(HEADER_FIELDS))
     if unknown:
         raise AppError(ErrorCode.VALIDATION_ERROR, "Unknown header fields.", details={"unknown": unknown, "allowed": sorted(HEADER_FIELDS)})
+    if is_hybrid():
+        from src.data import intake_actions_hybrid
+
+        return to_jsonable(intake_actions_hybrid.correct_order_fields(
+            order_id=order_id, header=header, items=items, actor=actor, reason=reason, coerce=_coerce,
+            item_fields=ITEM_FIELDS))
     changes: list[dict[str, Any]] = []
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         order = _load_intake_order(cur, order_id)
@@ -163,6 +170,10 @@ def correct_order_fields(
 
 def approve_intake_order(*, order_id: str, actor: str, note: str | None = None) -> dict[str, Any]:
     """Approve a needs_review intake order (fires order_approved -> orchestration)."""
+    if is_hybrid():
+        from src.data import intake_actions_hybrid
+
+        return intake_actions_hybrid.approve_intake_order(order_id=order_id, actor=actor, note=note)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         order = _load_intake_order(cur, order_id)
         if order.get("status") != "needs_review":
@@ -185,6 +196,11 @@ Classification = Literal["order", "enquiry", "not_order", "needs_review"]
 
 def reclassify_email(*, message_id: str, classification: Classification, actor: str, reason: str) -> dict[str, Any]:
     """Record the correct classification for an email; flags downstream follow-up when it changes pipeline."""
+    if is_hybrid():
+        from src.data import intake_actions_hybrid
+
+        return intake_actions_hybrid.reclassify_email(message_id=message_id, classification=classification, actor=actor,
+                                                      reason=reason)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM public.processed_emails WHERE message_id = %s FOR UPDATE;", (message_id,))
         row = cur.fetchone()
@@ -210,6 +226,10 @@ def reclassify_email(*, message_id: str, classification: Classification, actor: 
 
 def reprocess_order(*, order_id: str, actor: str, reason: str) -> dict[str, Any]:
     """Re-run orchestration for an order (e.g. after master-data fixes)."""
+    if is_hybrid():
+        from src.data import intake_actions_hybrid
+
+        return intake_actions_hybrid.reprocess_order(order_id=order_id, actor=actor, reason=reason)
     dedupe = f"order_amended:{order_id}:reprocess:{uuid.uuid4().hex[:12]}"
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("SELECT 1 FROM scm.v_orders_unified WHERE order_id = %s;", (order_id,))

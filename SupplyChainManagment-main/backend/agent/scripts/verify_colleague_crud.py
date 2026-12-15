@@ -6,16 +6,13 @@ from pathlib import Path
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from src.config import get_settings
+from src.platform.admin_db import secret_setting
 
 
 def verify_colleague_role() -> None:
-    settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    colleague_url = (
-        f"postgresql://supply_chain_user:SupplyChain%232026%21Colleague@{host_part}"
-        "/supply_chain_management?sslmode=require"
-    )
+    colleague_url = secret_setting("SUPPLY_CHAIN_USER_DATABASE_URL")
+    if not colleague_url:
+        raise SystemExit("Set SUPPLY_CHAIN_USER_DATABASE_URL in the git-ignored .env (never in code).")
 
     print("Connecting as supply_chain_user (all checks inside rolled-back transaction)...")
     with psycopg.connect(colleague_url) as conn:

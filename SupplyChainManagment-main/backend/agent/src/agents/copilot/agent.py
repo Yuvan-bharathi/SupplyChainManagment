@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 from src.platform.db import Page, connection, fetch_all, to_jsonable
 from src.platform.errors import AppError
@@ -58,6 +59,10 @@ def _t_search_orders(customer: str | None = None, at_risk: bool | None = None, w
 
 
 def _t_orders_using_material(material_id: str) -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import copilot_hybrid
+
+        return copilot_hybrid.orders_using_material(material_id)
     return fetch_all(
         """
         SELECT DISTINCT o.order_id, o.client_name, o.customer_id, o.requested_date, o.workflow_state, bi.quantity AS qty_per_unit
@@ -77,6 +82,10 @@ def _t_orders_using_material(material_id: str) -> list[dict[str, Any]]:
 
 
 def _t_get_stock(item_id: str, plant_id: str | None = None) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import copilot_hybrid
+
+        return copilot_hybrid.get_stock(item_id, plant_id)
     free = "(COALESCE(on_hand,0)-COALESCE(allocated,0)-COALESCE(reserved,0)-COALESCE(damaged_rejected,0)-COALESCE(blocked,0)-COALESCE(qc_hold,0))"
     params: list[Any] = [item_id]
     plant_sql = ""
@@ -92,6 +101,10 @@ def _t_get_stock(item_id: str, plant_id: str | None = None) -> dict[str, Any]:
 
 
 def _t_get_alerts(severity: str | None = None, alert_type: str | None = None) -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import copilot_hybrid
+
+        return copilot_hybrid.get_alerts(severity, alert_type)
     clauses, params = ["status IN ('open','acknowledged')"], []
     if severity:
         clauses.append("severity = %s")
@@ -104,6 +117,10 @@ def _t_get_alerts(severity: str | None = None, alert_type: str | None = None) ->
 
 
 def _t_pending_decisions() -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import copilot_hybrid
+
+        return copilot_hybrid.pending_decisions()
     return {
         "allocation_proposals": fetch_all("SELECT proposal_id, conflict_id, expires_at FROM scm.allocation_proposals "
                                           "WHERE status='pending_approval' ORDER BY expires_at LIMIT 20;"),
@@ -256,6 +273,13 @@ def ask(question: str, *, asked_by: str) -> dict[str, Any]:
         mode = "deterministic"
     cites = citations_from(evidence)
     qid = f"CQ-{uuid.uuid4().hex[:10].upper()}"
+    if is_hybrid():
+        from src.data import copilot_hybrid
+
+        copilot_hybrid.save_query(to_jsonable({"query_id": qid, "asked_by": asked_by, "question": question, "answer": answer,
+                                               "citations": cites, "tool_trace": trace, "mode": mode}))
+        return {"query_id": qid, "answer": answer, "citations": cites, "mode": mode, "tool_trace": trace,
+                "duration_ms": int((time.perf_counter() - t0) * 1000)}
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("INSERT INTO scm.copilot_queries (query_id, asked_by, question, answer, citations, tool_trace, mode) "
                     "VALUES (%s, %s, %s, %s, %s::jsonb, %s::jsonb, %s);",
@@ -268,6 +292,12 @@ def rate(query_id: str, helpful: bool, actor: str) -> dict[str, Any]:
     from src.platform.db import execute
     from src.platform.errors import ErrorCode
 
+    if is_hybrid():
+        from src.data import copilot_hybrid
+
+        if not copilot_hybrid.rate(query_id, helpful, actor):
+            raise AppError(ErrorCode.NOT_FOUND, "Query not found for this user.")
+        return {"query_id": query_id, "rating": 1 if helpful else -1}
     n = execute("UPDATE scm.copilot_queries SET rating=%s WHERE query_id=%s AND asked_by=%s;", (1 if helpful else -1, query_id, actor))
     if n == 0:
         raise AppError(ErrorCode.NOT_FOUND, "Query not found for this user.")

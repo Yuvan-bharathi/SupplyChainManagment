@@ -21,6 +21,7 @@ from app.middleware.context import HttpError, IdentityVerifier
 from app.routers.agent_live_routes import router as agent_live_router
 from app.routers.auth_routes import router as auth_router
 from app.routers.mutation_routes import router as mutation_router
+from app.routers.plant_head_routes import router as plant_head_router
 from app.routers.read_routes import router as read_router
 from app.routers.sales_routes import router as sales_router
 from app.services.platform_service import PlatformService
@@ -47,17 +48,28 @@ def create_app(
             if active_verifier is None and not is_auth0_configured():
                 raise RuntimeError("Auth0 configuration is required when running in production.")
 
-        active_store = store if store is not None else RelationalDataStore()
-        if owns_store or not active_store.table_meta:
-            active_store.load_all()
+        try:
+            active_store = store if store is not None else RelationalDataStore()
+            if owns_store or not active_store.table_meta:
+                active_store.load_all()
+        except Exception as exc:
+            if is_prod:
+                raise
+            print(f"[startup] PostgreSQL unavailable in dev mode ({exc}); starting with Redis/empty store.")
+            active_store = RelationalDataStore(database_url="")
         app.state.store = active_store
         app.state.service = PlatformService(active_store)
         external_store: Optional[PostgresExternalIdentityStore] = None
         if database_url:
-            external_store = PostgresExternalIdentityStore(dsn=database_url)
-            app.state.external_identity_store = external_store
-            if active_verifier is None and is_auth0_configured():
-                active_verifier = Auth0IdentityVerifier(external_store, active_store)
+            try:
+                external_store = PostgresExternalIdentityStore(dsn=database_url)
+                app.state.external_identity_store = external_store
+                if active_verifier is None and is_auth0_configured():
+                    active_verifier = Auth0IdentityVerifier(external_store, active_store)
+            except Exception as exc:
+                if is_prod:
+                    raise
+                print(f"[startup] External identity store skipped in dev mode ({exc}).")
         app.state.identity_verifier = active_verifier
         yield
         if external_store is not None and hasattr(external_store, "close"):
@@ -175,6 +187,7 @@ def create_app(
     app.include_router(mutation_router)
     app.include_router(agent_live_router)
     app.include_router(sales_router)
+    app.include_router(plant_head_router)
 
     @app.get("/api/health/database")
     async def database_health():

@@ -28,6 +28,14 @@ def _parse(raw: Any) -> Any:
 
 
 def _record_processed(message_id: str, sender: str, subject: str, received_at: Any, classification: str) -> None:
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data.factory import get_order_store
+
+        get_order_store().record_email(message_id, sender, subject, str(received_at or "") or None, classification)
+        return
+
     from src.platform.db import execute
 
     execute(

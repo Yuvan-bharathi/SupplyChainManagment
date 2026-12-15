@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -16,34 +16,57 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
+import { fetchPlantHeadDashboard } from './plantHeadService';
 
 export const PlantHeadDashboardView: React.FC = () => {
   const { navigate } = useRouter();
   const [plant, setPlant] = useState<'ALL' | 'P01' | 'P02'>('ALL');
   const [range, setRange] = useState<'today' | 'week' | 'month'>('week');
-  const [lastUpdated, setLastUpdated] = useState('18:48:00');
+  const [lastUpdated, setLastUpdated] = useState(new Date().toTimeString().slice(0, 8));
   const [refreshing, setRefreshing] = useState(false);
+  const [liveKpis, setLiveKpis] = useState<{
+    totalActiveOrders: number;
+    pendingApprovals: number;
+    criticalApprovals: number;
+    ordersAtRisk: number;
+    confirmedOrders: number;
+    onHoldOrders: number;
+    materialShortages: number;
+  } | null>(null);
+
+  const loadDashboard = async (selectedPlant: 'ALL' | 'P01' | 'P02') => {
+    setRefreshing(true);
+    try {
+      const res = await fetchPlantHeadDashboard(selectedPlant);
+      setLiveKpis(res.kpis);
+      setLastUpdated(new Date().toTimeString().slice(0, 8));
+    } catch {
+      // Keep fallback computed KPIs if backend is unavailable
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadDashboard(plant);
+  }, [plant]);
 
   const scale = plant === 'ALL' ? 1 : plant === 'P01' ? 0.62 : 0.38;
   const rangeFactor = range === 'today' ? 0.25 : range === 'week' ? 1 : 3.6;
 
   const handleRefresh = () => {
-    setRefreshing(true);
-    setTimeout(() => {
-      setLastUpdated(new Date().toTimeString().slice(0, 8));
-      setRefreshing(false);
-    }, 300);
+    void loadDashboard(plant);
   };
 
   const kpis = [
-    { label: 'Total Active Orders', value: String(Math.round(117 * scale * (range === 'today' ? 0.4 : 1))), sub: '+6.2% vs prev', icon: PackageCheck, route: '/app/plant-head/orders' },
-    { label: 'Pending Approvals', value: String(Math.max(1, Math.round(5 * scale))), sub: '2 critical priority', icon: Clock, route: '/app/plant-head/approvals' },
-    { label: 'Orders at Risk', value: String(Math.max(1, Math.round(14 * scale))), sub: '2 critical risk', icon: AlertTriangle, route: '/app/plant-head/risks' },
+    { label: 'Total Active Orders', value: String(liveKpis ? liveKpis.totalActiveOrders : Math.round(117 * scale * (range === 'today' ? 0.4 : 1))), sub: liveKpis ? `${liveKpis.confirmedOrders} confirmed • ${liveKpis.onHoldOrders} on hold` : '+6.2% vs prev', icon: PackageCheck, route: '/app/plant-head/orders' },
+    { label: 'Pending Approvals', value: String(liveKpis ? liveKpis.pendingApprovals : Math.max(1, Math.round(5 * scale))), sub: liveKpis ? `${liveKpis.criticalApprovals} critical priority` : '2 critical priority', icon: Clock, route: '/app/plant-head/approvals' },
+    { label: 'Orders at Risk', value: String(liveKpis ? liveKpis.ordersAtRisk : Math.max(1, Math.round(14 * scale))), sub: 'Live risk assessment', icon: AlertTriangle, route: '/app/plant-head/risks' },
     { label: 'On-Time Delivery', value: plant === 'P02' ? '93.8%' : '96.4%', sub: '398 / 413 delivered', icon: CheckCircle2, route: '/app/plant-head/orders' },
     { label: 'Production Achievement', value: plant === 'P02' ? '89.5%' : '92.8%', sub: '11,600 / 12,500 units', icon: Activity, route: '/app/plant-head/operations' },
     { label: 'Capacity Utilization', value: plant === 'P02' ? '80%' : '74%', sub: '1 overloaded WC', icon: Gauge, route: '/app/plant-head/capacity' },
-    { label: 'Material Shortages', value: String(Math.max(1, Math.round(3 * scale))), sub: '2 arrivals due 18 Dec', icon: Layers, route: '/app/plant-head/supply-chain' },
-    { label: 'Overdue Orders', value: String(Math.max(1, Math.round(2 * scale))), sub: 'Immediate action', icon: TimerOff, route: '/app/plant-head/orders' },
+    { label: 'Material Shortages', value: String(liveKpis ? liveKpis.materialShortages : Math.max(1, Math.round(3 * scale))), sub: 'From inventory & feasibility', icon: Layers, route: '/app/plant-head/supply-chain' },
+    { label: 'Overdue Orders', value: String(liveKpis ? liveKpis.onHoldOrders : Math.max(1, Math.round(2 * scale))), sub: 'On hold / action needed', icon: TimerOff, route: '/app/plant-head/orders' },
   ];
 
   const trendPoints = [
@@ -80,7 +103,7 @@ export const PlantHeadDashboardView: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <Factory className="w-5 h-5 text-purple-600" />
             <h1 className="text-xl font-bold text-[var(--text-primary)]">Executive Dashboard</h1>
-            <Badge variant="neutral">Sample Data</Badge>
+            <Badge variant={liveKpis ? 'green' : 'neutral'}>{liveKpis ? 'Live Data' : 'Sample Data'}</Badge>
           </div>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
             Real-time overview of plant operations, customer commitments, production, and supply chain performance.

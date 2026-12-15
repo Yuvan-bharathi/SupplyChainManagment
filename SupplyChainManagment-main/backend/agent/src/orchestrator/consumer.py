@@ -23,6 +23,8 @@ from psycopg.rows import dict_row
 
 from src.agent.allocation_agent import run_allocation_for_conflict
 from src.config import get_settings
+from src.data.backend import is_hybrid
+from src.data.factory import get_outbox, get_worker_state_repo
 from src.db.resilience import KEEPALIVE_KWARGS, run_with_operror_retry
 from src.engine.conflict_detector import STARTED_OR_CLOSED_STATUSES, detect_conflicts
 from src.engine.inventory_engine import (
@@ -55,7 +57,10 @@ def request_shutdown(signum: int | None = None, _frame: Any = None) -> None:
 
 
 def _db_url() -> str:
-    return get_settings().effective_inventory_db_url
+    from src.data.m360_guard import assert_not_protected
+
+    s = get_settings()
+    return assert_not_protected(s.effective_inventory_db_url, "the consumer's LISTEN connection", s.manufacturing_database_url)
 
 
 def _is_non_retryable_domo_auth_error(exc: BaseException) -> bool:
@@ -63,7 +68,7 @@ def _is_non_retryable_domo_auth_error(exc: BaseException) -> bool:
     return any(tok in msg for tok in ("http 401", "http 403", "token invalid", "401 unauthorized", "403 forbidden"))
 
 
-def resolve_lock_plant(cur: psycopg.Cursor[Any], event: dict[str, Any]) -> str:
+def resolve_lock_plant(cur: Any, event: dict[str, Any]) -> str:  # cur is None in hybrid mode
     """Resolve plant_id via centralized resolver before acquiring per-plant advisory lock."""
     oid = str(event.get("order_id") or "")
     src = (event.get("source") or "intake").strip().lower()
@@ -76,7 +81,7 @@ def resolve_lock_plant(cur: psycopg.Cursor[Any], event: dict[str, Any]) -> str:
     return plant_id
 
 
-def extract_affected_materials(cur: psycopg.Cursor[Any], result_dict: dict[str, Any]) -> list[str]:
+def extract_affected_materials(cur: Any, result_dict: dict[str, Any]) -> list[str]:  # cur is None in hybrid mode
     """Return sorted distinct material_ids reserved or shorted by this inventory check."""
     mats: set[str] = set()
     prod_ids: set[str] = set()
@@ -89,7 +94,11 @@ def extract_affected_materials(cur: psycopg.Cursor[Any], result_dict: dict[str, 
         for sf in (it.get("lot_b") or {}).get("shortfalls", []):
             if sf.get("material_id"):
                 mats.add(str(sf["material_id"]))
-    if prod_ids and not mats and result_dict.get("overall_route") != "stock_available":
+    if prod_ids and not mats and result_dict.get("overall_route") != "stock_available" and is_hybrid():
+        from src.data import allocation_hybrid
+
+        mats.update(b["material_id"] for b in allocation_hybrid.active_bom_rows(None, product_ids=sorted(prod_ids)))
+    elif prod_ids and not mats and result_dict.get("overall_route") != "stock_available":
         cur.execute(
             """
             SELECT DISTINCT bi.material_id
@@ -105,7 +114,7 @@ def extract_affected_materials(cur: psycopg.Cursor[Any], result_dict: dict[str, 
 
 
 def materials_shared_with_other_orders(
-    cur: psycopg.Cursor[Any],
+    cur: Any,  # None in hybrid mode
     order_id: str,
     materials: Sequence[str],
     plant_id: str,
@@ -113,6 +122,10 @@ def materials_shared_with_other_orders(
     """Return True if any other active order holds or requires any of these materials at this plant."""
     if not materials:
         return False
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.materials_used_by_other_orders(order_id, list(materials), plant_id, INTAKE_ELIGIBLE_STATUSES)
     cur.execute(
         """
         SELECT 1
@@ -170,6 +183,23 @@ def materials_shared_with_other_orders(
     return cur.fetchone() is not None
 
 
+def _has_active_proposal(conflict_id: str) -> bool:
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return bool(allocation_hybrid.proposals_for_conflict(conflict_id, ("pending_approval", "needs_information")))
+    with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT proposal_id FROM scm.allocation_proposals
+            WHERE conflict_id = %s AND status IN ('pending_approval', 'needs_information')
+            LIMIT 1;
+            """,
+            (conflict_id,),
+        )
+        return cur.fetchone() is not None
+
+
 def _run_immediate_conflict_check(
     plant_id: str,
     materials: Sequence[str],
@@ -203,20 +233,79 @@ def _run_immediate_conflict_check(
         if cid in seen_cids:
             continue
         seen_cids.add(cid)
-        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """
-                SELECT proposal_id FROM scm.allocation_proposals
-                WHERE conflict_id = %s AND status IN ('pending_approval', 'needs_information')
-                LIMIT 1;
-                """,
-                (cid,),
-            )
-            has_active_prop = cur.fetchone() is not None
+        has_active_prop = _has_active_proposal(cid)
         if c.get("is_new") or not has_active_prop:
             run_allocation_for_conflict(cid, as_of_date=eval_date, no_llm=no_llm)
             processed_cids.append(cid)
     return processed_cids
+
+
+def _supersede_for_delay_legacy(plant_id: str, mat_id: str | None, etype: str) -> dict[str, list[str]]:
+    """Supersede stale pending proposals and open date proposals touching the material (Postgres)."""
+    superseded_by_cid: dict[str, list[str]] = {}
+    with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            UPDATE scm.allocation_proposals p
+            SET status = 'superseded'
+            FROM scm.allocation_conflicts c
+            WHERE p.conflict_id = c.conflict_id
+              AND c.plant_id = %s
+              AND p.status IN ('pending_approval', 'needs_information')
+              AND (%s::text IS NULL OR %s = ANY(c.material_ids))
+            RETURNING p.proposal_id, c.conflict_id;
+            """,
+            (plant_id, mat_id, mat_id),
+        )
+        for r in cur.fetchall():
+            superseded_by_cid.setdefault(str(r["conflict_id"]), []).append(str(r["proposal_id"]))
+        if superseded_by_cid:
+            cur.execute(
+                """
+                UPDATE scm.allocation_conflicts
+                SET status = 'open', updated_at = now()
+                WHERE conflict_id = ANY(%s) AND status = 'proposal_ready';
+                """,
+                (list(superseded_by_cid.keys()),),
+            )
+        cur.execute(
+            """
+            SELECT DISTINCT order_id FROM scm.order_date_proposals
+            WHERE status IN ('ready_for_review', 'provisional', 'needs_planner_attention')
+              AND (
+                  %s::text IS NULL
+                  OR lots::text LIKE ('%%' || %s || '%%')
+              );
+            """,
+            (mat_id, mat_id),
+        )
+        for dr in cur.fetchall():
+            supersede_date_proposals_for_order(cur, str(dr["order_id"]), reason=f"superseded_by_{etype}")
+    return superseded_by_cid
+
+
+def _expiry_rows_legacy(cid: str) -> tuple[Any, Any, list[str]]:
+    with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT status FROM scm.allocation_conflicts WHERE conflict_id = %s;", (cid,))
+        crow = cur.fetchone()
+        cur.execute(
+            """
+            SELECT proposal_id FROM scm.allocation_proposals
+            WHERE conflict_id = %s AND status IN ('pending_approval', 'needs_information')
+            LIMIT 1;
+            """,
+            (cid,),
+        )
+        active_p = cur.fetchone()
+        cur.execute(
+            """
+            SELECT proposal_id FROM scm.allocation_proposals
+            WHERE conflict_id = %s AND status IN ('expired', 'superseded');
+            """,
+            (cid,),
+        )
+        expired_pids = [str(r["proposal_id"]) for r in cur.fetchall()]
+    return crow, active_p, expired_pids
 
 
 def process_claimed_event(
@@ -238,14 +327,18 @@ def process_claimed_event(
                 with get_inv_connection() as sconn, sconn.transaction(), sconn.cursor() as scur:
                     supersede_date_proposals_for_order(scur, str(order_id), reason=f"superseded_by_{etype}")
 
-            run_with_operror_retry(_supersede, op_name=f"supersede:{order_id}")
+            if is_hybrid():
+                supersede_date_proposals_for_order(None, str(order_id), reason=f"superseded_by_{etype}")
+            else:
+                run_with_operror_retry(_supersede, op_name=f"supersede:{order_id}")
 
         # Resolve lock_plant in a short read-only block (do NOT hold an open tx/lock across stages or LLM calls)
         def _resolve() -> str:
             with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as lcur:
                 return resolve_lock_plant(lcur, event)
 
-        lock_plant = run_with_operror_retry(_resolve, op_name=f"resolve_plant:{order_id}")
+        lock_plant = resolve_lock_plant(None, event) if is_hybrid() else run_with_operror_retry(
+            _resolve, op_name=f"resolve_plant:{order_id}")
         orch_state = run_orchestration_for_event(
             event=event,
             no_llm=no_llm,
@@ -260,9 +353,13 @@ def process_claimed_event(
         # If not already paused on a ladder preemption proposal, check if shortfall/shared triggers v3 multi-order conflict
         conflict_ids: list[str] = []
         if not pending_props and overall_route in ("partial_material", "no_material", "mixed"):
-            with get_inv_connection() as cur_conn, cur_conn.cursor(row_factory=dict_row) as ccur:
-                affected_mats = extract_affected_materials(ccur, res_dict)
-                shared = materials_shared_with_other_orders(ccur, str(order_id), affected_mats, plant_resolved)
+            if is_hybrid():
+                affected_mats = extract_affected_materials(None, res_dict)
+                shared = materials_shared_with_other_orders(None, str(order_id), affected_mats, plant_resolved)
+            else:
+                with get_inv_connection() as cur_conn, cur_conn.cursor(row_factory=dict_row) as ccur:
+                    affected_mats = extract_affected_materials(ccur, res_dict)
+                    shared = materials_shared_with_other_orders(ccur, str(order_id), affected_mats, plant_resolved)
             if affected_mats and shared:
                 conflict_ids = _run_immediate_conflict_check(
                     plant_id=plant_resolved,
@@ -313,44 +410,14 @@ def process_claimed_event(
 
         # Supersede stale pending_approval proposals overlapping impacted (plant, material) AND open date proposals
         superseded_by_cid: dict[str, list[str]] = {}
-        with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """
-                UPDATE scm.allocation_proposals p
-                SET status = 'superseded'
-                FROM scm.allocation_conflicts c
-                WHERE p.conflict_id = c.conflict_id
-                  AND c.plant_id = %s
-                  AND p.status IN ('pending_approval', 'needs_information')
-                  AND (%s::text IS NULL OR %s = ANY(c.material_ids))
-                RETURNING p.proposal_id, c.conflict_id;
-                """,
-                (plant_id, mat_id, mat_id),
-            )
-            for r in cur.fetchall():
-                superseded_by_cid.setdefault(str(r["conflict_id"]), []).append(str(r["proposal_id"]))
-            if superseded_by_cid:
-                cur.execute(
-                    """
-                    UPDATE scm.allocation_conflicts
-                    SET status = 'open', updated_at = now()
-                    WHERE conflict_id = ANY(%s) AND status = 'proposal_ready';
-                    """,
-                    (list(superseded_by_cid.keys()),),
-                )
-            cur.execute(
-                """
-                SELECT DISTINCT order_id FROM scm.order_date_proposals
-                WHERE status IN ('ready_for_review', 'provisional', 'needs_planner_attention')
-                  AND (
-                      %s::text IS NULL
-                      OR lots::text LIKE ('%%' || %s || '%%')
-                  );
-                """,
-                (mat_id, mat_id),
-            )
-            for dr in cur.fetchall():
-                supersede_date_proposals_for_order(cur, str(dr["order_id"]), reason=f"superseded_by_{etype}")
+        if is_hybrid():
+            from src.data import allocation_hybrid
+
+            superseded_by_cid = allocation_hybrid.supersede_for_plant_material(plant_id, mat_id)
+            for dp_order in allocation_hybrid.date_proposal_orders_with_material(mat_id):
+                supersede_date_proposals_for_order(None, dp_order, reason=f"superseded_by_{etype}")
+        else:
+            superseded_by_cid = _supersede_for_delay_legacy(plant_id, mat_id, etype)
 
         confs = detect_conflicts(
             plant_id=plant_id,
@@ -396,26 +463,16 @@ def process_claimed_event(
             payload = json.loads(payload)
         hint_pid = str(payload.get("proposal_id") or "").strip()
 
-        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute("SELECT status FROM scm.allocation_conflicts WHERE conflict_id = %s;", (cid,))
-            crow = cur.fetchone()
-            cur.execute(
-                """
-                SELECT proposal_id FROM scm.allocation_proposals
-                WHERE conflict_id = %s AND status IN ('pending_approval', 'needs_information')
-                LIMIT 1;
-                """,
-                (cid,),
-            )
-            active_p = cur.fetchone()
-            cur.execute(
-                """
-                SELECT proposal_id FROM scm.allocation_proposals
-                WHERE conflict_id = %s AND status IN ('expired', 'superseded');
-                """,
-                (cid,),
-            )
-            expired_pids = [str(r["proposal_id"]) for r in cur.fetchall()]
+        if is_hybrid():
+            from src.data import allocation_hybrid
+
+            h_conf = allocation_hybrid.conflicts().get(cid)
+            crow = {"status": h_conf["status"]} if h_conf else None
+            h_act = allocation_hybrid.proposals_for_conflict(cid, ("pending_approval", "needs_information"))
+            active_p = {"proposal_id": h_act[0]["proposal_id"]} if h_act else None
+            expired_pids = [p["proposal_id"] for p in allocation_hybrid.proposals_for_conflict(cid, ("expired", "superseded"))]
+        else:
+            crow, active_p, expired_pids = _expiry_rows_legacy(cid)
         if hint_pid and hint_pid not in expired_pids:
             expired_pids.append(hint_pid)
 
@@ -459,6 +516,11 @@ def reclaim_expired_claims() -> dict[str, int]:
     re-run of a very slow event is safe.
     """
     max_attempts = int(get_settings().orch_max_attempts)
+    if is_hybrid():
+        out = get_outbox().reclaim_expired(max_attempts)
+        if out["requeued"] or out["failed"]:
+            logger.warning(f"Reclaimed outbox event(s) with an expired claim: {out}")
+        return out
     with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """
@@ -537,6 +599,9 @@ def claim_due_order_created_batch(cur: psycopg.Cursor[Any], limit: int = 20) -> 
 
 def mark_event_done(event_id: int) -> None:
     """Mark claimed event completed."""
+    if is_hybrid():
+        get_outbox().mark_done(event_id)
+        return
     with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """
@@ -555,6 +620,15 @@ def handle_event_failure(event: dict[str, Any], exc: BaseException, max_attempts
     err_txt = str(exc)[:1000]
 
     non_retryable = isinstance(exc, OrderNotEligibleError) or _is_non_retryable_domo_auth_error(exc)
+    if is_hybrid():
+        outcome = get_outbox().fail(event, err_txt, max_attempts, non_retryable=bool(non_retryable))
+        if outcome == "failed":
+            logger.error(
+                f"Event {event_id} ({event.get('event_type')}) permanently failed after {attempts} attempt(s): {err_txt}"
+            )
+        else:
+            logger.warning(f"Event {event_id} errored ({err_txt}); retry scheduled (attempt {attempts}/{max_attempts}).")
+        return outcome
     if non_retryable or attempts >= max_attempts:
         with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -593,6 +667,8 @@ def return_claimed_unstarted_to_pending(event_ids: Sequence[int]) -> int:
     """On graceful shutdown, revert any claimed-but-unstarted processing events back to pending."""
     if not event_ids:
         return 0
+    if is_hybrid():
+        return get_outbox().return_unstarted([int(e) for e in event_ids])
     with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute(
             """
@@ -610,6 +686,18 @@ def return_claimed_unstarted_to_pending(event_ids: Sequence[int]) -> int:
 
 def write_consumer_heartbeat(extra_details: dict[str, Any] | None = None) -> None:
     """Upsert orchestrator + dispatcher heartbeats and warn if oldest pending event > 5m."""
+    if is_hybrid():
+        stats_h = get_outbox().pending_stats()
+        oldest_h = float(stats_h["oldest_age_s"] or 0.0)
+        if stats_h["pending_cnt"] > 0 and oldest_h > 300.0:
+            logger.warning(f"Oldest pending outbox event age {oldest_h:.1f}s exceeds 5 minutes (pending={stats_h['pending_cnt']}).")
+        details_h = {"pid": os.getpid(), "pending_cnt": int(stats_h["pending_cnt"]), **(extra_details or {})}
+        st_h = str(details_h.get("status") or "running")
+        for svc_name in ("orchestrator", "dispatcher"):
+            get_worker_state_repo().record_heartbeat(svc_name, st_h, details_h)
+        notify_pg_progress(None, emit_progress(event="worker_heartbeat", stage="consumer", status=st_h,
+                                               meta={"pending_cnt": int(stats_h["pending_cnt"]), **details_h}))
+        return
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -628,18 +716,7 @@ def write_consumer_heartbeat(extra_details: dict[str, Any] | None = None) -> Non
         details = {"pid": os.getpid(), "pending_cnt": int(stats["pending_cnt"] or 0), **(extra_details or {})}
         st_val = str(details.get("status") or "running")
         for svc_name in ("orchestrator", "dispatcher"):
-            cur.execute(
-                """
-                INSERT INTO scm.service_heartbeats (service_name, status, last_heartbeat_at, details, updated_at)
-                VALUES (%s, %s, now(), %s::jsonb, now())
-                ON CONFLICT (service_name) DO UPDATE
-                SET status = EXCLUDED.status,
-                    last_heartbeat_at = now(),
-                    details = EXCLUDED.details,
-                    updated_at = now();
-                """,
-                (svc_name, st_val, json.dumps(details)),
-            )
+            get_worker_state_repo().record_heartbeat(svc_name, st_val, details, cur=cur)
         hb_ev = emit_progress(
             event="worker_heartbeat",
             stage="consumer",
@@ -666,8 +743,12 @@ def drain_once(
 
     # Micro-batch pass for multiple simultaneously pending order_created events when unrestricted
     if enable_micro_batch and (max_events is None or max_events > 1):
-        with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            batch_evs = claim_due_order_created_batch(cur, limit=min(20, max_events) if max_events else 20)
+        batch_limit = min(20, max_events) if max_events else 20
+        if is_hybrid():
+            batch_evs = get_outbox().claim_batch("order_created", batch_limit, _claim_lease_seconds())
+        else:
+            with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                batch_evs = claim_due_order_created_batch(cur, limit=batch_limit)
         if batch_evs:
             from src.orchestrator.batching import process_order_created_batch
 
@@ -689,8 +770,11 @@ def drain_once(
         if max_events is not None and len(outcomes) >= max_events:
             break
         next_ev: dict[str, Any] | None = None
-        with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-            next_ev = claim_next_event(cur)
+        if is_hybrid():
+            next_ev = get_outbox().claim_next(_claim_lease_seconds())
+        else:
+            with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+                next_ev = claim_next_event(cur)
         if not next_ev:
             break
         try:
@@ -747,6 +831,60 @@ def _maybe_collect_batch_window(
                 break
 
 
+def _maybe_collect_batch_window_hybrid(stop_check: Any, batch_window_s: float) -> None:
+    """Wait briefly while exactly one fresh order_created event is queued, so same-plant orders can batch together."""
+    if batch_window_s <= 0:
+        return
+    box = get_outbox()
+    due = box.due_count("order_created")
+    if due == 0 or due >= 2:
+        return
+    remaining = max(0.0, batch_window_s - float(box.pending_stats()["oldest_age_s"] or 0.0))
+    deadline = time.monotonic() + min(remaining, batch_window_s)
+    while time.monotonic() < deadline and not stop_check():
+        time.sleep(0.2)
+        if box.due_count("order_created") >= 2:
+            break
+
+
+def _run_loop_hybrid(
+    no_llm: bool, stop_event: threading.Event | None, should_stop: Any, poll_s: float, batch_win: float
+) -> None:
+    """Redis flavour of the consumer loop: wake on outbox pub/sub messages, poll as a fallback."""
+    from src.data.redis_client import get_redis, key
+    from src.data.redis_outbox import WAKE_CHANNEL
+
+    processed_total = 0
+    last_hb = 0.0
+    last_poll = 0.0
+    while not should_stop():
+        try:
+            pubsub = get_redis().pubsub(ignore_subscribe_messages=True)
+            pubsub.subscribe(key("outbox", WAKE_CHANNEL))
+            try:
+                while not should_stop():
+                    now_m = time.monotonic()
+                    if now_m - last_hb >= 10.0:
+                        write_consumer_heartbeat({"processed_total": processed_total})
+                        last_hb = now_m
+                    woke = pubsub.get_message(timeout=1.0) is not None
+                    if woke or now_m - last_poll >= poll_s or last_poll == 0.0:
+                        _maybe_collect_batch_window_hybrid(should_stop, batch_win)
+                        if not should_stop():
+                            outcomes = drain_once(no_llm=no_llm, stop_event=stop_event)
+                            processed_total += sum(1 for o in outcomes if o.get("status") == "done")
+                        last_poll = time.monotonic()
+            finally:
+                pubsub.close()
+        except Exception as exc:  # noqa: BLE001  # a Redis hiccup must not kill the consumer
+            if should_stop():
+                break
+            logger.warning(f"Redis connection interrupted ({exc}); reconnecting in 2s...")
+            time.sleep(2.0)
+    write_consumer_heartbeat({"status": "stopped", "processed_total": processed_total})
+    logger.info("Order Orchestrator Consumer stopped cleanly.")
+
+
 def run_orchestrator_loop(
     no_llm: bool = False,
     once: bool = False,
@@ -776,6 +914,10 @@ def run_orchestrator_loop(
     if once:
         write_consumer_heartbeat({"mode": "once"})
         drain_once(no_llm=no_llm, stop_event=stop_event)
+        return
+
+    if is_hybrid():
+        _run_loop_hybrid(no_llm, stop_event, _should_stop, poll_s, batch_win)
         return
 
     while not _should_stop():

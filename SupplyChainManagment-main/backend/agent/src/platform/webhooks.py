@@ -23,6 +23,7 @@ import httpx
 from psycopg.rows import dict_row
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 from src.platform.db import connection, to_jsonable
 from src.platform.events import matches
@@ -52,6 +53,10 @@ def backoff_seconds(attempt: int) -> int:
 
 def enqueue_new_deliveries(batch: int = 500) -> int:
     """Advance each active subscription's cursor and create pending delivery rows for matching events."""
+    if is_hybrid():
+        from src.data import webhooks_hybrid
+
+        return webhooks_hybrid.enqueue_new_deliveries(batch)
     created = 0
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
@@ -84,6 +89,10 @@ def enqueue_new_deliveries(batch: int = 500) -> int:
 
 
 def _claim_due(limit: int) -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import webhooks_hybrid
+
+        return webhooks_hybrid.claim_due(limit)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -110,6 +119,12 @@ def _claim_due(limit: int) -> list[dict[str, Any]]:
 
 def _record_result(delivery_id: int, attempts: int, ok: bool, status_code: int | None, error: str | None) -> None:
     s = get_settings()
+    if is_hybrid():
+        from src.data import webhooks_hybrid
+
+        webhooks_hybrid.record_result(delivery_id, attempts, ok, status_code, error, s.webhook_max_attempts,
+                                      backoff_seconds(attempts))
+        return
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
         if ok:
             cur.execute(

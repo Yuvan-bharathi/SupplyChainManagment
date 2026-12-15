@@ -139,7 +139,10 @@ class PersistenceStore:
         self._configure_database()
 
     def _configure_database(self) -> None:
-        self.db.execute("PRAGMA journal_mode = WAL;")
+        try:
+            self.db.execute("PRAGMA journal_mode = WAL;")
+        except sqlite3.OperationalError:
+            self.db.execute("PRAGMA journal_mode = DELETE;")
         self.db.execute("PRAGMA synchronous = NORMAL;")
         self.db.execute("PRAGMA foreign_keys = ON;")
         self.db.execute("PRAGMA busy_timeout = 5000;")

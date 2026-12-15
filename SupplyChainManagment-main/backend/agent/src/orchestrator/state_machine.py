@@ -22,6 +22,8 @@ from psycopg.rows import dict_row
 
 from src.agents.transport.agent import _load_order_destination_fallback
 from src.config import get_settings
+from src.data.backend import is_hybrid
+from src.data.factory import get_agent_call_repo, get_run_store
 from src.db.resilience import run_with_operror_retry
 from src.engine.calendar_utils import (
     DEFAULT_DATE_PARAMETERS,
@@ -166,6 +168,18 @@ def _build_plain_summary(state: OrchestrationState, no_llm: bool = True) -> str:
 
 
 def _upsert_orchestration_run(state: OrchestrationState) -> None:
+    if is_hybrid():  # Redis run store (also upserts the lots and emits the order.<state> domain event)
+        get_run_store().upsert(dict(state))
+        notify_pg_progress(
+            None,
+            emit_progress(
+                event="run_state", order_id=str(state["order_id"]), run_id=str(state["run_id"]),
+                stage=str(state.get("failed_stage") or state["state"]), status=str(state["state"]),
+                message=state.get("summary"), meta={"plant_id": state.get("plant_id")},
+            ),
+        )
+        return
+
     def _op() -> None:
         with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -287,6 +301,35 @@ def _record_agent_call(
     usage_d = usage.as_dict() if usage is not None else {}
     _settings = get_settings()
 
+    if is_hybrid():  # Redis agent-call log + Redis pub/sub bell; no Postgres connection
+        get_agent_call_repo().record_call(
+            run_id=run_id,
+            agent=agent,
+            request=request_payload,
+            response=response_payload,
+            status=status_val,
+            duration_ms=duration_ms,
+            error=error,
+            lot_id=lot_id,
+            usage=usage_d,
+            policy_version=_settings.prompt_policy_version,
+        )
+        _oid = str(request_payload.get("order_id") or "") if isinstance(request_payload, dict) else None
+        notify_pg_progress(
+            None,
+            emit_progress(
+                event="stage_failed" if status_val in ("error", "failed") else "stage_completed",
+                order_id=_oid or None,
+                run_id=run_id,
+                lot_id=lot_id,
+                stage=agent,
+                status=status_val,
+                duration_ms=duration_ms,
+                message=error,
+            ),
+        )
+        return
+
     def _op() -> None:
         with get_inv_connection() as conn, conn.transaction(), conn.cursor() as cur:
             cur.execute(
@@ -345,15 +388,20 @@ def _node_received(state: OrchestrationState) -> OrchestrationState:
     nxt = dict(state)
     nxt["state"] = "received"
     if not nxt.get("plant_id") or not nxt.get("plant_source"):
-        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        if is_hybrid():
             pid, psrc = resolve_plant(
-                cur,
-                order_id=str(nxt["order_id"]),
-                source=str(nxt.get("source") or "intake"),
-                request_plant_id=nxt.get("request_plant_id"),
-            )
-            nxt["plant_id"] = pid
-            nxt["plant_source"] = psrc
+                None, order_id=str(nxt["order_id"]), source=str(nxt.get("source") or "intake"),
+                request_plant_id=nxt.get("request_plant_id"))
+        else:
+            with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+                pid, psrc = resolve_plant(
+                    cur,
+                    order_id=str(nxt["order_id"]),
+                    source=str(nxt.get("source") or "intake"),
+                    request_plant_id=nxt.get("request_plant_id"),
+                )
+        nxt["plant_id"] = pid
+        nxt["plant_source"] = psrc
     _upsert_orchestration_run(nxt)  # type: ignore[arg-type]
     return nxt  # type: ignore[return-value]
 
@@ -443,30 +491,56 @@ def _node_needs_planner_attention(state: OrchestrationState) -> OrchestrationSta
     return nxt
 
 
-def _load_prior_lot_calls(run_id: str) -> dict[tuple[str, str, str], dict[str, Any]]:
-    prior: dict[tuple[str, str, str], dict[str, Any]] = {}
-    with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
+def _lookup_run_source(run_id: str, order_id: str) -> str:
+    """Where this run's order came from: the first inventory call's request source, else intake vs dataset."""
+    if is_hybrid():
+        # Known deviation: with no Neon dataset orders every order enters via Intake, so "intake" is the default.
+        return get_agent_call_repo().first_inventory_source(run_id) or "intake"
+    with get_inv_connection() as sconn, sconn.cursor(row_factory=dict_row) as scur:
+        scur.execute(
             """
-            SELECT lot_id, agent, request, response
+            SELECT request->>'source' AS req_source
             FROM scm.agent_calls
-            WHERE run_id = %s AND lot_id IS NOT NULL AND status <> 'error'
-            ORDER BY call_id ASC;
+            WHERE run_id = %s AND agent = 'inventory'
+            ORDER BY call_id ASC LIMIT 1;
             """,
             (run_id,),
         )
-        for row in cur.fetchall():
-            lid = str(row["lot_id"] or "")
-            ag = str(row["agent"] or "")
-            req = row.get("request") or {}
-            if isinstance(req, str):
-                req = json.loads(req)
-            resp = row.get("response") or {}
-            if isinstance(resp, str):
-                resp = json.loads(resp)
-            mode_tag = str(req.get("mode") or "") if isinstance(req, dict) and ag == "transport" else ""
-            if lid and ag:
-                prior[(lid, ag, mode_tag)] = resp if isinstance(resp, dict) else {}
+        ac_row = scur.fetchone()
+        if ac_row and ac_row.get("req_source"):
+            return str(ac_row["req_source"])
+        scur.execute("SELECT 1 FROM public.customer_orders WHERE order_id = %s LIMIT 1;", (order_id,))
+        return "intake" if scur.fetchone() else "dataset"
+
+
+def _load_prior_lot_calls(run_id: str) -> dict[tuple[str, str, str], dict[str, Any]]:
+    prior: dict[tuple[str, str, str], dict[str, Any]] = {}
+    if is_hybrid():
+        rows: list[dict[str, Any]] = get_agent_call_repo().prior_lot_calls(run_id)
+    else:
+        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT lot_id, agent, request, response
+                FROM scm.agent_calls
+                WHERE run_id = %s AND lot_id IS NOT NULL AND status <> 'error'
+                ORDER BY call_id ASC;
+                """,
+                (run_id,),
+            )
+            rows = list(cur.fetchall())
+    for row in rows:
+        lid = str(row["lot_id"] or "")
+        ag = str(row["agent"] or "")
+        req = row.get("request") or {}
+        if isinstance(req, str):
+            req = json.loads(req)
+        resp = row.get("response") or {}
+        if isinstance(resp, str):
+            resp = json.loads(resp)
+        mode_tag = str(req.get("mode") or "") if isinstance(req, dict) and ag == "transport" else ""
+        if lid and ag:
+            prior[(lid, ag, mode_tag)] = resp if isinstance(resp, dict) else {}
     return prior
 
 
@@ -479,6 +553,13 @@ def _load_chain_context(order_id: str, plant_id: str, items: list[dict[str, Any]
     }
     dest = ""
     try:
+        if is_hybrid():
+            from src.agents.transport.agent import _destination_from_order_redis
+
+            params = load_date_parameters(None)
+            req_dates.update(load_item_requested_dates(None, order_id, items))
+            dest = _destination_from_order_redis(order_id)
+            return params, req_dates, dest
         with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             params = load_date_parameters(cur)
             db_req = load_item_requested_dates(cur, order_id, items)
@@ -904,16 +985,19 @@ def run_orchestration_for_event(
     source = (event.get("source") or "intake").strip().lower()
     etype = str(event["event_type"])
 
-    with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """
-            SELECT * FROM scm.order_orchestration_runs
-            WHERE order_id = %s AND event_id = %s
-            ORDER BY updated_at DESC LIMIT 1;
-            """,
-            (order_id, event.get("event_id")),
-        )
-        existing = cur.fetchone()
+    if is_hybrid():
+        existing = get_run_store().for_order_event(order_id, event.get("event_id"))
+    else:
+        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT * FROM scm.order_orchestration_runs
+                WHERE order_id = %s AND event_id = %s
+                ORDER BY updated_at DESC LIMIT 1;
+                """,
+                (order_id, event.get("event_id")),
+            )
+            existing = cur.fetchone()
     if existing and existing["state"] in ("awaiting_planner_approval", "pending_other_agents"):
         if extra_proposal_ids:
             merged = sorted(set(existing.get("pending_proposal_ids") or []) | set(extra_proposal_ids))
@@ -1073,6 +1157,25 @@ def _update_result_after_approval(
     return updated
 
 
+def _still_pending(proposal_ids: list[str]) -> list[str]:
+    """Which of ``proposal_ids`` are still waiting for a planner decision."""
+    if not proposal_ids:
+        return []
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.pending_proposal_ids([str(p) for p in proposal_ids])
+    with get_inv_connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT proposal_id FROM scm.allocation_proposals
+            WHERE proposal_id = ANY(%s) AND status = 'pending_approval';
+            """,
+            (list(proposal_ids),),
+        )
+        return [str(r[0]) for r in cur.fetchall()]
+
+
 def sync_paused_runs_after_expiry(
     expired_proposal_ids: list[str],
     replacement_proposal_id: str | None = None,
@@ -1085,17 +1188,20 @@ def sync_paused_runs_after_expiry(
     if not exp_set:
         return []
 
-    with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """
-            SELECT * FROM scm.order_orchestration_runs
-            WHERE state = 'awaiting_planner_approval'
-              AND pending_proposal_ids ?| %s
-            ORDER BY updated_at ASC;
-            """,
-            (sorted(exp_set),),
-        )
-        runs = cur.fetchall()
+    if is_hybrid():
+        runs = get_run_store().awaiting(proposal_ids=sorted(exp_set))
+    else:
+        with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                """
+                SELECT * FROM scm.order_orchestration_runs
+                WHERE state = 'awaiting_planner_approval'
+                  AND pending_proposal_ids ?| %s
+                ORDER BY updated_at ASC;
+                """,
+                (sorted(exp_set),),
+            )
+            runs = cur.fetchall()
 
     results: list[dict[str, Any]] = []
     for run in runs:
@@ -1105,17 +1211,7 @@ def sync_paused_runs_after_expiry(
         if replacement_proposal_id and replacement_proposal_id not in rem_props:
             rem_props.append(replacement_proposal_id)
 
-        still_open: list[str] = []
-        if rem_props:
-            with get_inv_connection() as conn, conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT proposal_id FROM scm.allocation_proposals
-                    WHERE proposal_id = ANY(%s) AND status = 'pending_approval';
-                    """,
-                    (rem_props,),
-                )
-                still_open = [str(r[0]) for r in cur.fetchall()]
+        still_open: list[str] = _still_pending(rem_props)
 
         inv_prev = dict(run.get("inventory_result") or {})
         updated_lots = []
@@ -1166,22 +1262,7 @@ def sync_paused_runs_after_expiry(
             results.append(dict(_node_awaiting_approval(st)))
         else:
             # No active reallocation conflict remains: recheck and resume cleanly
-            with get_inv_connection() as sconn, sconn.cursor(row_factory=dict_row) as scur:
-                scur.execute(
-                    """
-                    SELECT request->>'source' AS req_source
-                    FROM scm.agent_calls
-                    WHERE run_id = %s AND agent = 'inventory'
-                    ORDER BY call_id ASC LIMIT 1;
-                    """,
-                    (run_id,),
-                )
-                ac_row = scur.fetchone()
-                if ac_row and ac_row.get("req_source"):
-                    src = str(ac_row["req_source"])
-                else:
-                    scur.execute("SELECT 1 FROM public.customer_orders WHERE order_id = %s LIMIT 1;", (oid,))
-                    src = "intake" if scur.fetchone() else "dataset"
+            src = _lookup_run_source(run_id, oid)
 
             recheck_state: OrchestrationState = {
                 "run_id": run_id,
@@ -1202,20 +1283,7 @@ def sync_paused_runs_after_expiry(
     return results
 
 
-def resume_orchestration_for_decision(
-    decision_event_type: str,
-    proposal_id: str,
-    payload: dict[str, Any] | None = None,
-    fallback_order_id: str | None = None,
-    no_llm: bool = False,
-    as_of: str | None = None,
-) -> list[dict[str, Any]]:
-    """Resume any orchestration run(s) waiting on `proposal_id` after planner approval or rejection."""
-    pl = payload or {}
-    candidate_oids: list[str] = [str(o) for o in (pl.get("order_ids") or []) if o]
-    if fallback_order_id and fallback_order_id not in candidate_oids:
-        candidate_oids.append(fallback_order_id)
-
+def _decision_runs_legacy(proposal_id: str, candidate_oids: list[str]) -> tuple[list[dict[str, Any]], Any]:
     with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -1230,7 +1298,6 @@ def resume_orchestration_for_decision(
             (proposal_id, candidate_oids, candidate_oids),
         )
         runs = cur.fetchall()
-
         # Also inspect proposal metadata for step info (L2 vs L4 vs batch conflict)
         cur.execute(
             """
@@ -1242,7 +1309,110 @@ def resume_orchestration_for_decision(
             (proposal_id,),
         )
         pmeta = cur.fetchone()
+    return runs, pmeta
 
+
+def _release_soft_legacy(oid: str) -> None:
+    """Release the order's soft FG/RM reservations before a recheck (stock rows locked first, deterministic order)."""
+    with get_inv_connection() as rconn, rconn.transaction(), rconn.cursor(row_factory=dict_row) as rcur:
+        rcur.execute(
+            """
+            SELECT stock_id FROM scm.inventory_stock
+            WHERE stock_id IN (
+                SELECT stock_id FROM scm.stock_reservations
+                WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
+            )
+            ORDER BY stock_id ASC
+            FOR UPDATE;
+            """,
+            (oid,),
+        )
+        _ = rcur.fetchall()
+        rcur.execute(
+            """
+            SELECT reservation_id, stock_id, quantity
+            FROM scm.stock_reservations
+            WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
+            ORDER BY reservation_id ASC
+            FOR UPDATE;
+            """,
+            (oid,),
+        )
+        for rr in rcur.fetchall():
+            rcur.execute(
+                "UPDATE scm.stock_reservations SET released_at = now(), released_reason = 'ladder_rejection_recheck' WHERE reservation_id = %s;",
+                (rr["reservation_id"],),
+            )
+            rcur.execute(
+                "UPDATE scm.inventory_stock SET reserved = GREATEST(0, reserved - %s), updated_at = now() WHERE stock_id = %s;",
+                (rr["quantity"], rr["stock_id"]),
+            )
+        rcur.execute(
+            """
+            SELECT fg_stock_id FROM scm.finished_goods_stock
+            WHERE fg_stock_id IN (
+                SELECT fg_stock_id FROM scm.fg_reservations
+                WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
+            )
+            ORDER BY fg_stock_id ASC
+            FOR UPDATE;
+            """,
+            (oid,),
+        )
+        _ = rcur.fetchall()
+        rcur.execute(
+            """
+            SELECT reservation_id, fg_stock_id, quantity
+            FROM scm.fg_reservations
+            WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
+            ORDER BY reservation_id ASC
+            FOR UPDATE;
+            """,
+            (oid,),
+        )
+        for fr in rcur.fetchall():
+            rcur.execute(
+                "UPDATE scm.fg_reservations SET released_at = now(), released_reason = 'ladder_rejection_recheck' WHERE reservation_id = %s;",
+                (fr["reservation_id"],),
+            )
+            rcur.execute(
+                "UPDATE scm.finished_goods_stock SET reserved = GREATEST(0, reserved - %s), updated_at = now() WHERE fg_stock_id = %s;",
+                (fr["quantity"], fr["fg_stock_id"]),
+            )
+
+
+def _release_soft_hybrid(oid: str, plant_id: str | None) -> None:
+    """Redis version: release the order's soft reservations under its plant lock."""
+    from src.data.factory import get_inventory_store
+
+    inv = get_inventory_store()
+    plant = str(plant_id or get_settings().default_plant_id)
+    with inv.plant_lock(plant):
+        inv.release_soft_for_order(oid, "ladder_rejection_recheck")
+
+
+def resume_orchestration_for_decision(
+    decision_event_type: str,
+    proposal_id: str,
+    payload: dict[str, Any] | None = None,
+    fallback_order_id: str | None = None,
+    no_llm: bool = False,
+    as_of: str | None = None,
+) -> list[dict[str, Any]]:
+    """Resume any orchestration run(s) waiting on `proposal_id` after planner approval or rejection."""
+    pl = payload or {}
+    candidate_oids: list[str] = [str(o) for o in (pl.get("order_ids") or []) if o]
+    if fallback_order_id and fallback_order_id not in candidate_oids:
+        candidate_oids.append(fallback_order_id)
+
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        runs = get_run_store().awaiting(proposal_ids=[proposal_id], order_ids=candidate_oids)
+        h_p = allocation_hybrid.proposal_with_conflict(proposal_id)
+        pmeta = {"trigger": h_p.get("trigger"), "material_ids": h_p.get("material_ids")} if h_p else None
+    else:
+        runs, pmeta = _decision_runs_legacy(proposal_id, candidate_oids)
     resumed_outputs: list[dict[str, Any]] = []
     for run in runs:
         run_id = run["run_id"]
@@ -1250,17 +1420,7 @@ def resume_orchestration_for_decision(
         pending_props = [p for p in (run.get("pending_proposal_ids") or []) if p != proposal_id]
 
         # Re-check DB in case another proposal in pending_props is still open
-        still_open: list[str] = []
-        if pending_props:
-            with get_inv_connection() as conn, conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT proposal_id FROM scm.allocation_proposals
-                    WHERE proposal_id = ANY(%s) AND status = 'pending_approval';
-                    """,
-                    (pending_props,),
-                )
-                still_open = [r[0] for r in cur.fetchall()]
+        still_open: list[str] = _still_pending(pending_props)
 
         _record_agent_call(
             run_id,
@@ -1309,89 +1469,12 @@ def resume_orchestration_for_decision(
                 skipped.append("L4")
 
         # Release any prior auto-reserved soft FG/RM held by this order (lock stock rows FIRST in deterministic order)
-        with get_inv_connection() as rconn, rconn.transaction(), rconn.cursor(row_factory=dict_row) as rcur:
-            rcur.execute(
-                """
-                SELECT stock_id FROM scm.inventory_stock
-                WHERE stock_id IN (
-                    SELECT stock_id FROM scm.stock_reservations
-                    WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
-                )
-                ORDER BY stock_id ASC
-                FOR UPDATE;
-                """,
-                (oid,),
-            )
-            _ = rcur.fetchall()
-            rcur.execute(
-                """
-                SELECT reservation_id, stock_id, quantity
-                FROM scm.stock_reservations
-                WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
-                ORDER BY reservation_id ASC
-                FOR UPDATE;
-                """,
-                (oid,),
-            )
-            for rr in rcur.fetchall():
-                rcur.execute(
-                    "UPDATE scm.stock_reservations SET released_at = now(), released_reason = 'ladder_rejection_recheck' WHERE reservation_id = %s;",
-                    (rr["reservation_id"],),
-                )
-                rcur.execute(
-                    "UPDATE scm.inventory_stock SET reserved = GREATEST(0, reserved - %s), updated_at = now() WHERE stock_id = %s;",
-                    (rr["quantity"], rr["stock_id"]),
-                )
-            rcur.execute(
-                """
-                SELECT fg_stock_id FROM scm.finished_goods_stock
-                WHERE fg_stock_id IN (
-                    SELECT fg_stock_id FROM scm.fg_reservations
-                    WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
-                )
-                ORDER BY fg_stock_id ASC
-                FOR UPDATE;
-                """,
-                (oid,),
-            )
-            _ = rcur.fetchall()
-            rcur.execute(
-                """
-                SELECT reservation_id, fg_stock_id, quantity
-                FROM scm.fg_reservations
-                WHERE order_id = %s AND reservation_type = 'soft' AND released_at IS NULL
-                ORDER BY reservation_id ASC
-                FOR UPDATE;
-                """,
-                (oid,),
-            )
-            for fr in rcur.fetchall():
-                rcur.execute(
-                    "UPDATE scm.fg_reservations SET released_at = now(), released_reason = 'ladder_rejection_recheck' WHERE reservation_id = %s;",
-                    (fr["reservation_id"],),
-                )
-                rcur.execute(
-                    "UPDATE scm.finished_goods_stock SET reserved = GREATEST(0, reserved - %s), updated_at = now() WHERE fg_stock_id = %s;",
-                    (fr["quantity"], fr["fg_stock_id"]),
-                )
+        if is_hybrid():
+            _release_soft_hybrid(str(oid), run.get("plant_id"))
+        else:
+            _release_soft_legacy(str(oid))
 
-        src: str | None = None
-        with get_inv_connection() as sconn, sconn.cursor(row_factory=dict_row) as scur:
-            scur.execute(
-                """
-                SELECT request->>'source' AS req_source
-                FROM scm.agent_calls
-                WHERE run_id = %s AND agent = 'inventory'
-                ORDER BY call_id ASC LIMIT 1;
-                """,
-                (run_id,),
-            )
-            ac_row = scur.fetchone()
-            if ac_row and ac_row.get("req_source"):
-                src = str(ac_row["req_source"])
-            else:
-                scur.execute("SELECT 1 FROM public.customer_orders WHERE order_id = %s LIMIT 1;", (oid,))
-                src = "intake" if scur.fetchone() else "dataset"
+        src: str | None = _lookup_run_source(run_id, oid)
 
         recheck_state: OrchestrationState = {
             "run_id": run_id,

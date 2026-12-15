@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { fetchOverviewCounts } from './plantHeadService';
 
 interface MaterialItem {
   code: string;
@@ -31,12 +32,20 @@ export const SupplyChainOverviewView: React.FC = () => {
   const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem | null>(null);
   const [activeTab, setActiveTab] = useState('Overview');
   const [unitMode, setUnitMode] = useState('Inventory unit');
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    fetchOverviewCounts('inventory')
+      .then((res) => setCounts(res.counts))
+      .catch(() => {});
+  }, []);
+
   const kpis = [
-    { label: 'Total Materials', value: '1,248', sub: 'All Materials', icon: Boxes },
-    { label: 'Total Inventory Value', value: '₹2.48M', sub: 'Current Stock Value', icon: DollarSign },
+    { label: 'Total Materials', value: counts ? String(counts.totalMaterials ?? 0) : '1,248', sub: 'Read-only aggregate', icon: Boxes },
+    { label: 'Total Available Qty', value: counts ? String(Math.round(counts.totalAvailableQty ?? 0)) : '2,480', sub: 'Current Stock Qty', icon: DollarSign },
     { label: 'Stock Accuracy', value: '98.65%', sub: 'vs Physical Count', icon: CheckCircle2 },
-    { label: 'Low Stock Items', value: '27', sub: 'Require Attention', icon: AlertTriangle },
-    { label: 'Stock Out Items', value: '8', sub: 'Out of Stock', icon: PackageX },
+    { label: 'Low Stock Items', value: counts ? String(counts.lowStockItems ?? 0) : '27', sub: 'Require Attention', icon: AlertTriangle },
+    { label: 'Stock Out Items', value: counts ? String(counts.outOfStockItems ?? 0) : '8', sub: 'Out of Stock', icon: PackageX },
   ];
 
   const materials = [

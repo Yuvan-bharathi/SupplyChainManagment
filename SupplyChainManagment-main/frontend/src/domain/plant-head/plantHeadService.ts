@@ -1,3 +1,5 @@
+import { apiClient } from '@/services/api/client';
+
 export interface ApprovalProposal {
   proposalId: string;
   orderId: string;
@@ -134,3 +136,73 @@ export const INITIAL_HISTORY: ApprovalProposal[] = [
     comments: 'Approved on schedule.',
   },
 ];
+
+export interface PlantHeadQueueItem {
+  approvalId: string;
+  proposalId: string;
+  orderId: string;
+  customerPo: string;
+  customer: string;
+  product: string;
+  plant: 'P01' | 'P02';
+  qty: number;
+  uom: string;
+  requestedDate: string;
+  proposedDate: string;
+  approvedDate: string | null;
+  risk: 'Low' | 'Medium' | 'High' | 'Critical';
+  urgency: 'Urgent' | 'Standard';
+  approvalType: string;
+  submittedOn: string;
+  deadline: string;
+  status: 'Pending' | 'Under Review' | 'Approved' | 'Rejected';
+  orderStatus?: string;
+  comments?: string;
+}
+
+export async function fetchApprovalQueue(): Promise<PlantHeadQueueItem[]> {
+  const res = await apiClient.get<{ items?: PlantHeadQueueItem[] }>('/plant-head/approvals');
+  return res.items ?? [];
+}
+
+export async function submitApprovalDecision(
+  approvalId: string,
+  decision: 'approved' | 'rejected',
+  comments = '',
+  approvedDate?: string,
+): Promise<{
+  ok: boolean;
+  approvalStatus: 'Approved' | 'Rejected';
+  orderId: string;
+  orderStatus: 'CONFIRMED' | 'ON_HOLD';
+  salesOrderNumber?: string | null;
+  source: string;
+}> {
+  return apiClient.post(`/plant-head/approvals/${encodeURIComponent(approvalId)}/decision`, {
+    decision,
+    comments,
+    approvedDate,
+  });
+}
+
+export async function fetchPlantHeadDashboard(plant: 'ALL' | 'P01' | 'P02' = 'ALL'): Promise<{
+  kpis: {
+    totalActiveOrders: number;
+    pendingApprovals: number;
+    criticalApprovals: number;
+    ordersAtRisk: number;
+    confirmedOrders: number;
+    onHoldOrders: number;
+    materialShortages: number;
+  };
+  recentApprovals: PlantHeadQueueItem[];
+  source: string;
+}> {
+  return apiClient.get(`/plant-head/dashboard?plant=${encodeURIComponent(plant)}`);
+}
+
+export async function fetchOverviewCounts<T extends Record<string, number>>(
+  domain: 'suppliers' | 'logistics' | 'inventory' | 'warehouse',
+): Promise<{ readOnly: boolean; counts: T; source: string }> {
+  return apiClient.get(`/plant-head/overviews/${domain}`);
+}

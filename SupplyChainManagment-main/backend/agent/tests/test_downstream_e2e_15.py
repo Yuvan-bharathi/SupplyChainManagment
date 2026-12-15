@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
@@ -19,9 +18,13 @@ from src.db.resilience import KEEPALIVE_KWARGS, run_with_operror_retry
 from src.engine.calendar_utils import add_working_days, next_working_day
 from src.engine.inventory_engine import current_plant_date
 from src.orchestrator import consumer, date_proposal, registry, state_machine
+from src.platform.admin_db import admin_database_url
 from src.services import allocation_approval
 
-ADMIN_DSN = (os.getenv("ADMIN_DATABASE_URL") or os.getenv("OWNER_DATABASE_URL") or "").strip()
+try:
+    ADMIN_DSN = admin_database_url()  # env first, then the git-ignored .env
+except RuntimeError:
+    ADMIN_DSN = ""
 
 
 def _admin_conn():
@@ -160,6 +163,39 @@ def _assert_invariants(oid: str) -> None:
             assert int(cur.fetchone()["cnt"]) == 0
 
     run_with_operror_retry(_op, max_attempts=3, base_delay=1.0, op_name=f"invariants:{oid}")
+
+
+def _limit_capacity(tag: str, day, free: float = 400.0) -> None:
+    """Hold every P01 work centre on `day` down to `free` units, under this test's own order id.
+
+    Scenarios 06/07 assume only 400 units are free today. That used to come from capacity held by stray
+    test orders; the real calendar has 2600 a day. The hold is labelled with the test tag, so the test's
+    ZZ-TEST cleanup removes it.
+    """
+    with _admin_conn() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            SELECT c.work_center_id,
+                   GREATEST(0, COALESCE(c.available_units, 0) - COALESCE(c.planned_units, 0)
+                               - COALESCE((SELECT SUM(units) FROM scm.planning_tentative_load t
+                                           WHERE t.plant_id = 'P01' AND t.status = 'held'
+                                             AND t.work_center_id = c.work_center_id AND t.load_date = c.cal_date::date), 0)
+                               - %s) AS hold
+            FROM scm.capacity_calendar c
+            WHERE c.plant_id = 'P01' AND c.cal_date::date = %s;
+            """,
+            (free, day),
+        )
+        for r in cur.fetchall():
+            if float(r["hold"]) > 0:
+                cur.execute(
+                    """
+                    INSERT INTO scm.planning_tentative_load
+                        (plan_id, request_id, order_id, lot_id, plant_id, work_center_id, load_date, units, status, created_at)
+                    VALUES ('PLN-ZZTEST', %s, %s, %s, 'P01', %s, %s, %s, 'held', now());
+                    """,
+                    (f"zz-test:{tag}:capacity", f"{tag}-CAPHOLD", f"LOT-{tag}-CAPHOLD", r["work_center_id"], day, r["hold"]),
+                )
 
 
 def _tag(num: str) -> str:
@@ -316,6 +352,7 @@ def test_e2e_scenario_06_capacity_insufficient_single_order():
     tag = _tag("06")
     today = current_plant_date("P01")
     try:
+        _limit_capacity(tag, today)
         # Transit estimate (3d) + POST_PROD_DAYS (1d) = 4 working days; req=today+4w => target_finish=today (400 free) -> CAPACITY_INSUFFICIENT
         ev = _insert_intake_order(
             oid=tag, customer_id="CUS-0001", ship_to="Chennai, TN", priority="normal",
@@ -340,6 +377,7 @@ def test_e2e_scenario_07_second_order_sees_first_tentative_load():
     oid_b = f"{tag}-B"
     today = current_plant_date("P01")
     try:
+        _limit_capacity(tag, today)
         # Order A (2000 = 20 FG S1 + 1980 S3) holds 400 on day 1 and 1580 on day 2, leaving 1020 on day 2
         ev_a = _insert_intake_order(
             oid=oid_a, customer_id="CUS-0001", ship_to="Chennai, TN", priority="normal",
@@ -454,6 +492,13 @@ def test_e2e_scenario_10_s2_approved_reallocation_and_donor_rerun():
                 row = cur.fetchone()
                 sid = int(row["fg_stock_id"])
                 old = (row["on_hand"], row["reserved"])
+                # Pin free stock to exactly 20 so the 40-unit recipient always needs the donor's 20 (the
+                # scenario used to rely on whatever stray reservations held that day); restored in finally.
+                cur.execute(
+                    "UPDATE scm.finished_goods_stock SET on_hand = reserved + allocated + blocked + qc_hold + damaged_rejected + 20 "
+                    "WHERE fg_stock_id=%s;",
+                    (sid,),
+                )
                 cur.execute("UPDATE scm.finished_goods_stock SET on_hand=on_hand+20, reserved=reserved+20 WHERE fg_stock_id=%s;", (sid,))
                 cur.execute(
                     "INSERT INTO scm.customer_orders (order_id, customer_id, requested_date, total_amount, status, priority, plant_id, tenant_id, is_synthetic, created_at, updated_at) VALUES (%s, 'CUS-0001', %s, 50000, 'confirmed', 'low', 'P01', 'T001', TRUE, now(), now());",

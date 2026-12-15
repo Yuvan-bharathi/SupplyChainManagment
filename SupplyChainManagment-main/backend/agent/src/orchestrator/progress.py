@@ -13,6 +13,8 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
+from src.data.backend import is_hybrid
+from src.data.factory import get_worker_state_repo
 from src.db.resilience import run_with_operror_retry
 from src.logging_setup import setup_logger
 from src.mcp_servers.inventory_server import get_inv_connection, reset_inv_pool
@@ -41,6 +43,32 @@ def ensure_pg_progress_listener() -> None:
         if _PG_LISTENER_STARTED:
             return
         _PG_LISTENER_STARTED = True
+
+    def _dispatch(payload: dict[str, Any]) -> None:
+        emit_progress(
+            event=str(payload.get("event") or "pg_notify"),
+            order_id=payload.get("order_id"),
+            run_id=payload.get("run_id"),
+            lot_id=payload.get("lot_id"),
+            stage=payload.get("stage"),
+            status=payload.get("status"),
+            duration_ms=payload.get("duration_ms"),
+            message=payload.get("message"),
+            meta=payload.get("meta") if isinstance(payload.get("meta"), dict) else payload,
+        )
+
+    def _redis_listen_loop() -> None:
+        from src.data.redis_progress import listen_forever
+
+        while True:
+            try:
+                listen_forever(_dispatch)
+            except Exception:  # noqa: BLE001
+                time.sleep(2.0)
+
+    if is_hybrid():
+        threading.Thread(target=_redis_listen_loop, name="redis-orchestration-progress-listener", daemon=True).start()
+        return
 
     def _listen_loop() -> None:
         while True:
@@ -89,32 +117,23 @@ def write_service_heartbeat(
     """Upsert a worker heartbeat row into scm.service_heartbeats and broadcast PG NOTIFY."""
     try:
         payload_details = details or {}
+        event = {
+            "ts": datetime.now(UTC).isoformat(),
+            "event": event_name,
+            "order_id": order_id,
+            "stage": stage or service_name,
+            "status": status,
+            "message": message,
+            "meta": payload_details,
+        }
+        if is_hybrid():  # no Postgres connection: heartbeat in Redis, bell on Redis pub/sub
+            get_worker_state_repo().record_heartbeat(service_name, status, payload_details)
+            notify_pg_progress(None, event)
+            return
         with get_inv_connection() as conn:
             with conn.transaction(), conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO scm.service_heartbeats (service_name, status, last_heartbeat_at, details, updated_at)
-                    VALUES (%s, %s, now(), %s::jsonb, now())
-                    ON CONFLICT (service_name) DO UPDATE SET
-                        status = EXCLUDED.status,
-                        last_heartbeat_at = now(),
-                        details = EXCLUDED.details,
-                        updated_at = now();
-                    """,
-                    (service_name, status, json.dumps(payload_details, default=str)),
-                )
-                notify_pg_progress(
-                    cur,
-                    {
-                        "ts": datetime.now(UTC).isoformat(),
-                        "event": event_name,
-                        "order_id": order_id,
-                        "stage": stage or service_name,
-                        "status": status,
-                        "message": message,
-                        "meta": payload_details,
-                    },
-                )
+                get_worker_state_repo().record_heartbeat(service_name, status, payload_details, cur=cur)
+                notify_pg_progress(cur, event)
     except Exception as exc:  # noqa: BLE001
         logger.debug(f"Failed writing heartbeat for {service_name}: {exc}")
 
@@ -173,7 +192,12 @@ def emit_progress(
 
 
 def notify_pg_progress(cur: Any, payload: dict[str, Any]) -> None:
-    """Best-effort PostgreSQL NOTIFY inside an open cursor so separate processes wake up."""
+    """Best-effort cross-process notify: Redis pub/sub in hybrid mode, else PostgreSQL NOTIFY inside the open cursor."""
+    if is_hybrid():
+        from src.data.redis_progress import publish
+
+        publish(payload)
+        return
     try:
         raw = json.dumps(payload, default=str)
         if len(raw) > 7500:
@@ -328,30 +352,9 @@ def fetch_uat_snapshot(order_id: str | None = None, limit: int = 15) -> dict[str
 
     def _op() -> dict[str, Any]:
         with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(
-                """
-                SELECT service_name, status, last_heartbeat_at,
-                       EXTRACT(EPOCH FROM (now() - last_heartbeat_at)) AS age_s,
-                       details
-                FROM scm.service_heartbeats
-                WHERE service_name IN ('orchestrator', 'dispatcher')
-                ORDER BY last_heartbeat_at DESC
-                LIMIT 1;
-                """
-            )
-            hb = cur.fetchone()
-
-            cur.execute(
-                """
-                SELECT service_name, status, last_heartbeat_at,
-                       EXTRACT(EPOCH FROM (now() - last_heartbeat_at)) AS age_s,
-                       details
-                FROM scm.service_heartbeats
-                WHERE service_name = 'email_intake'
-                LIMIT 1;
-                """
-            )
-            intake_hb = cur.fetchone()
+            workers = get_worker_state_repo()
+            hb = workers.latest_heartbeat(("orchestrator", "dispatcher"), cur=cur)
+            intake_hb = workers.latest_heartbeat(("email_intake",), cur=cur)
 
             cur.execute(
                 """

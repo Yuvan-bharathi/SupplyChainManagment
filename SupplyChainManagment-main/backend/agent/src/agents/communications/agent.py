@@ -24,6 +24,8 @@ from pydantic import BaseModel, Field
 from src.agents.communications.grounding import check_grounding, template_date_strings
 from src.agents.communications.templates import render
 from src.config import get_settings
+from src.data.backend import is_hybrid
+from src.data.factory import get_worker_state_repo
 from src.logging_setup import setup_logger
 from src.platform.db import connection, fetch_all, fetch_one, to_jsonable
 from src.platform.errors import AppError, ErrorCode
@@ -41,7 +43,31 @@ CUSTOMER_KINDS = {"order_acknowledgement", "delivery_promise", "delay_alert", "c
 # ---------------------------------------------------------------------------
 
 
+def _load_order_facts_redis(order_id: str) -> dict[str, Any]:
+    from src.data.factory import get_order_store
+
+    store = get_order_store()
+    order = store.find_by_ref(order_id)
+    if not order:
+        raise AppError(ErrorCode.NOT_FOUND, f"Order '{order_id}' not found.")
+    contact = in_reply_to = None
+    if order.get("email_message_id"):
+        em = store.get_email(order["email_message_id"])
+        if em:
+            contact, in_reply_to = em.get("sender"), em.get("message_id")
+    return {
+        "order_id": order_id, "po_number": order.get("po_number") or order.get("customer_po_no"),
+        "client_name": order.get("client_name") or order.get("customer_id"), "contact_email": contact,
+        "in_reply_to": in_reply_to, "requested_date": (order.get("requested_date") or "")[:10] or None,
+        "items": [{"product": i.get("product"), "product_id": i.get("product_id"), "quantity": i.get("quantity")}
+                  for i in order.get("items", [])],
+        "company_name": get_settings().company_name,
+    }
+
+
 def load_order_facts(order_id: str) -> dict[str, Any]:
+    if is_hybrid():
+        return _load_order_facts_redis(order_id)
     order = fetch_one("SELECT * FROM scm.v_orders_unified WHERE order_id = %s LIMIT 1;", (order_id,))
     if not order:
         raise AppError(ErrorCode.NOT_FOUND, f"Order '{order_id}' not found.")
@@ -79,11 +105,19 @@ def load_order_facts(order_id: str) -> dict[str, Any]:
 
 def load_date_facts(order_id: str) -> dict[str, Any]:
     facts = load_order_facts(order_id)
-    dp = fetch_one(
-        "SELECT proposal_id, first_delivery_date, complete_delivery_date, override_delivery_date, meets_request, days_late "
-        "FROM scm.order_date_proposals WHERE order_id = %s AND status = 'confirmed' ORDER BY decided_at DESC NULLS LAST LIMIT 1;",
-        (order_id,),
-    )
+    if is_hybrid():
+        from src.data.factory import get_date_proposal_store
+
+        confirmed = [p for p in get_date_proposal_store().for_order(order_id) if p["status"] == "confirmed"]
+        dp = max(confirmed, key=lambda p: p["decided_at"] or p["updated_at"]) if confirmed else None
+        if dp:
+            facts["synthetic_estimate"] = "synthetic_history" in (dp.get("flags") or [])
+    else:
+        dp = fetch_one(
+            "SELECT proposal_id, first_delivery_date, complete_delivery_date, override_delivery_date, meets_request, days_late "
+            "FROM scm.order_date_proposals WHERE order_id = %s AND status = 'confirmed' ORDER BY decided_at DESC NULLS LAST LIMIT 1;",
+            (order_id,),
+        )
     if not dp:
         raise AppError(ErrorCode.INVALID_STATE, f"Order '{order_id}' has no confirmed delivery date yet.")
     complete = dp.get("override_delivery_date") or dp.get("complete_delivery_date")
@@ -168,6 +202,27 @@ def create_draft(
         subject, body, generator = polish_with_llm(subject, body, facts)
     draft_id = f"DR-{uuid.uuid4().hex[:12].upper()}"
     audience = "customer" if kind in CUSTOMER_KINDS else "supplier"
+    if is_hybrid():
+        from src.data.factory import get_doc_store
+        from src.data.redis_client import get_redis, key
+
+        store = get_doc_store("communication_drafts")
+        if not get_redis().set(key("drafts", "dedupe", dedupe_key), draft_id, nx=True):  # the old unique dedupe_key
+            existing = store.by_index("dedupe_key", dedupe_key)
+            if existing:
+                return _draft_out(existing[0])
+        store.put(draft_id, {
+            "draft_id": draft_id, "kind": kind, "audience": audience, "order_id": order_id, "related_id": related_id,
+            "to_address": to_address, "cc_addresses": [], "subject": subject, "body_text": body,
+            "facts": to_jsonable(facts), "generator": generator, "status": "pending_review",
+            "in_reply_to": facts.get("in_reply_to"), "dedupe_key": dedupe_key, "reviewed_by": None, "reviewed_at": None,
+            "sent_at": None, "send_error": None, "provider_message_id": None})
+        emit_event(None, event_type="draft.created", entity_type="draft", entity_id=draft_id, order_id=order_id,
+                   payload={"kind": kind, "audience": audience, "generator": generator}, actor=actor)
+        draft = _draft_out(store.get(draft_id))  # type: ignore[arg-type]
+        if get_settings().comms_auto_send and not get_settings().is_production_like:
+            return send_draft(draft_id=draft_id, actor="auto-send(local)", subject=None, body=None)
+        return draft
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """
@@ -194,6 +249,86 @@ def create_draft(
     if get_settings().comms_auto_send and not get_settings().is_production_like:
         return send_draft(draft_id=draft_id, actor="auto-send(local)", subject=None, body=None)
     return draft
+
+
+def _draft_out(rec: dict[str, Any]) -> dict[str, Any]:
+    """Draft row as the API shows it: epoch times become ISO strings."""
+    from datetime import UTC, datetime
+
+    out = dict(rec)
+    for f in ("created_at", "updated_at", "reviewed_at", "sent_at"):
+        if out.get(f) is not None:
+            out[f] = datetime.fromtimestamp(float(out[f]), UTC).isoformat()
+    return out
+
+
+def _send_draft_redis(*, draft_id: str, actor: str, subject: str | None, body: str | None, from_addr: str) -> dict[str, Any]:
+    from src.data.factory import get_doc_store
+    from src.data.redis_lock import named_lock
+
+    store = get_doc_store("communication_drafts")
+    with named_lock(f"draft:{draft_id}", wait_s=30):
+        d = store.get(draft_id)
+        if not d:
+            raise AppError(ErrorCode.NOT_FOUND, f"Draft '{draft_id}' not found.")
+        if d["status"] == "sent":
+            return _draft_out(d)
+        if d["status"] not in ("pending_review", "approved", "failed"):
+            raise AppError(ErrorCode.INVALID_STATE, f"Draft is '{d['status']}' and cannot be sent.")
+        final_subject = (subject or d["subject"]).strip()
+        final_body = (body or d["body_text"]).strip()
+        if final_body != d["body_text"] or final_subject != d["subject"]:
+            record_feedback(
+                FeedbackRecord(agent="comms", feedback_type="draft_edit", entity_type="draft", entity_id=draft_id,
+                               order_id=d.get("order_id"), field_name=d["kind"],
+                               agent_value={"subject": d["subject"], "body": d["body_text"]},
+                               human_value={"subject": final_subject, "body": final_body}, agreed=False, actor=actor,
+                               context={"input_text": d["body_text"], "generator": d["generator"]}))
+        store.update(draft_id, status="approved", subject=final_subject, body_text=final_body, reviewed_by=actor,
+                     reviewed_at=__import__("time").time())
+    msg = EmailMessage()
+    msg["From"] = from_addr
+    msg["To"] = d["to_address"]
+    msg["Subject"] = final_subject
+    msg["Message-ID"] = make_msgid(domain=from_addr.split("@")[-1] if "@" in from_addr else None)
+    if d.get("in_reply_to"):
+        msg["In-Reply-To"] = d["in_reply_to"]
+        msg["References"] = d["in_reply_to"]
+    msg.set_content(final_body)
+    try:
+        _smtp_send(msg)
+        status, err = "sent", None
+    except (smtplib.SMTPException, OSError) as exc:
+        status, err = "failed", f"{type(exc).__name__}: {exc}"[:1000]
+        logger.error(f"Draft {draft_id} send failed: {err}")
+    out = store.update(draft_id, status=status, send_error=err, provider_message_id=msg["Message-ID"],
+                       sent_at=__import__("time").time() if status == "sent" else d.get("sent_at"))
+    if status == "sent":
+        emit_event(None, event_type="draft.sent", entity_type="draft", entity_id=draft_id, order_id=d.get("order_id"),
+                   payload={"kind": d["kind"], "to": d["to_address"]}, actor=actor)
+    if status == "failed":
+        raise AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, "Email could not be sent; the draft is kept for retry.",
+                       details={"draft_id": draft_id, "error": err})
+    return _draft_out(out)  # type: ignore[arg-type]
+
+
+def _reject_draft_redis(*, draft_id: str, actor: str, reason: str) -> dict[str, Any]:
+    import time
+
+    from src.data.factory import get_doc_store
+
+    store = get_doc_store("communication_drafts")
+    d = store.get(draft_id)
+    if not d or d["status"] not in ("pending_review", "approved", "failed"):
+        raise AppError(ErrorCode.INVALID_STATE, f"Draft '{draft_id}' cannot be rejected.")
+    store.update(draft_id, status="rejected", reviewed_by=actor, reviewed_at=time.time(), send_error=f"rejected: {reason}")
+    record_feedback(FeedbackRecord(agent="comms", feedback_type="draft_edit", entity_type="draft", entity_id=draft_id,
+                                   order_id=d.get("order_id"), field_name=d["kind"], agent_value="draft",
+                                   human_value="rejected", agreed=False, reason=reason, actor=actor,
+                                   context={"input_text": d["body_text"]}))
+    emit_event(None, event_type="draft.rejected", entity_type="draft", entity_id=draft_id, order_id=d.get("order_id"),
+               payload={"reason": reason}, actor=actor)
+    return {"draft_id": draft_id, "status": "rejected"}
 
 
 def draft_order_acknowledgement(order_id: str, *, use_llm: bool = True) -> dict[str, Any]:
@@ -233,6 +368,8 @@ def send_draft(*, draft_id: str, actor: str, subject: str | None, body: str | No
     from_addr = s.mail_from_address or s.smtp_user
     if not from_addr:
         raise AppError(ErrorCode.DEPENDENCY_UNAVAILABLE, "MAIL_FROM_ADDRESS / SMTP_USER is not configured.")
+    if is_hybrid():
+        return _send_draft_redis(draft_id=draft_id, actor=actor, subject=subject, body=body, from_addr=from_addr)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM scm.communication_drafts WHERE draft_id = %s FOR UPDATE;", (draft_id,))
         d = cur.fetchone()
@@ -291,6 +428,8 @@ def send_draft(*, draft_id: str, actor: str, subject: str | None, body: str | No
 
 
 def reject_draft(*, draft_id: str, actor: str, reason: str) -> dict[str, Any]:
+    if is_hybrid():
+        return _reject_draft_redis(draft_id=draft_id, actor=actor, reason=reason)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "UPDATE scm.communication_drafts SET status='rejected', reviewed_by=%s, reviewed_at=now(), updated_at=now(), "
@@ -321,13 +460,20 @@ WORKER = "comms_drafter"
 def run_comms_cycle(batch: int = 200) -> dict[str, int]:
     """Consume domain events and create drafts: order.received -> ack, date.confirmed/overridden -> promise."""
     stats = {"scanned": 0, "drafted": 0, "skipped": 0}
-    row = fetch_one("SELECT last_event_id FROM scm.worker_cursors WHERE worker = %s;", (WORKER,))
-    cursor = int(row["last_event_id"]) if row else 0
-    events = fetch_all(
-        "SELECT event_id, event_type, order_id FROM scm.domain_events WHERE event_id > %s "
-        "AND event_type IN ('order.received', 'date.confirmed', 'date.overridden') ORDER BY event_id LIMIT %s;",
-        (cursor, batch),
-    )
+    cursor = get_worker_state_repo().get_cursor(WORKER)
+    start_cursor = cursor
+    wanted = ("order.received", "date.confirmed", "date.overridden")
+    if is_hybrid():
+        from src.platform.events import scan_events
+
+        events, scanned_to = scan_events(after_id=cursor, types=list(wanted), limit=batch)
+        cursor = max(cursor, scanned_to)  # advance past non-matching events too, so the drafter never stalls
+    else:
+        events = fetch_all(
+            "SELECT event_id, event_type, order_id FROM scm.domain_events WHERE event_id > %s "
+            "AND event_type IN ('order.received', 'date.confirmed', 'date.overridden') ORDER BY event_id LIMIT %s;",
+            (cursor, batch),
+        )
     seen_ack: set[str] = set()
     for ev in events:
         stats["scanned"] += 1
@@ -348,13 +494,8 @@ def run_comms_cycle(batch: int = 200) -> dict[str, int]:
             stats["skipped"] += 1
             logger.info(f"comms drafter skipped event {ev['event_id']}: {exc.code} {exc.message}")
         cursor = int(ev["event_id"])
-    if events:
-        with connection() as conn, conn.transaction(), conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO scm.worker_cursors (worker, last_event_id) VALUES (%s, %s) "
-                "ON CONFLICT (worker) DO UPDATE SET last_event_id = EXCLUDED.last_event_id, updated_at = now();",
-                (WORKER, cursor),
-            )
+    if events or (is_hybrid() and cursor > start_cursor):
+        get_worker_state_repo().set_cursor(WORKER, cursor)
     stats["cursor"] = cursor
     stats["at"] = int(datetime.now(UTC).timestamp())
     return stats

@@ -51,7 +51,7 @@ function useWarehouseInventory() {
   const load = async () => {
     setLoading(true);
     try {
-      const res = await apiClient.get<any>('/api/v1/inventory');
+      const res = await apiClient.get<any>('/inventory');
       const rawList = Array.isArray(res) ? res : res?.items ?? res?.data ?? [];
       if (rawList.length > 0) {
         setItems(

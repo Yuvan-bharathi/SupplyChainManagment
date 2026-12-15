@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import os
 import sys
 import uuid
 from typing import Any
@@ -44,6 +45,12 @@ def reset_extraction_stats() -> None:
     _extraction_stats["fallback"] = 0
 
 
+def _backend_env() -> dict[str, str]:
+    """Data-backend settings the db MCP server needs when they come from the process environment."""
+    keys = ("DATA_BACKEND", "REDIS_URL", "REDIS_KEY_PREFIX")
+    return {k: os.environ[k] for k in keys if os.environ.get(k)}
+
+
 def get_mcp_client() -> MultiServerMCPClient:
     """Initialize and return the MultiServerMCPClient for all stdio servers."""
     global _mcp_client
@@ -52,7 +59,9 @@ def get_mcp_client() -> MultiServerMCPClient:
             "db_server": {
                 "command": sys.executable,
                 "args": ["-m", "src.mcp_servers.db_server"],
-                "transport": "stdio"
+                "transport": "stdio",
+                # the MCP library gives subprocesses a minimal environment: pass the backend settings explicitly
+                **({"env": _backend_env()} if _backend_env() else {}),
             },
             "mail_server": {
                 "command": sys.executable,

@@ -20,6 +20,7 @@ from typing import Any, Literal
 from psycopg.rows import dict_row
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.platform.db import connection, fetch_all, to_jsonable
 from src.platform.events import emit_event
 
@@ -73,6 +74,8 @@ def record_feedback(rec: FeedbackRecord, cur: Any | None = None) -> int:
         json.dumps(to_jsonable(rec.context or {}), default=str),
         rec.actor,
     )
+    if is_hybrid():
+        return _record_feedback_redis(rec, agreed)
     sql = """
         INSERT INTO scm.agent_feedback (
             agent, feedback_type, entity_type, entity_id, order_id, field_name, agent_value, human_value,
@@ -83,7 +86,9 @@ def record_feedback(rec: FeedbackRecord, cur: Any | None = None) -> int:
 
     def _write(c: Any) -> int:
         c.execute(sql, params)
-        fid = int(c.fetchone()[0])
+        row = c.fetchone()
+        # The caller's cursor may be a tuple cursor or a dict_row cursor (drafts, quotes): read either way.
+        fid = int(row["feedback_id"] if isinstance(row, dict) else row[0])
         emit_event(
             c,
             event_type="feedback.recorded",
@@ -102,6 +107,32 @@ def record_feedback(rec: FeedbackRecord, cur: Any | None = None) -> int:
 
 
 _WORD = re.compile(r"[a-z0-9]+")
+
+
+def _feedback_rows() -> list[dict[str, Any]]:
+    from src.data.factory import get_doc_store
+
+    return get_doc_store("agent_feedback").all(newest_first=True)
+
+
+def _record_feedback_redis(rec: FeedbackRecord, agreed: bool | None) -> int:
+    import time
+
+    from src.data.factory import get_doc_store
+    from src.data.redis_client import get_redis, key
+
+    fid = int(get_redis().incr(key("feedback", "seq")))
+    get_doc_store("agent_feedback").put(fid, {
+        "feedback_id": fid, "agent": rec.agent, "feedback_type": rec.feedback_type, "entity_type": rec.entity_type,
+        "entity_id": rec.entity_id, "order_id": rec.order_id, "field_name": rec.field_name,
+        "agent_value": to_jsonable(rec.agent_value), "human_value": to_jsonable(rec.human_value), "agreed": agreed,
+        "reason": rec.reason, "agent_confidence": rec.agent_confidence,
+        "policy_version": get_settings().prompt_policy_version, "context": to_jsonable(rec.context or {}),
+        "actor": rec.actor, "created_at": time.time()})
+    emit_event(None, event_type="feedback.recorded", entity_type=rec.entity_type, entity_id=rec.entity_id,
+               order_id=rec.order_id, payload={"feedback_id": fid, "agent": rec.agent, "type": rec.feedback_type,
+                                               "agreed": agreed}, actor=rec.actor)
+    return fid
 
 
 def _tokens(text: str) -> set[str]:
@@ -129,6 +160,10 @@ def rank_examples(query: str, candidates: list[dict[str, Any]], k: int) -> list[
 
 def few_shot_examples(agent: str, query_text: str, *, k: int = 3, pool: int = 200) -> list[dict[str, Any]]:
     """Return up to ``k`` past human corrections most similar to ``query_text`` (disagreements only)."""
+    if is_hybrid():
+        rows_h = [r for r in _feedback_rows() if r["agent"] == agent and r.get("agreed") is False
+                  and "input_text" in (r.get("context") or {})][:pool]
+        return rank_examples(query_text, rows_h, k)
     rows = fetch_all(
         """
         SELECT feedback_type, field_name, agent_value, human_value, reason, context
@@ -159,6 +194,22 @@ def format_few_shot_block(examples: list[dict[str, Any]]) -> str:
 
 
 def disagreement_report(days: int = 30) -> list[dict[str, Any]]:
+    if is_hybrid():
+        import time
+        from collections import Counter
+
+        since = time.time() - days * 86400
+        total: Counter[tuple[str, str, str]] = Counter()
+        bad: Counter[tuple[str, str, str]] = Counter()
+        for r in _feedback_rows():
+            if r["created_at"] < since:
+                continue
+            k = (r["agent"], r["feedback_type"], r.get("field_name") or "-")
+            total[k] += 1
+            bad[k] += 1 if r.get("agreed") is False else 0
+        out = [{"agent": a, "feedback_type": ft, "field_name": f, "total": n, "disagreements": bad[(a, ft, f)],
+                "disagreement_pct": round(100.0 * bad[(a, ft, f)] / n, 1)} for (a, ft, f), n in total.items()]
+        return sorted(out, key=lambda x: (-x["disagreements"], -x["total"]))
     return fetch_all(
         """
         SELECT agent, feedback_type, COALESCE(field_name, '-') AS field_name,
@@ -176,6 +227,18 @@ def disagreement_report(days: int = 30) -> list[dict[str, Any]]:
 
 def calibration_report(agent: str, days: int = 90) -> list[dict[str, Any]]:
     """Acceptance rate per agent-confidence decile. Well-calibrated agents show rising acceptance."""
+    if is_hybrid():
+        import time
+
+        since = time.time() - days * 86400
+        buckets: dict[int, list[bool]] = {}
+        for r in _feedback_rows():
+            if (r["agent"] == agent and r.get("agent_confidence") is not None and r.get("agreed") is not None
+                    and r["created_at"] >= since):
+                b = min(10, int(float(r["agent_confidence"]) / 1.0000001 * 10) + 1)
+                buckets.setdefault(b, []).append(bool(r["agreed"]))
+        return [{"confidence_range": [round((b - 1) / 10, 1), round(b / 10, 1)], "n": len(v),
+                 "acceptance_rate": round(sum(v) / len(v), 3)} for b, v in sorted(buckets.items())]
     with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             """

@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import uuid
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -19,6 +21,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.engine.allocation_cost import (
     CommercialTerms,
     CostParams,
@@ -55,7 +58,11 @@ logger = setup_logger("ladder_service")
 
 
 def _load_order_meta(cur: psycopg.Cursor[Any], order_id: str, source: str) -> dict[str, Any]:
-    if source == "intake":
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        row = allocation_hybrid.order_meta(order_id)
+    elif source == "intake":
         cur.execute(
             """
             SELECT COALESCE(NULLIF(TRIM(customer_id), ''), NULLIF(TRIM(client_name), ''), order_id) AS customer_id,
@@ -82,7 +89,8 @@ def _load_order_meta(cur: psycopg.Cursor[Any], order_id: str, source: str) -> di
             """,
             (order_id,),
         )
-    row = cur.fetchone()
+    if not is_hybrid():
+        row = cur.fetchone()
     if not row:
         return {
             "customer_id": order_id,
@@ -101,6 +109,10 @@ def _load_order_meta(cur: psycopg.Cursor[Any], order_id: str, source: str) -> di
 
 
 def _load_cost_params(cur: psycopg.Cursor[Any]) -> CostParams:
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return CostParams.from_dict(allocation_hybrid.cost_params_dict())
     cur.execute("SELECT param, value FROM scm.allocation_cost_params;")
     return CostParams.from_dict({r["param"]: r["value"] for r in cur.fetchall()})
 
@@ -109,6 +121,10 @@ def _load_commercial_terms(cur: psycopg.Cursor[Any], customer_ids: list[str]) ->
     terms: dict[str, CommercialTerms | None] = {cid: None for cid in customer_ids}
     if not customer_ids:
         return terms
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return _terms_from_rows(terms, allocation_hybrid.commercial_terms_rows(customer_ids))
     cur.execute(
         """
         SELECT customer_id, customer_tier, late_penalty_pct_per_day,
@@ -118,7 +134,11 @@ def _load_commercial_terms(cur: psycopg.Cursor[Any], customer_ids: list[str]) ->
         """,
         (customer_ids,),
     )
-    for tr in cur.fetchall():
+    return _terms_from_rows(terms, cur.fetchall())
+
+
+def _terms_from_rows(terms: dict[str, CommercialTerms | None], rows: Any) -> dict[str, CommercialTerms | None]:
+    for tr in rows:
         terms[tr["customer_id"]] = CommercialTerms(
             customer_id=tr["customer_id"],
             customer_tier=tr["customer_tier"],
@@ -132,6 +152,10 @@ def _load_commercial_terms(cur: psycopg.Cursor[Any], customer_ids: list[str]) ->
 
 
 def _load_active_work_order_orders(cur: psycopg.Cursor[Any]) -> set[str]:
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.active_work_order_orders(ACTIVE_WORK_ORDER_STATUSES)
     cur.execute(
         """
         SELECT DISTINCT order_id
@@ -152,6 +176,10 @@ def _load_donor_order_headers(
     """Fetch order metadata & ordered qty for donor orders from scm.customer_orders and public.customer_orders."""
     if not donor_oids:
         return {}
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.donor_order_headers(donor_oids, plant_id)
     out: dict[str, dict[str, Any]] = {}
     cur.execute(
         """
@@ -203,7 +231,12 @@ def _load_donor_reservations(
     cost_params: CostParams,
 ) -> tuple[dict[str, list[DonorReservation]], dict[str, list[DonorReservation]], dict[str, CommercialTerms | None]]:
     fg_raw: list[dict[str, Any]] = []
-    if product_ids:
+    rm_raw: list[dict[str, Any]] = []
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        fg_raw, rm_raw = allocation_hybrid.donor_reservation_rows(product_ids, material_ids, exclude_order_id, plant_id)
+    elif product_ids:
         cur.execute(
             """
             SELECT r.reservation_id, fg.product_id, r.fg_stock_id::text AS stock_ref_id,
@@ -221,8 +254,7 @@ def _load_donor_reservations(
         )
         fg_raw = [dict(r) for r in cur.fetchall()]
 
-    rm_raw: list[dict[str, Any]] = []
-    if material_ids:
+    if material_ids and not is_hybrid():
         cur.execute(
             """
             SELECT r.reservation_id, s.material_id, r.stock_id AS stock_ref_id,
@@ -333,6 +365,21 @@ def _load_inbound_etas(
     plant_id: str,
 ) -> tuple[dict[str, date | None], dict[str, date | None]]:
     rm_eta: dict[str, date | None] = {m: None for m in material_ids}
+    fg_eta: dict[str, date | None] = {p: None for p in product_ids}
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        for r in allocation_hybrid.inbound_po_rows(material_ids, plant_id, ACTIVE_PO_STATUSES):
+            d = parse_date(r["delayed_eta"]) or parse_date(r["asn_eta"]) or parse_date(r["promised_date"])
+            cur_eta = rm_eta.get(r["material_id"])
+            if d is not None and (cur_eta is None or d < cur_eta):
+                rm_eta[r["material_id"]] = d
+        for w in allocation_hybrid.fg_work_order_rows(product_ids, plant_id):
+            d = parse_date(w["eta_date"])
+            cur_feta = fg_eta.get(w["product_id"])
+            if d is not None and (cur_feta is None or d < cur_feta):
+                fg_eta[w["product_id"]] = d
+        return fg_eta, rm_eta
     if material_ids:
         cur.execute(
             """
@@ -360,7 +407,6 @@ def _load_inbound_etas(
             if d is not None and (cur_eta is None or d < cur_eta):
                 rm_eta[mid] = d
 
-    fg_eta: dict[str, date | None] = {p: None for p in product_ids}
     if product_ids:
         cur.execute(
             """
@@ -390,6 +436,10 @@ def _load_cooldown_blocked_donors(
     """Return recipient order_ids that received stock displaced from `new_order_id` within cooldown."""
     if cooldown_hours <= 0:
         return set()
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.cooldown_blocked_recipients(new_order_id, cooldown_hours)
     cur.execute(
         """
         SELECT DISTINCT ae_in.order_id AS recipient_order_id
@@ -572,6 +622,21 @@ def _persist_ladder_proposal(
     comp_orders = sorted({new_order_id, *donor_orders})
     oset_hash = compute_orderset_hash(plant_id, conf_res_ids, comp_orders)
 
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        hit = next((c for c in allocation_hybrid.active_conflicts(plant_id) if c["orderset_hash"] == oset_hash), None)
+        if hit:
+            cid = hit["conflict_id"]
+            pend = allocation_hybrid.proposals_for_conflict(cid, ("pending_approval",))
+            if pend:
+                return {"conflict_id": cid, "proposal_id": pend[0]["proposal_id"], "reused": True}
+        else:
+            cid = f"CONF-{ladder_step}-{oset_hash[:8].upper()}-{uuid.uuid4().hex[:4].upper()}"
+            allocation_hybrid.create_conflict(cid, plant_id, conf_res_ids, comp_orders, oset_hash, trigger, "proposal_ready")
+        return _ladder_proposal_options(cur, cid, plant_id, as_of_date, new_order_id, ladder_step, moves, conf_res_ids,
+                                        donor_orders, l1_fg_reserved_qty, l3_rm_reserved_by_mat)
+
     cur.execute(
         """
         SELECT conflict_id, status
@@ -608,7 +673,17 @@ def _persist_ladder_proposal(
             """,
             (cid, plant_id, conf_res_ids, comp_orders, oset_hash, trigger),
         )
+    return _ladder_proposal_options(cur, cid, plant_id, as_of_date, new_order_id, ladder_step, moves, conf_res_ids,
+                                    donor_orders, l1_fg_reserved_qty, l3_rm_reserved_by_mat)
 
+
+def _ladder_proposal_options(
+    cur: Any, cid: str, plant_id: str, as_of_date: date, new_order_id: str, ladder_step: str,
+    moves: list[PreemptionMove], conf_res_ids: list[str], donor_orders: list[str],
+    l1_fg_reserved_qty: Decimal, l3_rm_reserved_by_mat: dict[str, Decimal] | None,
+) -> dict[str, Any]:
+    """Price O0 (keep) vs O1 (preempt) on the shared conflict context and store the pending proposal."""
+    settings = get_settings()
     # Build ConflictContext using the shared v3 context builder so approval verification matches 1:1
     ctx, _ = build_conflict_context(cur, cid, as_of_date)
 
@@ -728,6 +803,17 @@ def _persist_ladder_proposal(
         f"recommends preempting {', '.join(donor_orders)} in favor of urgent order "
         f"{new_order_id}; awaits planner approval."
     )
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        allocation_hybrid.create_proposal({
+            "proposal_id": pid, "conflict_id": cid, "status": "pending_approval", "options": options,
+            "recommended_option": "O1",
+            "baselines": {"pool_sig": pool_sig, "do_nothing_cost": float(to_decimal(ev0["total_cost"]).quantize(Decimal("0.01")))},
+            "risk_signals": [], "verifier_report": {"verified": True, "errors": [], "source": "ladder_deterministic"},
+            "rationale": rationale, "mode": "ladder_deterministic", "prompt_version": "ladder_v1",
+            "model_id": "deterministic", "expires_at": expires_at})
+        return {"conflict_id": cid, "proposal_id": pid, "reused": False}
     cur.execute(
         """
         INSERT INTO scm.allocation_proposals (
@@ -750,8 +836,23 @@ def _persist_ladder_proposal(
     return {"conflict_id": cid, "proposal_id": pid, "reused": False}
 
 
+@contextmanager
+def _write_cursor(plant_id: str) -> Iterator[Any]:
+    """Transaction for persisting ladder proposals; in hybrid mode the per-plant conflict lock and no cursor."""
+    if is_hybrid():
+        from src.data.redis_lock import named_lock
+
+        with named_lock(f"conflicts:{plant_id}"):
+            yield None
+        return
+    from src.mcp_servers.inventory_server import get_inv_connection
+
+    with get_inv_connection() as wconn, wconn.transaction(), wconn.cursor(row_factory=dict_row) as wcur:
+        yield wcur
+
+
 def apply_allocation_ladder(
-    read_cur: psycopg.Cursor[Any],
+    read_cur: Any,  # None in hybrid mode
     payload: dict[str, Any],
     snapshot: EvaluationSnapshot,
     order_line_inputs: list[OrderLineInput],
@@ -840,7 +941,12 @@ def apply_allocation_ladder(
         status=meta["status"],
     )
 
-    origin_wh = "W02" if plant_id == "P01" else "W04"
+    if is_hybrid():
+        from src.engine.inventory_engine import origin_warehouse_for
+
+        origin_wh = origin_warehouse_for(plant_id)
+    else:
+        origin_wh = "W02" if plant_id == "P01" else "W04"
     new_items: list[dict[str, Any]] = []
     new_lots: list[dict[str, Any]] = []
     new_handoffs: dict[str, list[str]] = {"logistics": [], "production_planning": [], "rfq": []}
@@ -850,7 +956,6 @@ def apply_allocation_ladder(
     first_urgency: dict[str, Any] | None = None
     min_slack: int | None = None
 
-    from src.mcp_servers.inventory_server import get_inv_connection
 
     for idx, ln in enumerate(order_line_inputs):
         base_item = base_items_payload[idx] if idx < len(base_items_payload) else {}
@@ -946,7 +1051,7 @@ def apply_allocation_ladder(
         l2_prop_id: str | None = None
         l4_prop_id: str | None = None
         if not dry_run and (l2_moves or l4_moves):
-            with get_inv_connection() as wconn, wconn.transaction(), wconn.cursor(row_factory=dict_row) as wcur:
+            with _write_cursor(plant_id) as wcur:
                 if l2_moves:
                     prop_info = _persist_ladder_proposal(
                         wcur,

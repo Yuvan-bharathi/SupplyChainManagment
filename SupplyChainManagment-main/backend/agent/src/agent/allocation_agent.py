@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any
 
@@ -18,6 +19,7 @@ from langgraph.prebuilt import create_react_agent
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
+from src.agent.allocation_fast import FAST_PROMPT_VERSION, run_fast_allocation
 from src.agent.domo_llm import DomoChatModel, extract_first_json_object
 from src.agent.prompts_allocation import (
     ALLOCATION_PROMPT_VERSION,
@@ -29,6 +31,7 @@ from src.engine.inventory_engine import current_plant_date
 from src.logging_setup import setup_logger
 from src.mcp_servers.allocation_server import AllocationToolSession
 from src.mcp_servers.inventory_server import get_inv_connection
+from src.platform.llm import LLMUnavailableError
 
 logger = setup_logger("allocation_agent")
 
@@ -147,6 +150,12 @@ def _build_allocation_tools(
 
 def _enqueue_review_failure(conflict_id: str, errors: list[str]) -> str:
     """Persist failed recommendation attempt into v2 review queue."""
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        return allocation_hybrid.add_review(conflict_id, None, None, "verification_failed_after_repairs", None, errors)
     rev_id = f"REV-{uuid.uuid4().hex[:10].upper()}"
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
@@ -277,6 +286,61 @@ def _run_deterministic_allocation(session: AllocationToolSession, conflict_id: s
     }
 
 
+def _record_run_stats(proposal_id: str | None, model_id: str | None, llm_calls: int, repair_count: int, duration_ms: int) -> None:
+    if not proposal_id:
+        return
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data import allocation_hybrid
+
+        allocation_hybrid.update_proposal(proposal_id, model_id=model_id, llm_calls=llm_calls, repair_count=repair_count,
+                                          duration_ms=duration_ms)
+        return
+    with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            """
+            UPDATE scm.allocation_proposals
+            SET model_id = %s, llm_calls = %s, repair_count = %s, duration_ms = %s
+            WHERE proposal_id = %s;
+            """,
+            (model_id, llm_calls, repair_count, duration_ms, proposal_id),
+        )
+
+
+def _run_fast(conflict_id: str, eval_date: date, t0: float) -> dict[str, Any]:
+    """Fast mode: code builds and prices the options; two short AI calls read the notes and choose."""
+    settings = get_settings()
+    session = AllocationToolSession(
+        as_of_date=eval_date,
+        mode="agent",
+        model_id=settings.domo_model_id,
+        prompt_version=FAST_PROMPT_VERSION,
+    )
+    try:
+        res = run_fast_allocation(session, conflict_id)
+    except LLMUnavailableError as exc:
+        # The AI is down: fall back to the solver-backed deterministic run rather than leave the conflict open.
+        logger.warning(f"AI unavailable for {conflict_id}; using deterministic allocation: {exc}")
+        det = AllocationToolSession(as_of_date=eval_date, mode="deterministic", model_id=None,
+                                    prompt_version=ALLOCATION_PROMPT_VERSION)
+        res = _run_deterministic_allocation(det, conflict_id)
+        res["duration_ms"] = int((time.perf_counter() - t0) * 1000)
+        return res
+    except Exception as exc:
+        rev_id = _enqueue_review_failure(conflict_id, [str(exc)])
+        raise RuntimeError(f"Allocation agent failed for {conflict_id} (review {rev_id}): {exc}") from exc
+
+    res["duration_ms"] = int((time.perf_counter() - t0) * 1000)
+    res["model_id"] = settings.domo_model_id
+    if res.get("proposal_id"):
+        _record_run_stats(res["proposal_id"], settings.domo_model_id, res["llm_calls"], res["repair_count"], res["duration_ms"])
+    elif res["status"] not in ("pending_approval", "needs_information"):
+        res["review_id"] = _enqueue_review_failure(conflict_id, res.get("errors") or ["Recommendation failed verification."])
+        res["status"] = "failed_verification"
+    return res
+
+
 def run_allocation_for_conflict(
     conflict_id: str,
     as_of_date: date | None = None,
@@ -299,6 +363,9 @@ def run_allocation_for_conflict(
         res = _run_deterministic_allocation(session, conflict_id)
         res["duration_ms"] = int((time.perf_counter() - t0) * 1000)
         return res
+
+    if settings.allocation_agent_mode == "fast":
+        return _run_fast(conflict_id, eval_date, t0)
 
     session = AllocationToolSession(
         as_of_date=eval_date,
@@ -389,18 +456,7 @@ def run_allocation_for_conflict(
 
     prop_id = state["submit_result"].get("proposal_id")
     if prop_id:
-        with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    """
-                        UPDATE scm.allocation_proposals
-                        SET model_id = %s,
-                            llm_calls = %s,
-                            repair_count = %s,
-                            duration_ms = %s
-                        WHERE proposal_id = %s;
-                        """,
-                    (model_id, llm_calls, state["repair_count"], duration_ms, prop_id),
-                )
+        _record_run_stats(prop_id, model_id, llm_calls, state["repair_count"], duration_ms)
 
     return {
         "conflict_id": conflict_id,
@@ -447,30 +503,53 @@ def run_allocation_scan_and_propose(
                 f"Safety-net scheduled_scan checked {len(conflicts)} conflict(s); 0 unhandled event gaps.",
                 extra={"trigger": "scheduled_scan", "total_conflicts": len(conflicts), "unhandled_conflicts": 0},
             )
-    results = []
-    for conf in conflicts:
-        cid = conf["conflict_id"]
-        # Skip if already has active pending_approval proposal and wasn't newly opened
+    ids = [c["conflict_id"] for c in conflicts]
+    existing: dict[str, dict[str, Any]] = {}
+    from src.data.backend import is_hybrid
+
+    if ids and is_hybrid():
+        from src.data import allocation_hybrid
+
+        for cid in ids:
+            act = allocation_hybrid.proposals_for_conflict(cid, ("pending_approval", "needs_information"))
+            if act:
+                existing[cid] = act[0]
+    elif ids:
         with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-                cur.execute(
-                    """
-                    SELECT proposal_id, status
-                    FROM scm.allocation_proposals
-                    WHERE conflict_id = %s
-                      AND status IN ('pending_approval', 'needs_information')
-                    ORDER BY created_at DESC LIMIT 1;
-                    """,
-                    (cid,),
-                )
-                existing_prop = cur.fetchone()
-        if existing_prop and not conf.get("is_new"):
-            results.append({
-                "conflict_id": cid,
-                "proposal_id": existing_prop["proposal_id"],
-                "status": existing_prop["status"],
-                "reused_existing": True,
-            })
-            continue
-        res = run_allocation_for_conflict(cid, as_of_date=eval_date, no_llm=no_llm)
-        results.append(res)
-    return results
+            cur.execute(
+                """
+                SELECT DISTINCT ON (conflict_id) conflict_id, proposal_id, status
+                FROM scm.allocation_proposals
+                WHERE conflict_id = ANY(%s)
+                  AND status IN ('pending_approval', 'needs_information')
+                ORDER BY conflict_id, created_at DESC;
+                """,
+                (ids,),
+            )
+            existing = {r["conflict_id"]: r for r in cur.fetchall()}
+
+    results: list[dict[str, Any] | None] = [None] * len(conflicts)
+    todo: list[tuple[int, str]] = []
+    for i, conf in enumerate(conflicts):
+        cid = conf["conflict_id"]
+        prior = existing.get(cid)
+        # Skip if already has active pending_approval proposal and wasn't newly opened
+        if prior and not conf.get("is_new"):
+            results[i] = {"conflict_id": cid, "proposal_id": prior["proposal_id"], "status": prior["status"], "reused_existing": True}
+        else:
+            todo.append((i, cid))
+
+    def one(cid: str) -> dict[str, Any]:
+        try:
+            return run_allocation_for_conflict(cid, as_of_date=eval_date, no_llm=no_llm)
+        except Exception as exc:  # one bad conflict must not stop the others
+            logger.error(f"Allocation failed for {cid}: {exc}", extra={"conflict_id": cid})
+            return {"conflict_id": cid, "proposal_id": None, "status": "failed", "errors": [str(exc)]}
+
+    # Conflicts are independent (each one's orders and material are its own), so they run side by side.
+    workers = min(get_settings().allocation_parallel_workers, max(1, len(todo)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="alloc") as pool:
+        futures = {pool.submit(one, cid): i for i, cid in todo}
+        for fut, i in futures.items():
+            results[i] = fut.result()
+    return [r for r in results if r is not None]

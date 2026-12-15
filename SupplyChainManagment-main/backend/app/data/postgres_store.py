@@ -74,6 +74,7 @@ class PostgresPersistenceStore:
         conn = psycopg.connect(
             self.dsn,
             autocommit=False,
+            connect_timeout=4,
             keepalives=1,
             keepalives_idle=30,
             keepalives_interval=10,

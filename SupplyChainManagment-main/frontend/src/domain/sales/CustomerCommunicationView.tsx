@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Eye, Mail, Plus, Send, ShieldAlert } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
+import { apiClient } from '@/services/api/client';
 
 type CommCategory =
   | 'Order Acknowledgement'
@@ -18,7 +19,7 @@ interface CommItem {
   poNumber: string;
   customer: string;
   type: CommCategory;
-  createdBy: 'Agent' | 'User';
+  createdBy: string;
   status: 'Draft' | 'Approved' | 'Sent';
   plantHeadApproved: boolean;
   createdDate: string;
@@ -72,6 +73,22 @@ const INITIAL_ITEMS: CommItem[] = [
     deliveryDate: '2026-12-21 (Proposed — Unapproved)',
     attachments: [],
   },
+  {
+    id: 'COM-503',
+    orderNumber: 'NPM/PO/2026/0148',
+    poNumber: 'NPM/PO/2026/0148',
+    customer: 'Nexus Precision Manufacturing Pvt. Ltd.',
+    type: 'Missing Information Request',
+    createdBy: 'AI Agent (domo-llm)',
+    status: 'Draft',
+    plantHeadApproved: true,
+    createdDate: '2026-12-14 14:40',
+    to: 'chithragreen2603@gmail.com',
+    subject: 'Action Required: Missing Information for Purchase Order NPM/PO/2026/0148',
+    body: 'Dear Nexus Precision Manufacturing Pvt. Ltd. Team,\n\nThank you for submitting Purchase Order NPM/PO/2026/0148.\n\nPO Summary:\n- PO Number: NPM/PO/2026/0148\n- Material: AL-HSG-204 — Precision CNC-machined aluminum housing\n- Quantity: 1,000 PCS\n- Requested Delivery Date: 2027-01-05\n\nInformation Requested:\nPlease confirm your GSTIN and receiving bay dock contact details so we can finalize order validation.\n\nBest regards,\nOrder Management Team\nManufacturing 360',
+    deliveryDate: '2027-01-05',
+    attachments: [],
+  },
 ];
 
 export const CustomerCommunicationView: React.FC = () => {
@@ -80,12 +97,112 @@ export const CustomerCommunicationView: React.FC = () => {
   const [selectedId, setSelectedId] = useState(INITIAL_ITEMS[0].id);
   const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
   const [preview, setPreview] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [historyOnly, setHistoryOnly] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [orderOptions, setOrderOptions] = useState<Array<{
+    orderNumber: string;
+    poNumber: string;
+    customer: string;
+    email: string;
+    deliveryDate: string;
+  }>>([]);
+  const [draftForm, setDraftForm] = useState({
+    orderNumber: 'NPM/PO/2026/0148',
+    poNumber: 'NPM/PO/2026/0148',
+    customer: 'Nexus Precision Manufacturing Pvt. Ltd.',
+    recipient: 'chithragreen2603@gmail.com',
+    type: 'Missing Information Request' as CommCategory,
+    missingInfoRequest: '',
+    deliveryDate: '2027-01-05',
+  });
   const [msg, setMsg] = useState<string | null>(null);
 
-  const filtered = useMemo(
-    () => (category === 'All' ? items : items.filter((i) => i.type === category)),
-    [items, category],
-  );
+  useEffect(() => {
+    let active = true;
+    const loadCommunications = async () => {
+      try {
+        const res = await apiClient.get<{ items?: any[] }>('/sales/communications');
+        if (!active) return;
+        const remoteItems: CommItem[] = (res.items ?? []).map((r: any) => ({
+          id: r.commId || r.id,
+          orderNumber: r.orderNumber || r.poNumber || '',
+          poNumber: r.poNumber || r.orderNumber || '',
+          customer: r.customer || 'Customer',
+          type: (r.type as CommCategory) || 'Missing Information Request',
+          createdBy: r.createdBy || 'Agent',
+          status: (r.status as 'Draft' | 'Approved' | 'Sent') || 'Draft',
+          plantHeadApproved: r.plantHeadApproved ?? r.type !== 'Delivery Promise Confirmation',
+          createdDate: r.createdDate || '',
+          to: r.recipient || r.to || '',
+          subject: r.subject || '',
+          body: r.body || '',
+          deliveryDate: r.poDetails?.deliveryDate || r.deliveryDate || 'N/A',
+          attachments: r.attachments || [],
+        }));
+        if (remoteItems.length > 0) {
+          const remoteIds = new Set(remoteItems.map((x) => x.id));
+          setItems([...remoteItems.reverse(), ...INITIAL_ITEMS.filter((x) => !remoteIds.has(x.id))]);
+        }
+        const pendingId = sessionStorage.getItem('m360_selected_comm_id');
+        if (pendingId) {
+          sessionStorage.removeItem('m360_selected_comm_id');
+          setSelectedId(pendingId);
+          setViewMode('detail');
+          setMsg(`Loaded AI-composed draft ${pendingId}. Review details and click Send Email to send.`);
+        }
+
+        const [ordRes, poRes] = await Promise.all([
+          apiClient.get<{ items?: any[] }>('/sales/orders').catch(() => ({ items: [] })),
+          apiClient.get<{ items?: any[] }>('/sales/po-inbox').catch(() => ({ items: [] })),
+        ]);
+        if (!active) return;
+        const opts: Array<{
+          orderNumber: string;
+          poNumber: string;
+          customer: string;
+          email: string;
+          deliveryDate: string;
+        }> = [];
+        for (const o of ordRes.items ?? []) {
+          opts.push({
+            orderNumber: o.order_id,
+            poNumber: o.poNumber || o.order_id,
+            customer: o.customerName || 'Customer',
+            email: '',
+            deliveryDate: o.requestedDate || '2026-12-30',
+          });
+        }
+        for (const p of poRes.items ?? []) {
+          opts.push({
+            orderNumber: p.poNumber || p.emailId,
+            poNumber: p.poNumber || p.emailId,
+            customer: p.customer || 'Customer',
+            email: p.sender || '',
+            deliveryDate: p.requestedDate || '2026-12-30',
+          });
+        }
+        if (opts.length > 0) {
+          setOrderOptions(opts);
+        }
+      } catch {
+        // Keep initial items if backend list fails
+      }
+    };
+    loadCommunications();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filtered = useMemo(() => {
+    return items.filter((i) => {
+      if (historyOnly && i.status === 'Draft') return false;
+      if (category !== 'All' && i.type !== category) return false;
+      return true;
+    });
+  }, [items, category, historyOnly]);
   const selected = items.find((i) => i.id === selectedId) ?? filtered[0] ?? items[0];
 
   const isBlocked =
@@ -109,26 +226,24 @@ export const CustomerCommunicationView: React.FC = () => {
             size="sm"
             variant="secondary"
             onClick={() => {
-              const id = `COM-${500 + items.length + 1}`;
-              const created: CommItem = {
-                ...INITIAL_ITEMS[0],
-                id,
-                type: category === 'All' ? 'Order Acknowledgement' : category,
-                status: 'Draft',
-                plantHeadApproved: category !== 'Delivery Promise Confirmation',
-                createdBy: 'Agent',
-                createdDate: '2026-12-09 16:55',
-              };
-              setItems((prev) => [created, ...prev]);
-              setSelectedId(id);
-              setMsg(`Communications Agent generated draft ${id}.`);
+              setDraftOpen((v) => !v);
+              setViewMode('list');
             }}
           >
             <Plus className="w-3.5 h-3.5 mr-1" />
             Generate Draft
           </Button>
-          <Button size="sm" variant="secondary" onClick={() => setMsg('Showing communication history.')}>
-            View Communication History
+          <Button
+            size="sm"
+            variant={historyOnly ? 'primary' : 'secondary'}
+            onClick={() => {
+              const next = !historyOnly;
+              setHistoryOnly(next);
+              setViewMode('list');
+              setMsg(next ? 'Showing sent & approved communication history.' : 'Showing all customer communications.');
+            }}
+          >
+            {historyOnly ? 'Show All Messages' : 'View Communication History'}
           </Button>
         </div>
       </div>
@@ -136,6 +251,130 @@ export const CustomerCommunicationView: React.FC = () => {
       {msg && (
         <Card className="p-3 border border-emerald-300 bg-emerald-50 text-xs text-emerald-900">
           {msg}
+        </Card>
+      )}
+
+      {draftOpen && (
+        <Card className="p-4 space-y-3 text-xs border border-purple-200 bg-purple-50/30">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">Compose New Customer Email Draft with AI</h2>
+            <Button size="sm" variant="ghost" onClick={() => setDraftOpen(false)}>Close</Button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[var(--text-muted)] mb-1">Order / PO</label>
+              <select
+                className="w-full px-2.5 py-1.5 rounded border border-[var(--border-subtle)] bg-white"
+                value={draftForm.orderNumber}
+                onChange={(e) => {
+                  const chosen = orderOptions.find((o) => o.orderNumber === e.target.value);
+                  if (chosen) {
+                    setDraftForm((f) => ({
+                      ...f,
+                      orderNumber: chosen.orderNumber,
+                      poNumber: chosen.poNumber,
+                      customer: chosen.customer,
+                      recipient: chosen.email || f.recipient,
+                      deliveryDate: chosen.deliveryDate,
+                    }));
+                  }
+                }}
+              >
+                {orderOptions.length === 0 ? (
+                  <option value={draftForm.orderNumber}>{draftForm.orderNumber} — {draftForm.customer}</option>
+                ) : (
+                  orderOptions.map((o, idx) => (
+                    <option key={`${o.orderNumber}-${idx}`} value={o.orderNumber}>
+                      {o.orderNumber} — {o.customer}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[var(--text-muted)] mb-1">Communication Type</label>
+              <select
+                className="w-full px-2.5 py-1.5 rounded border border-[var(--border-subtle)] bg-white"
+                value={draftForm.type}
+                onChange={(e) => setDraftForm((f) => ({ ...f, type: e.target.value as CommCategory }))}
+              >
+                {CATEGORIES.filter((c) => c !== 'All').map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[var(--text-muted)] mb-1">Customer Email</label>
+              <input
+                className="w-full px-2.5 py-1.5 rounded border border-[var(--border-subtle)] bg-white"
+                value={draftForm.recipient}
+                onChange={(e) => setDraftForm((f) => ({ ...f, recipient: e.target.value }))}
+                placeholder="customer@company.com"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-[var(--text-muted)] mb-1">Missing Information / Message Instructions</label>
+            <textarea
+              rows={2}
+              className="w-full px-3 py-1.5 rounded border border-[var(--border-subtle)] bg-white"
+              value={draftForm.missingInfoRequest}
+              onChange={(e) => setDraftForm((f) => ({ ...f, missingInfoRequest: e.target.value }))}
+              placeholder="e.g., Please confirm payment terms, GSTIN, and receiving dock contact..."
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={drafting || !draftForm.recipient.trim()}
+              onClick={async () => {
+                setDrafting(true);
+                try {
+                  const res = await apiClient.post<{ ok: boolean; item: any }>('/sales/communications/draft', {
+                    orderNumber: draftForm.orderNumber,
+                    poNumber: draftForm.poNumber,
+                    customer: draftForm.customer,
+                    recipient: draftForm.recipient,
+                    type: draftForm.type,
+                    missingInfoRequest: draftForm.missingInfoRequest || `Provide update for ${draftForm.type}`,
+                    poDetails: { deliveryDate: draftForm.deliveryDate },
+                  });
+                  if (res?.item) {
+                    const r = res.item;
+                    const created: CommItem = {
+                      id: r.commId,
+                      orderNumber: r.orderNumber || draftForm.orderNumber,
+                      poNumber: r.poNumber || draftForm.poNumber,
+                      customer: r.customer || draftForm.customer,
+                      type: (r.type as CommCategory) || draftForm.type,
+                      createdBy: r.createdBy || 'AI Agent',
+                      status: 'Draft',
+                      plantHeadApproved: r.plantHeadApproved ?? true,
+                      createdDate: r.createdDate || '',
+                      to: r.recipient || draftForm.recipient,
+                      subject: r.subject || '',
+                      body: r.body || '',
+                      deliveryDate: draftForm.deliveryDate,
+                      attachments: [],
+                    };
+                    setItems((prev) => [created, ...prev]);
+                    setSelectedId(created.id);
+                    setDraftOpen(false);
+                    setHistoryOnly(false);
+                    setViewMode('detail');
+                    setMsg(`AI generated draft ${created.id} for ${created.to}. Review and click Send Email.`);
+                  }
+                } catch (err) {
+                  setMsg(err instanceof Error ? err.message : 'Failed to generate draft.');
+                } finally {
+                  setDrafting(false);
+                }
+              }}
+            >
+              {drafting ? 'Composing with AI...' : 'Compose Draft with AI'}
+            </Button>
+          </div>
         </Card>
       )}
 
@@ -165,10 +404,10 @@ export const CustomerCommunicationView: React.FC = () => {
             <thead className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
               <tr>
                 <th className="py-2 pr-3">Comm ID</th>
-                <th className="py-2 pr-3">Order Number</th>
+                <th className="py-2 pr-3">Order / PO</th>
                 <th className="py-2 pr-3">Customer</th>
+                <th className="py-2 pr-3">Customer Email</th>
                 <th className="py-2 pr-3">Communication Type</th>
-                <th className="py-2 pr-3">Created By</th>
                 <th className="py-2 pr-3">Status</th>
                 <th className="py-2 pr-3">Created Date</th>
                 <th className="py-2">Action</th>
@@ -189,8 +428,8 @@ export const CustomerCommunicationView: React.FC = () => {
                   <td className="py-2 pr-3 font-mono">{i.id}</td>
                   <td className="py-2 pr-3 font-mono">{i.orderNumber}</td>
                   <td className="py-2 pr-3">{i.customer}</td>
+                  <td className="py-2 pr-3 font-mono text-[11px] text-purple-700">{i.to || '—'}</td>
                   <td className="py-2 pr-3">{i.type}</td>
-                  <td className="py-2 pr-3">{i.createdBy}</td>
                   <td className="py-2 pr-3">
                     <Badge
                       variant={
@@ -250,11 +489,33 @@ export const CustomerCommunicationView: React.FC = () => {
             <Button
               size="sm"
               variant="primary"
-              disabled={isBlocked || selected.status === 'Sent'}
-              onClick={() => updateSelected({ status: 'Sent' }, `Sent email ${selected.id} to ${selected.to}.`)}
+              disabled={isBlocked || selected.status === 'Sent' || sending}
+              onClick={async () => {
+                setSending(true);
+                try {
+                  const res = await apiClient.post<{ ok: boolean; smtpSent?: boolean }>(
+                    `/sales/communications/${encodeURIComponent(selected.id)}/send`,
+                    {
+                      recipient: selected.to,
+                      subject: selected.subject,
+                      body: selected.body,
+                    },
+                  );
+                  if (res?.ok) {
+                    updateSelected(
+                      { status: 'Sent' },
+                      `Email ${selected.id} sent via SMTP to ${selected.to}.`,
+                    );
+                  }
+                } catch (err: any) {
+                  setMsg(`Send failed: ${err?.message || 'Unable to send email.'}`);
+                } finally {
+                  setSending(false);
+                }
+              }}
             >
               <Send className="w-3.5 h-3.5 mr-1" />
-              Send Email
+              {sending ? 'Sending...' : 'Send Email'}
             </Button>
           </div>
         </div>
@@ -299,13 +560,17 @@ export const CustomerCommunicationView: React.FC = () => {
         </div>
 
         {preview ? (
-          <div className="p-4 rounded border border-[var(--border-subtle)] bg-slate-50 whitespace-pre-wrap">
+          <div className="p-4 rounded border border-[var(--border-subtle)] bg-slate-50 whitespace-pre-wrap leading-relaxed font-sans text-xs">
+            <div className="pb-2 mb-3 border-b border-slate-200 text-[11px] text-slate-600 space-y-0.5">
+              <div><strong>To:</strong> {selected.to}</div>
+              <div><strong>Subject:</strong> {selected.subject}</div>
+            </div>
             {selected.body}
           </div>
         ) : (
           <textarea
-            rows={6}
-            className="w-full p-3 rounded border border-[var(--border-subtle)]"
+            rows={11}
+            className="w-full p-3 rounded border border-[var(--border-subtle)] font-sans leading-relaxed"
             value={selected.body}
             onChange={(e) => updateSelected({ body: e.target.value }, 'Edited draft body.')}
           />

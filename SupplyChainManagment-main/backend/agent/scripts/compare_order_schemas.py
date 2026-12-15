@@ -3,12 +3,12 @@ from pathlib import Path
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 
 def main():
     settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    url = admin_database_url()
     
     with psycopg.connect(url) as conn:
         with conn.cursor() as cur:

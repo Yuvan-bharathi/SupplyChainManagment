@@ -26,12 +26,24 @@ export const DEFAULT_PRODUCTION_IDENTITY: UserIdentity = {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const DEV_SESSION_KEY = 'm360_dev_user';
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<UserIdentity>(DEFAULT_PRODUCTION_IDENTITY);
-  const [currentPlant, setCurrentPlant] = useState<string>('P01');
+  const initialDevUser = useMemo<UserIdentity | null>(() => {
+    if (!import.meta.env.DEV) return null;
+    try {
+      const raw = sessionStorage.getItem(DEV_SESSION_KEY);
+      return raw ? (JSON.parse(raw) as UserIdentity) : null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const [currentUser, setCurrentUser] = useState<UserIdentity>(initialDevUser ?? DEFAULT_PRODUCTION_IDENTITY);
+  const [currentPlant, setCurrentPlant] = useState<string>(initialDevUser?.allowedPlants?.[0] ?? 'P01');
   const [tenantId, setTenantId] = useState<string>('T001');
   const [authMode, setAuthMode] = useState<'auth0' | 'dev'>(import.meta.env.DEV ? 'dev' : 'auth0');
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(Boolean(initialDevUser));
   const [authLoading, setAuthLoading] = useState<boolean>(true);
 
   const isSimulatedDev = import.meta.env.DEV && authMode !== 'auth0';
@@ -115,6 +127,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setSimulatedUser = (user: UserIdentity) => {
     if (import.meta.env.DEV) {
+      try {
+        sessionStorage.setItem(DEV_SESSION_KEY, JSON.stringify(user));
+      } catch {
+        // ignore storage errors
+      }
       setAuthMode('dev');
       setCurrentUser(user);
       setIsAuthenticated(true);
@@ -132,6 +149,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const returnTo = encodeURIComponent(window.location.origin);
       window.location.assign(`/auth/logout?return_to=${returnTo}`);
       return;
+    }
+    try {
+      sessionStorage.removeItem(DEV_SESSION_KEY);
+    } catch {
+      // ignore storage errors
     }
     setIsAuthenticated(false);
     setCurrentUser(DEFAULT_PRODUCTION_IDENTITY);

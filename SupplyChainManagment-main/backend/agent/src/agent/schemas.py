@@ -207,9 +207,9 @@ class InventoryCheckRequest(BaseModel):
         default="dataset",
         description="Source of the order: intake (email orders) or dataset (customer_orders)"
     )
-    plant_id: Literal["P01", "P02"] | None = Field(
+    plant_id: str | None = Field(
         default=None,
-        description="Plant ID: Chennai P01, Noida P02. If omitted, uses default plant."
+        description="Plant ID (e.g. a manufacturing360 plant id, or legacy P01/P02). If omitted, uses the default plant."
     )
     trigger: Literal["new_order", "order_amended", "supplier_date_moved", "rerun"] = Field(
         default="new_order",
@@ -332,7 +332,7 @@ class InventoryResult(BaseModel):
     request_id: str
     order_id: str
     plant_id: str
-    plant_source: Literal["order", "request", "rule", "default"] | None = None
+    plant_source: Literal["order", "request", "rule", "product", "default"] | None = None
     as_of: str
     overall_route: Literal[
         "stock_available",

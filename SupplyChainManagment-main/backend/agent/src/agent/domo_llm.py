@@ -391,7 +391,23 @@ class DomoChatModel(BaseChatModel):
             raise
 
     def _parse_and_validate_output(self, raw_output: str) -> AIMessage:
-        """Parse, validate against Pydantic schema, and convert into AIMessage with tool_calls."""
+        """Parse, validate against Pydantic schema, and convert into AIMessage with tool_calls.
+
+        With no tools bound the JSON protocol is never requested (see _build_system_prompt_with_tools), so the
+        reply is plain text: return it as is. Demanding JSON there made every plain call (delivery-date
+        explanation, orchestration summary) fail three paid retries and fall back silently.
+        """
+        if not self.bound_tools:
+            text = (raw_output or "").strip()
+            if not text:
+                raise ValueError("Empty response from Domo LLM.")
+            try:  # a {"final_answer": ...} object is still unwrapped for backward compatibility
+                data = json.loads(extract_first_json_object(text))
+                if isinstance(data, dict) and "final_answer" in data:
+                    return AIMessage(content=DomoFinalAnswerPayload.model_validate(data).final_answer)
+            except (ValueError, TypeError):
+                pass
+            return AIMessage(content=text)
         json_str = extract_first_json_object(raw_output)
         data = json.loads(json_str)
 

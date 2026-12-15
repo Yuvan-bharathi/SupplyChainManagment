@@ -2,19 +2,22 @@
 
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 import psycopg
 from psycopg import sql
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from src.config import get_settings
+from src.platform.admin_db import admin_database_url, secret_setting
 
 ROLE_NAME = "inventory_agent_service"
-ROLE_PASSWORD = "InventoryAgent#Secure2026!"
+# The password lives only in the git-ignored .env (INVENTORY_DATABASE_URL), never in code.
+ROLE_URL = secret_setting("INVENTORY_DATABASE_URL")
+if not ROLE_URL:
+    raise SystemExit("Set INVENTORY_DATABASE_URL (with the role's password) in the git-ignored .env first.")
+ROLE_PASSWORD = unquote(urlsplit(ROLE_URL).password or "")
 
 def setup_and_verify():
-    settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    admin_url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    admin_url = admin_database_url()
 
     print(f"1. Provisioning role '{ROLE_NAME}' as neondb_owner...")
     with psycopg.connect(admin_url) as conn:
@@ -78,7 +81,7 @@ def setup_and_verify():
                 cur.execute(sql.SQL("REVOKE DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM {}").format(sql.Identifier(ROLE_NAME)))
 
     print("\n2. Connecting as 'inventory_agent_service' to prove least-privilege...")
-    role_url = f"postgresql://{ROLE_NAME}:{ROLE_PASSWORD.replace('#', '%23').replace('!', '%21')}@{host_part}/supply_chain_management?sslmode=require"
+    role_url = ROLE_URL
 
     with psycopg.connect(role_url) as conn:
         with conn.cursor() as cur:

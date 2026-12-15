@@ -4,11 +4,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import psycopg
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 
 s = get_settings()
 host_part = s.database_url.split("@")[1]
-owner_url = os.getenv("OWNER_DATABASE_URL", f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}")
+owner_url = os.getenv("OWNER_DATABASE_URL") or admin_database_url(None)
 
 with psycopg.connect(owner_url) as conn:
     with conn.cursor() as cur:

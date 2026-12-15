@@ -34,11 +34,14 @@ def list_orders(
     at_risk: bool | None = None,
     q: str | None = Query(default=None, description="Search order id / PO number"),
     sort: str = Query(default="created_desc", description="created_desc|created_asc|requested_asc|days_late_desc|value_desc"),
+    stage: int | None = Query(default=None, ge=1, le=6, description="Pipeline stage 1-6 (see GET /dashboard/summary)"),
+    open_only: bool = Query(default=False, description="Exclude closed, declined and cancelled orders"),
     _p: Principal = Depends(READ),
 ) -> dict[str, Any]:
     rows, meta = read_models.list_orders(
         page=page, workflow_state=workflow_state, date_status=date_status, plant_id=plant_id, customer=customer,
         source=source, requested_from=requested_from, requested_to=requested_to, at_risk=at_risk, q=q, sort=sort,
+        stage=stage, open_only=open_only,
     )
     return envelope(rows, meta=meta)
 

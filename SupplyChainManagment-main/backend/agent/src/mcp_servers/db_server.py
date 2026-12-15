@@ -11,6 +11,8 @@ from psycopg.rows import dict_row
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
+from src.data.factory import get_order_store
 from src.logging_setup import setup_logger, redact_pii
 from src.agent.schemas import OrderPayload, EnquiryPayload
 from src.agent.guardrails import calculate_order_confidence, calculate_enquiry_confidence
@@ -28,8 +30,11 @@ def get_db_pool() -> ConnectionPool:
     """Initialize or return the persistent connection pool."""
     global _pool
     if _pool is None:
+        from src.data.m360_guard import assert_not_protected
+
         _pool = ConnectionPool(
-            conninfo=settings.database_url,
+            conninfo=assert_not_protected(settings.database_url, "the intake database pool",
+                                          settings.manufacturing_database_url),
             min_size=settings.db_pool_min_size,
             max_size=settings.db_pool_max_size,
             timeout=10.0,
@@ -45,6 +50,34 @@ def get_db_connection():
     pool = get_db_pool()
     with pool.connection() as conn:
         yield conn
+
+
+def _save_order_redis(payload: OrderPayload, final_status: str, final_confidence: float,
+                      matched_customer_id: str | None, latest_item_date: str | None) -> dict[str, Any]:
+    """Hybrid backend: same effects as the SQL transaction, stored in Redis (outbox events fire like the old triggers)."""
+    from src.data.redis_orders import sender_email
+
+    store = get_order_store()
+    store.record_email(payload.email_message_id, payload.sender, payload.subject, payload.received_at,
+                       "order" if final_status != "needs_review" else "needs_review")
+    res = store.save_order(
+        {"email_message_id": payload.email_message_id, "client_name": payload.client_name,
+         "po_number": payload.po_number, "customer_po_no": payload.po_number, "customer_tax_id": payload.customer_tax_id,
+         "currency": payload.currency, "currency_code": payload.currency, "total_amount": payload.total_amount,
+         "payment_terms": payload.payment_terms, "ship_to": payload.ship_to_address,
+         "ship_to_address": payload.ship_to_address, "requested_date": latest_item_date, "status": final_status,
+         "confidence": final_confidence, "raw_extraction": payload.raw_extraction, "customer_id": matched_customer_id},
+        [it.model_dump() for it in payload.items],
+    )
+    try:  # optional conversion linking, as in the SQL path
+        kw = payload.items[0].product if payload.items else None
+        enq = store.find_open_enquiry(sender_email(payload.sender), kw)
+        if enq:
+            store.link_enquiry(int(enq["id"]), int(res["id"]))
+    except Exception as link_err:  # noqa: BLE001
+        logger.debug(f"Optional enquiry linking skipped: {link_err}")
+    return {"order_id": res["id"], "status": final_status, "confidence": final_confidence,
+            "items_count": len(payload.items)}
 
 
 @retry(
@@ -67,6 +100,8 @@ def is_email_already_processed(message_id: str) -> bool:
         return False
 
     clean_id = message_id.strip()
+    if is_hybrid():
+        return get_order_store().email_processed(clean_id)
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
@@ -104,6 +139,9 @@ def find_existing_order(client_name: str, po_number: str | None = None) -> dict[
 
     clean_client = client_name.strip()
     clean_po = po_number.strip()
+
+    if is_hybrid():
+        return get_order_store().find_existing_order(clean_client, clean_po)
 
     with get_db_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
@@ -205,6 +243,9 @@ def save_order(order: dict[str, Any]) -> dict[str, Any]:
                 pass
     if parsed_dates:
         latest_item_date = max(parsed_dates).isoformat()
+
+    if is_hybrid():
+        return _save_order_redis(payload, final_status, final_confidence, matched_customer_id, latest_item_date)
 
     with get_db_connection() as conn:
         with conn.transaction():
@@ -374,6 +415,11 @@ def find_open_enquiry(contact_email: str, product: str | None = None) -> dict[st
         return None
 
     clean_email = contact_email.strip().lower()
+    if is_hybrid():
+        row = get_order_store().find_open_enquiry(clean_email, product)
+        keep = ("id", "email_message_id", "client_name", "contact_email", "enquiry_type", "product", "quantity",
+                "target_price", "status", "confidence", "created_at")
+        return {k: row.get(k) for k in keep} if row else None
     with get_db_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cur:
             if product and product.strip():
@@ -455,6 +501,20 @@ def save_enquiry(
     payload.confidence = final_confidence
     payload.raw_extraction["notes"] = notes
     payload.raw_extraction["server_evaluated_confidence"] = final_confidence
+
+    if is_hybrid():
+        store = get_order_store()
+        store.record_email(email_message_id, sender, subject, received_at, "enquiry")
+        return store.save_enquiry(
+            email_message_id,
+            {"client_name": payload.client_name, "contact_email": payload.contact_email,
+             "contact_phone": payload.contact_phone, "enquiry_type": payload.enquiry_type, "product": payload.product,
+             "quantity": payload.quantity, "target_price": payload.target_price, "currency": payload.currency,
+             "expected_delivery_date": payload.expected_delivery_date, "message_summary": payload.message_summary,
+             "missing_information": payload.missing_information, "status": payload.status,
+             "converted_order_id": payload.converted_order_id, "confidence": payload.confidence,
+             "raw_extraction": payload.raw_extraction},
+        )
 
     with get_db_connection() as conn:
         with conn.transaction():
@@ -568,6 +628,10 @@ def record_non_order_email(
     norm_classification = classification.strip().lower()
     if norm_classification not in valid_classifications:
         norm_classification = "not_order"
+
+    if is_hybrid():
+        get_order_store().record_email(message_id, sender, subject, received_at, norm_classification)
+        return {"status": "recorded", "message_id": message_id, "classification": norm_classification, "reason": reason}
 
     with get_db_connection() as conn:
         with conn.transaction():

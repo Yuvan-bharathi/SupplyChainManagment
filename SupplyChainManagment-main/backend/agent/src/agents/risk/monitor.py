@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 
 from src.agents.risk import rules
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 from src.platform.db import connection, fetch_all, to_jsonable
 from src.platform.events import emit_event
@@ -24,6 +25,10 @@ logger = setup_logger("risk_monitor")
 
 
 def _promise_rows() -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return risk_hybrid.promise_rows()
     return fetch_all(
         """
         SELECT dp.order_id, o.plant_id, COALESCE(dp.override_delivery_date, dp.complete_delivery_date) AS promised_date,
@@ -37,6 +42,10 @@ def _promise_rows() -> list[dict[str, Any]]:
 
 
 def _slippage_rows() -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return risk_hybrid.slippage_rows(_lot_stage_breakdown)
     proposals = fetch_all(
         """
         SELECT dp.order_id, o.plant_id, dp.status, dp.lots,
@@ -78,6 +87,10 @@ def _slippage_rows() -> list[dict[str, Any]]:
 
 
 def _stuck_rows() -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return risk_hybrid.stuck_rows()
     return fetch_all(
         """
         SELECT run_id, order_id, plant_id, state, EXTRACT(EPOCH FROM (now() - updated_at)) / 3600.0 AS age_hours
@@ -90,6 +103,10 @@ def _stuck_rows() -> list[dict[str, Any]]:
 
 
 def _shortage_rows() -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return risk_hybrid.shortage_rows()
     return fetch_all(
         """
         SELECT material_id, plant_id, SUM(qty_short) AS qty_short, MIN(shortage_date) AS first_shortage_date,
@@ -100,6 +117,10 @@ def _shortage_rows() -> list[dict[str, Any]]:
 
 
 def _supplier_rows() -> list[dict[str, Any]]:
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return risk_hybrid.supplier_rows()
     return fetch_all(
         """
         SELECT st.supplier_id, AVG(st.on_time_rate) AS on_time_rate, AVG(st.mean_slip_days) AS mean_slip_days,
@@ -126,6 +147,12 @@ def evaluate(today: date) -> list[rules.AlertCandidate]:
 
 
 def persist(cands: list[rules.AlertCandidate], scan_started: datetime) -> dict[str, int]:
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        h_out, h_new = risk_hybrid.persist(cands, scan_started)
+        _draft_delay_alerts(h_new)
+        return h_out
     opened = refreshed = resolved = 0
     new_alerts: list[rules.AlertCandidate] = []
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -200,6 +227,10 @@ def run_risk_scan(today: date | None = None) -> dict[str, int]:
 
 def daily_briefing(plant_id: str | None = None) -> dict[str, Any]:
     """Morning summary for leaders: open alerts by severity/type, top items, promises due this week."""
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return to_jsonable(risk_hybrid.briefing(plant_id))
     params: list[Any] = []
     plant_clause = ""
     if plant_id:

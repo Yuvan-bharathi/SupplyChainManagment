@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Warehouse,
   Users,
@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Cog,
 } from 'lucide-react';
+import { fetchOverviewCounts } from './plantHeadService';
 
 interface GaugeProps {
   value: number;
@@ -115,6 +116,13 @@ const DonutGauge: React.FC<DonutGaugeProps> = ({ percentage, color }) => {
 export const PlantHeadWarehouseOverviewView: React.FC = () => {
   const [showInbound, setShowInbound] = useState(true);
   const [showOutbound, setShowOutbound] = useState(true);
+  const [whCounts, setWhCounts] = useState<Record<string, number> | null>(null);
+
+  useEffect(() => {
+    fetchOverviewCounts('warehouse')
+      .then((res) => setWhCounts(res.counts))
+      .catch(() => {});
+  }, []);
   const resourceDepts = [
     { name: 'Inventory Control', count: 41, barPct: 32, color: 'bg-rose-500' },
     { name: 'Order Fulfillment', count: 134, barPct: 88, color: 'bg-indigo-600' },
@@ -196,6 +204,15 @@ export const PlantHeadWarehouseOverviewView: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {whCounts && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm"><div className="text-slate-500">Warehouses</div><div className="text-lg font-bold text-slate-900">{whCounts.totalWarehouses ?? 2}</div></div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm"><div className="text-slate-500">Confirmed Ready to Ship</div><div className="text-lg font-bold text-emerald-600">{whCounts.confirmedReadyToShip ?? 0}</div></div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm"><div className="text-slate-500">Pending Orders</div><div className="text-lg font-bold text-amber-600">{whCounts.pendingOrders ?? 0}</div></div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-sm"><div className="text-slate-500">Active Shipments</div><div className="text-lg font-bold text-slate-900">{whCounts.activeShipments ?? 0}</div></div>
+        </div>
+      )}
 
       {/* Main Layout */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">

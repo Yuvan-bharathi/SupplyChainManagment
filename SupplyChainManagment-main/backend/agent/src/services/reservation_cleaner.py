@@ -21,6 +21,15 @@ def release_expired_reservations() -> dict[str, int]:
         Dictionary with count of expired FG and Raw Material reservations released.
     """
     logger.info("Executing scheduled reservation cleanup scan")
+    from src.data.backend import is_hybrid
+
+    if is_hybrid():
+        from src.data.factory import get_inventory_store
+
+        res = get_inventory_store().release_expired()
+        logger.info(f"Reservation cleanup completed. Released {res['fg_released']} FG reservations, "
+                    f"{res['rm_released']} RM reservations.")
+        return {"fg_released": res["fg_released"], "raw_released": res["rm_released"]}
     now_utc = datetime.now(timezone.utc)
     fg_released_count = 0
     raw_released_count = 0

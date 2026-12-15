@@ -1,88 +1,179 @@
-import React, { useState } from 'react';
-import { Bot, CheckCircle2, Play, RefreshCw, Send, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bot, CheckCircle2, Clock, Loader2, Play, Send, ShieldAlert } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
+import { apiClient } from '@/services/api/client';
 import { INITIAL_ORDERS } from './salesService';
 
 type ExecStatus = 'Waiting' | 'Running' | 'Completed' | 'Failed';
 
+interface AgentCardData {
+  name: string;
+  status: ExecStatus;
+  summary: string;
+  confidence: string;
+  warning: string;
+}
+
+const AGENT_TEMPLATES: AgentCardData[] = [
+  { name: 'Inventory Agent', status: 'Waiting', summary: 'Checking FG & raw material stock...', confidence: '—', warning: '' },
+  { name: 'Allocation Agent', status: 'Waiting', summary: 'Evaluating lot reservation...', confidence: '—', warning: '' },
+  { name: 'RFQ Agent', status: 'Waiting', summary: 'Checking supplier lead times...', confidence: '—', warning: '' },
+  { name: 'Planning Agent', status: 'Waiting', summary: 'Checking work center capacity...', confidence: '—', warning: '' },
+  { name: 'Transportation Agent', status: 'Waiting', summary: 'Estimating carrier transit...', confidence: '—', warning: '' },
+  { name: 'Date Validator', status: 'Waiting', summary: 'Validating commitment date...', confidence: '—', warning: '' },
+];
+
 export const FeasibilityWorkspaceView: React.FC = () => {
   const { navigate } = useRouter();
+  const [ordersList, setOrdersList] = useState<Array<{
+    id: string;
+    poNumber: string;
+    customerName: string;
+    material: string;
+    quantity: number;
+    uom: string;
+    requestedDate: string;
+    proposedDate?: string | null;
+    plant: string;
+    status: string;
+    riskLevel: string;
+    confidence: number;
+    shipTo: string;
+  }>>(INITIAL_ORDERS.map((o) => ({ ...o })));
   const [orderId, setOrderId] = useState(INITIAL_ORDERS[1].id);
-  const order = INITIAL_ORDERS.find((o) => o.id === orderId) ?? INITIAL_ORDERS[1];
+  const order = ordersList.find((o) => o.id === orderId) ?? ordersList[0] ?? INITIAL_ORDERS[1];
   const [execStatus, setExecStatus] = useState<ExecStatus>('Completed');
+  const [agents, setAgents] = useState<AgentCardData[]>(AGENT_TEMPLATES);
+  const [livePlan, setLivePlan] = useState<any | null>(null);
+  const [deptAlerts, setDeptAlerts] = useState<any[]>([]);
+  const [generatingSo, setGeneratingSo] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const runTokenRef = useRef(0);
 
-  const agents = [
-    {
-      name: 'Inventory Agent',
-      status: execStatus,
-      timestamp: '2026-12-09 16:40:12',
-      duration: '1.2s',
-      inputs: 'scm.finished_goods_stock, scm.inventory_stock',
-      summary: 'FG Available: 250 PCS • Shortfall: 350 PCS',
-      detail: 'Reserved 250 PCS FG; 350 PCS routed to production with 85% BOM ready.',
-      confidence: '94%',
-      warning: 'Alloy Steel Bar short by 120 KG',
-    },
-    {
-      name: 'Allocation Agent',
-      status: execStatus,
-      timestamp: '2026-12-09 16:40:14',
-      duration: '1.8s',
-      inputs: 'scm.allocation_proposals, scm.fg_reservations',
-      summary: 'Lot A (250 FG) + Lot B (350 Prod)',
-      detail: 'No donor preemption required; planner approval pending.',
-      confidence: '91%',
-      warning: '',
-    },
-    {
-      name: 'RFQ Agent',
-      status: execStatus,
-      timestamp: '2026-12-09 16:40:16',
-      duration: '1.5s',
-      inputs: 'scm.rfq_recommendations, scm.supplier_lead_time_stats',
-      summary: 'Recommended: Bharat Forge (Arrival: 2026-12-18)',
-      detail: 'P80 lead time 4 days; 96% on-time reliability.',
-      confidence: '88%',
-      warning: 'Material arrives 2 days after requested date',
-    },
-    {
-      name: 'Planning Agent',
-      status: execStatus,
-      timestamp: '2026-12-09 16:40:18',
-      duration: '2.1s',
-      inputs: 'scm.work_centers, scm.planning_results',
-      summary: 'CNC-02 • Completion: 2026-12-20 (PLN-4091)',
-      detail: '80% utilized; 350 PCS scheduled 2026-12-19 to 2026-12-20.',
-      confidence: '86%',
-      warning: '',
-    },
-    {
-      name: 'Transportation Agent',
-      status: execStatus,
-      timestamp: '2026-12-09 16:40:20',
-      duration: '0.9s',
-      inputs: 'scm.transport_stats, scm.carriers',
-      summary: 'BlueDart Surface • P50: 1d, P80: 2d',
-      detail: 'Estimated delivery 2026-12-21 to Chakan MIDC, Pune.',
-      confidence: '90%',
-      warning: '',
-    },
-    {
-      name: 'Date Validator',
-      status: execStatus,
-      timestamp: '2026-12-09 16:40:21',
-      duration: '0.4s',
-      inputs: 'scm.order_date_proposals, CAL-STD',
-      summary: 'Proposed: 2026-12-21 (Validated)',
-      detail: 'Passed all 6 deterministic chronology & working-day rules.',
-      confidence: '95%',
-      warning: '+5 days variance vs customer requested date',
-    },
-  ];
+  const loadDeptGate = async (targetId: string) => {
+    try {
+      const res = await apiClient.get<{ items?: any[] }>(
+        `/sales/department-alerts?orderId=${encodeURIComponent(targetId)}`,
+      );
+      setDeptAlerts(res.items ?? []);
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
+  const runFeasibilityAgent = async (targetId: string) => {
+    const token = ++runTokenRef.current;
+    setExecStatus('Running');
+    setBanner(`Running Feasibility Agents dynamically for ${targetId}...`);
+    setAgents(
+      AGENT_TEMPLATES.map((a, idx) => ({
+        ...a,
+        status: idx === 0 ? 'Running' : 'Waiting',
+      })),
+    );
+    try {
+      const res = await apiClient.post<{ ok: boolean; plan?: any; source?: string }>(
+        `/sales/orders/${encodeURIComponent(targetId)}/feasibility`,
+      );
+      if (runTokenRef.current !== token) return;
+      if (res?.plan) {
+        setLivePlan(res.plan);
+        const finalAgents: AgentCardData[] = (res.plan.agents ?? AGENT_TEMPLATES).map((a: any) => ({
+          name: a.name,
+          status: 'Completed' as ExecStatus,
+          summary: a.summary || '',
+          confidence: a.confidence || '90%',
+          warning: a.warning || '',
+        }));
+
+        for (let i = 0; i < finalAgents.length; i++) {
+          if (runTokenRef.current !== token) return;
+          setAgents(
+            finalAgents.map((fa, idx) => {
+              if (idx <= i) return fa;
+              if (idx === i + 1) {
+                return { ...AGENT_TEMPLATES[idx], status: 'Running' };
+              }
+              return AGENT_TEMPLATES[idx];
+            }),
+          );
+          await new Promise((r) => setTimeout(r, 160));
+        }
+        if (runTokenRef.current !== token) return;
+        setExecStatus('Completed');
+        await loadDeptGate(targetId);
+        setBanner(
+          `Feasibility completed for ${targetId}. Department alerts sent to Inventory/Warehouse, Procurement, Production, and Logistics logins.`,
+        );
+      }
+    } catch (err) {
+      if (runTokenRef.current !== token) return;
+      setExecStatus('Failed');
+      setAgents((prev) => prev.map((a) => (a.status === 'Running' ? { ...a, status: 'Failed' } : a)));
+      setBanner(err instanceof Error ? err.message : `Feasibility run failed for ${targetId}.`);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const res = await apiClient.get<{ items?: any[] }>('/sales/orders');
+        if (!active) return;
+        const mapped = (res.items ?? []).map((o) => ({
+          id: o.order_id || o.id,
+          poNumber: o.poNumber || o.order_id,
+          customerName: o.customerName || 'Customer',
+          material: o.material || o.materialCode || 'Component Assembly',
+          quantity: Number(o.totalQty ?? 100),
+          uom: o.uom || 'PCS',
+          requestedDate: o.requestedDate || '2026-12-30',
+          proposedDate: o.promisedDate || o.requestedDate || '2026-12-30',
+          plant: o.plant_id || 'P01',
+          status: o.status || 'FEASIBILITY_PENDING',
+          riskLevel: o.risk || 'Medium',
+          confidence: 0.88,
+          shipTo: o.shipTo || 'Chennai Plant (P01)',
+        }));
+        if (mapped.length > 0) setOrdersList(mapped);
+
+        const pendingId = sessionStorage.getItem('m360_feasibility_order_id');
+        if (pendingId) {
+          sessionStorage.removeItem('m360_feasibility_order_id');
+          setOrderId(pendingId);
+          await runFeasibilityAgent(pendingId);
+        } else if (mapped.length > 0) {
+          setOrderId(mapped[0].id);
+          await runFeasibilityAgent(mapped[0].id);
+        }
+      } catch {
+        // Keep fallback orders if backend unavailable
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const proposedDate = livePlan?.proposedCommitment ?? order.proposedDate ?? order.requestedDate;
+  const varianceDays = Number(livePlan?.dateVarianceDays ?? 0);
+  const riskLevel = livePlan?.risk ?? order.riskLevel;
+  const confidencePct = livePlan?.confidence
+    ? Number(livePlan.confidence) > 1
+      ? Math.round(Number(livePlan.confidence))
+      : Math.round(Number(livePlan.confidence) * 100)
+    : Math.round(order.confidence * 100);
+  const delayReason = livePlan?.delayReason ?? 'Evaluating inventory, production, and logistics...';
+  const completedAgents = agents.filter((a) => a.status === 'Completed').length;
+  const deptOnlyAlerts = deptAlerts.filter((a) => a.department !== 'Plant Head');
+  const phAlert = deptAlerts.find((a) => a.department === 'Plant Head');
+  const allDeptsApproved = deptOnlyAlerts.length >= 4 && deptOnlyAlerts.every((a) => a.status === 'Approved');
+  const plantHeadApproved = phAlert?.status === 'Approved' || order.status === 'CONFIRMED';
+  const canGenerateSalesOrder = allDeptsApproved && plantHeadApproved;
 
   return (
     <div className="space-y-5">
@@ -94,9 +185,13 @@ export const FeasibilityWorkspaceView: React.FC = () => {
           <select
             className="px-2.5 py-1 text-xs rounded-lg border border-[var(--border-subtle)] font-mono"
             value={orderId}
-            onChange={(e) => setOrderId(e.target.value)}
+            onChange={(e) => {
+              const id = e.target.value;
+              setOrderId(id);
+              void runFeasibilityAgent(id);
+            }}
           >
-            {INITIAL_ORDERS.map((o) => (
+            {ordersList.map((o) => (
               <option key={o.id} value={o.id}>
                 {o.id} ({o.poNumber})
               </option>
@@ -107,44 +202,37 @@ export const FeasibilityWorkspaceView: React.FC = () => {
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => {
-              setExecStatus('Running');
-              setTimeout(() => {
-                setExecStatus('Completed');
-                setBanner(`Re-ran all 6 feasibility agents for ${order.id}.`);
-              }, 350);
-            }}
+            disabled={execStatus === 'Running'}
+            onClick={() => void runFeasibilityAgent(order.id)}
           >
             <Play className="w-3.5 h-3.5 mr-1" />
-            Run Feasibility Again
-          </Button>
-          <Button size="sm" variant="secondary" onClick={() => navigate('/app/live-orders')}>
-            View Agent Details
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setBanner('Risk Explanation: Alloy Steel Bar shortage + 4d supplier lead time.')}
-          >
-            View Risk Explanation
-          </Button>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setBanner(`Recalculation requested for ${order.id}.`)}
-          >
-            <RefreshCw className="w-3.5 h-3.5 mr-1" />
-            Request Recalculation
+            {execStatus === 'Running' ? 'Running Agents...' : 'Run Feasibility Again'}
           </Button>
           <Button
             size="sm"
             variant="primary"
-            onClick={() =>
-              setBanner(`Submitted proposed date (${order.proposedDate ?? '2026-12-21'}) for Plant Head Approval.`)
+            disabled={execStatus === 'Running' || !canGenerateSalesOrder || generatingSo}
+            title={
+              canGenerateSalesOrder
+                ? 'Generate Final Sales Order'
+                : 'Blocked until all 4 departments and Plant Head approve'
             }
+            onClick={async () => {
+              setGeneratingSo(true);
+              try {
+                const res = await apiClient.post<{ ok: boolean; salesOrderNumber: string }>(
+                  `/sales/orders/${encodeURIComponent(order.id)}/generate-sales-order`,
+                );
+                setBanner(`Final Sales Order ${res.salesOrderNumber} generated!`);
+              } catch (err) {
+                setBanner(err instanceof Error ? err.message : 'Cannot generate Sales Order yet.');
+              } finally {
+                setGeneratingSo(false);
+              }
+            }}
           >
             <Send className="w-3.5 h-3.5 mr-1" />
-            Submit for Plant Head Approval
+            {generatingSo ? 'Generating...' : canGenerateSalesOrder ? 'Generate Sales Order' : 'Sales Order Locked (Awaiting Approvals)'}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => navigate(`/app/sales/orders/${order.id}`)}>
             View Approval History
@@ -174,13 +262,13 @@ export const FeasibilityWorkspaceView: React.FC = () => {
         <Card className="lg:col-span-7 p-4 space-y-2 text-xs">
           <h2 className="text-sm font-semibold text-[var(--text-primary)]">Feasibility Results</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <div><div className="text-[var(--text-muted)]">Date Variance</div><Badge variant="orange">+5 days later</Badge></div>
-            <div><div className="text-[var(--text-muted)]">Feasibility</div><div className="font-semibold">Feasible with delay</div></div>
-            <div><div className="text-[var(--text-muted)]">Risk</div><Badge variant="red">{order.riskLevel}</Badge></div>
-            <div><div className="text-[var(--text-muted)]">Confidence</div><div className="font-semibold">{Math.round(order.confidence * 100)}%</div></div>
+            <div><div className="text-[var(--text-muted)]">Date Variance</div><Badge variant={varianceDays > 0 ? 'orange' : 'green'}>{varianceDays > 0 ? `+${varianceDays} days later` : 'On Time (0d)'}</Badge></div>
+            <div><div className="text-[var(--text-muted)]">Feasibility</div><div className="font-semibold">{livePlan?.status ?? (varianceDays > 0 ? 'Feasible with delay' : 'Feasible')}</div></div>
+            <div><div className="text-[var(--text-muted)]">Risk</div><Badge variant={riskLevel === 'High' || riskLevel === 'Critical' ? 'red' : riskLevel === 'Medium' ? 'orange' : 'green'}>{riskLevel}</Badge></div>
+            <div><div className="text-[var(--text-muted)]">Confidence</div><div className="font-semibold">{confidencePct}%</div></div>
           </div>
           <div className="pt-2 border-t border-[var(--border-subtle)] text-[var(--text-secondary)]">
-            <strong>Reason for delay:</strong> Raw material shortage (Alloy Steel Bar) • Supplier arrival 2026-12-18 • Production completion 2026-12-20 • Transit 1–2 days.
+            <strong>Assessment:</strong> {delayReason}
           </div>
         </Card>
 
@@ -196,63 +284,122 @@ export const FeasibilityWorkspaceView: React.FC = () => {
             </div>
             <div className="p-2 rounded border border-[var(--border-subtle)]">
               <div className="text-[var(--text-muted)]">Earliest Feasible</div>
-              <div className="font-semibold">{order.proposedDate ?? '2026-12-21'}</div>
+              <div className="font-semibold">{proposedDate}</div>
             </div>
             <div className="p-2 rounded border border-purple-300 bg-purple-50/50">
               <div className="text-purple-800">Proposed Commitment</div>
-              <div className="font-semibold text-purple-900">{order.proposedDate ?? '2026-12-21'}</div>
+              <div className="font-semibold text-purple-900">{proposedDate}</div>
             </div>
           </div>
         </Card>
       </div>
 
-      {/* B. Agent Execution Panel (6 Agents) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {agents.map((a) => (
-          <Card key={a.name} className="p-4 space-y-1.5 text-xs">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-[var(--text-primary)]">{a.name}</h3>
-              <Badge variant={a.status === 'Completed' ? 'green' : 'blue'}>{a.status}</Badge>
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)]">
-              {a.timestamp} • {a.duration} • Confidence: {a.confidence}
-            </div>
-            <div className="font-medium text-[var(--text-primary)]">{a.summary}</div>
-            <div className="text-[var(--text-secondary)]">{a.detail}</div>
-            <div className="text-[11px] text-[var(--text-muted)]">Inputs: {a.inputs}</div>
-            {a.warning && (
-              <div className="text-[11px] text-amber-800 flex items-center gap-1 pt-0.5">
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                {a.warning}
-              </div>
-            )}
-          </Card>
-        ))}
-      </div>
+      {/* B. Agent Pipeline Progress + Dynamic Highlighted Cards */}
+      <Card className="p-3.5 space-y-2 text-xs">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-[var(--text-primary)]">
+            Agent Execution Pipeline ({completedAgents} / {agents.length} completed)
+          </span>
+          <Badge variant={execStatus === 'Running' ? 'blue' : execStatus === 'Failed' ? 'red' : 'green'}>
+            {execStatus}
+          </Badge>
+        </div>
+        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+          <div
+            className={`h-full transition-all duration-300 ${execStatus === 'Failed' ? 'bg-rose-500' : 'bg-purple-600'}`}
+            style={{ width: `${Math.round((completedAgents / Math.max(1, agents.length)) * 100)}%` }}
+          />
+        </div>
+      </Card>
 
-      {/* D. Feasibility Breakdown (4 Sections) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-        <Card className="p-4 space-y-1">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">1. Inventory Feasibility</h3>
-          <div>FG Required: 600 PCS • FG Available: 250 PCS • Reserved: 250 PCS</div>
-          <div>Remaining Production: 350 PCS • RM Shortage: Alloy Steel Bar (120 KG)</div>
-        </Card>
-        <Card className="p-4 space-y-1">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">2. Procurement Feasibility</h3>
-          <div>Shortage: 120 KG • Recommended Supplier: Bharat Forge</div>
-          <div>Expected Arrival: 2026-12-18 • Lead Time: 4 days • Reliability: 96%</div>
-        </Card>
-        <Card className="p-4 space-y-1">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">3. Production Feasibility</h3>
-          <div>Work Center: CNC-02 • Available Capacity: 20% free (80% workload)</div>
-          <div>Proposed Start: 2026-12-19 • Expected Completion: 2026-12-20</div>
-        </Card>
-        <Card className="p-4 space-y-1">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)]">4. Logistics Feasibility</h3>
-          <div>Origin: Plant {order.plant} • Destination: {order.shipTo}</div>
-          <div>Carrier: BlueDart Surface • Transit: 1–2 days • Est. Arrival: 2026-12-21</div>
-        </Card>
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {agents.map((a) => {
+          const isRunning = a.status === 'Running';
+          const isCompleted = a.status === 'Completed';
+          const isFailed = a.status === 'Failed';
+          const cardClass = isRunning
+            ? 'p-4 space-y-2 text-xs border-2 border-purple-500 bg-purple-50/60 ring-2 ring-purple-200 transition-all'
+            : isCompleted
+              ? 'p-4 space-y-2 text-xs border border-emerald-200 bg-white transition-all'
+              : isFailed
+                ? 'p-4 space-y-2 text-xs border border-rose-300 bg-rose-50/40 transition-all'
+                : 'p-4 space-y-2 text-xs border border-[var(--border-subtle)] bg-slate-50/50 opacity-75 transition-all';
+          return (
+            <Card key={a.name} className={cardClass}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {isRunning && <Loader2 className="w-4 h-4 text-purple-600 animate-spin shrink-0" />}
+                  {isCompleted && <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />}
+                  {a.status === 'Waiting' && <Clock className="w-4 h-4 text-slate-400 shrink-0" />}
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)]">{a.name}</h3>
+                </div>
+                <Badge
+                  variant={
+                    isCompleted ? 'green' : isRunning ? 'blue' : isFailed ? 'red' : 'neutral'
+                  }
+                >
+                  {a.status}
+                </Badge>
+              </div>
+              <div className="font-medium text-[var(--text-primary)]">{a.summary}</div>
+              <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                <span>Confidence: {a.confidence}</span>
+                {isRunning && <span className="text-purple-700 font-semibold">Executing...</span>}
+              </div>
+              {a.warning && (
+                <div className="text-[11px] text-amber-800 flex items-center gap-1 pt-0.5">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  {a.warning}
+                </div>
+              )}
+            </Card>
+          );
+        })}
       </div>
+      {/* C. Multi-Department & Plant Head Approval Gate */}
+      <Card className="p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Department &amp; Plant Head Approval Gate (Required Before Sales Order Generation)
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Alerts have been routed to each department&apos;s login. All 4 departments must approve before Plant Head review; Plant Head approval unlocks Sales Order generation.
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => void loadDeptGate(order.id)}>
+            Refresh Approvals
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {deptOnlyAlerts.map((a) => (
+            <div key={a.alertId} className="p-2.5 rounded-lg border border-[var(--border-subtle)] space-y-1">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-semibold text-[var(--text-primary)] truncate">{a.department}</span>
+                <Badge variant={a.status === 'Approved' ? 'green' : a.status === 'Rejected' ? 'red' : 'orange'}>
+                  {a.status}
+                </Badge>
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)] truncate">{a.targetRoles?.join(', ')}</div>
+            </div>
+          ))}
+          <div className="p-2.5 rounded-lg border border-purple-200 bg-purple-50/40 space-y-1">
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-semibold text-purple-900">Plant Head</span>
+              <Badge variant={plantHeadApproved ? 'green' : allDeptsApproved ? 'orange' : 'neutral'}>
+                {plantHeadApproved ? 'Approved' : allDeptsApproved ? 'Pending Review' : 'Locked'}
+              </Badge>
+            </div>
+            <div className="text-[11px] text-purple-800">
+              {plantHeadApproved
+                ? 'Sales Order unlocked'
+                : allDeptsApproved
+                  ? 'Ready for Marcus Vance'
+                  : 'Awaiting 4 depts'}
+            </div>
+          </div>
+        </div>
+      </Card>
     </div>
   );
 };

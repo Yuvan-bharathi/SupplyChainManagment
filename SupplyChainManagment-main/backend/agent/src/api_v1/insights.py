@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from pydantic import BaseModel, Field
 
 from src.api_v1.deps import OPS, PLAN, READ, idempotency_key, idempotent, page_params
+from src.data.backend import is_hybrid
 from src.platform.auth import Principal
 from src.platform.db import Page, connection, fetch_one, paginate
 from src.platform.errors import AppError, ErrorCode, envelope
@@ -32,6 +33,12 @@ def list_alerts(
     page: Page = Depends(page_params),
     _p: Principal = Depends(READ),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import risk_hybrid, views_hybrid
+
+        h_rows, h_meta = views_hybrid.paginate_rows(risk_hybrid.list_alerts(
+            status=status, severity=severity, alert_type=alert_type, order_id=order_id, plant_id=plant_id), page)
+        return envelope(h_rows, meta=h_meta)
     clauses, params = [], []
     if status == "active":
         clauses.append("status IN ('open', 'acknowledged')")
@@ -57,7 +64,12 @@ def list_alerts(
 
 @router.get("/risk/alerts/{alert_id}", summary="One risk alert")
 def get_alert(alert_id: Annotated[str, Path(max_length=64)], _p: Principal = Depends(READ)) -> dict[str, Any]:
-    row = fetch_one("SELECT * FROM scm.risk_alerts WHERE alert_id = %s;", (alert_id,))
+    if is_hybrid():
+        from src.data.factory import get_doc_store
+
+        row = get_doc_store("risk_alerts").get(alert_id)
+    else:
+        row = fetch_one("SELECT * FROM scm.risk_alerts WHERE alert_id = %s;", (alert_id,))
     if not row:
         raise AppError(ErrorCode.NOT_FOUND, f"Alert '{alert_id}' not found.")
     return envelope(row)
@@ -79,6 +91,10 @@ def _act_on_alert(alert_id: str, body: AlertAction, actor: str) -> dict[str, Any
     allowed, target = _TRANSITIONS[body.action]
     if body.action == "dismiss" and not (body.note or "").strip():
         raise AppError(ErrorCode.VALIDATION_ERROR, "A note is required to dismiss an alert.")
+    if is_hybrid():
+        from src.data import risk_hybrid
+
+        return risk_hybrid.act_on_alert(alert_id, body.action, body.note, actor)
     from psycopg.rows import dict_row
 
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
@@ -167,7 +183,12 @@ def run_sim(body: SimulationRequest, principal: Principal = Depends(READ)) -> di
 
 @router.get("/simulations/{simulation_id}", summary="A stored simulation result")
 def get_sim(simulation_id: Annotated[str, Path(max_length=64)], _p: Principal = Depends(READ)) -> dict[str, Any]:
-    row = fetch_one("SELECT * FROM scm.simulation_runs WHERE simulation_id = %s;", (simulation_id,))
+    if is_hybrid():
+        from src.data import simulation_hybrid
+
+        row = simulation_hybrid.get(simulation_id)
+    else:
+        row = fetch_one("SELECT * FROM scm.simulation_runs WHERE simulation_id = %s;", (simulation_id,))
     if not row:
         raise AppError(ErrorCode.NOT_FOUND, f"Simulation '{simulation_id}' not found.")
     return envelope(row)

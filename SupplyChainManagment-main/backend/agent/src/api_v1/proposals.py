@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from src.api_v1.deps import PLAN, READ, idempotency_key, idempotent, page_params
+from src.data.backend import is_hybrid
 from src.platform.auth import Principal, enforce_approval_limit
 from src.platform.db import Page, paginate
 from src.platform.errors import AppError, ErrorCode, classify_legacy_value_error, envelope
@@ -27,6 +28,8 @@ def list_proposals(
     order_id: str | None = None,
     _p: Principal = Depends(READ),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        return _list_hybrid(page, status, plant_id, order_id)
     clauses, params = ["TRUE"], []
     if status:
         clauses.append("p.status = %s")
@@ -49,6 +52,26 @@ def list_proposals(
     """
     rows, meta = paginate(sql, params, page)
     return envelope(rows, meta=meta)
+
+
+def _list_hybrid(page: Page, status: str | None, plant_id: str | None, order_id: str | None) -> dict[str, Any]:
+    import time
+
+    from src.data import allocation_hybrid, views_hybrid
+
+    rows = []
+    for r in allocation_hybrid.list_proposals(status):
+        if plant_id and r.get("plant_id") != plant_id.upper():
+            continue
+        if order_id and order_id not in (r.get("order_ids") or []):
+            continue
+        exp = r.get("expires_at")
+        r["seconds_to_expiry"] = max(0, int(exp.timestamp() - time.time())) if exp is not None else None
+        rows.append(r)
+    rows.sort(key=lambda r: -r["created_at"].timestamp())
+    rows.sort(key=lambda r: (r["expires_at"] is None, r["expires_at"].timestamp() if r["expires_at"] else 0))
+    out, meta = views_hybrid.paginate_rows(rows, page)
+    return envelope(out, meta=meta)
 
 
 def _detail(proposal_id: str) -> dict[str, Any]:

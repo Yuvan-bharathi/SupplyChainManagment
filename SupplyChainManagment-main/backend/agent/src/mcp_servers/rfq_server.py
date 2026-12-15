@@ -22,6 +22,7 @@ from src.agents.rfq.schemas import (
 )
 from src.agents.rfq.verifier import verify_rfq_submission
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.db.resilience import run_with_operror_retry
 from src.engine.calculator import evaluate_expression
 from src.engine.calendar_utils import add_working_days, load_date_parameters, resolve_percentile_value
@@ -48,6 +49,17 @@ class RFQToolSession:
         self._load_all_candidates()
 
     def _load_all_candidates(self) -> None:
+        if is_hybrid():
+            self.params = load_date_parameters(None)
+            self.pct_label, _ = resolve_percentile_value(None)
+            for sf in self.req.shortfalls:
+                built = build_candidates_for_material(
+                    None, shortfall=sf, plant_id=self.plant_id, as_of_date=self.as_of_date)
+                self.candidates_by_mat[sf.material_id] = built["candidates"]
+                self.excluded_by_mat[sf.material_id] = built["excluded"]
+                self.split_by_mat[sf.material_id] = built["split_option"]
+            return
+
         def _op() -> None:
             with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
                 self.params = load_date_parameters(cur)
@@ -93,6 +105,21 @@ class RFQToolSession:
         }
 
     def get_supplier_history(self, supplier_id: str, material_id: str | None = None) -> dict[str, Any]:
+        if is_hybrid():
+            from src.data import rfq_hybrid, stats_hybrid
+
+            h = rfq_hybrid.supplier_history(supplier_id, material_id)
+            return {
+                "supplier_id": supplier_id, "plant_id": self.plant_id,
+                "stats": json.loads(json.dumps(stats_hybrid.lead_time_stats(
+                    plant_id=self.plant_id, supplier_id=supplier_id, material_id=material_id), default=str)),
+                "recent_scorecards": json.loads(json.dumps([
+                    {k: r.get(k) for k in ("period", "on_time_pct", "fill_rate", "reject_rate")} for r in h["scorecards"]],
+                    default=str)),
+                "risk_assessments": [{"risk_level": r["risk_level"],
+                                      "reason": sanitize_untrusted_text(str(r.get("reason") or "")),
+                                      "updated_at": str(r.get("updated_at") or "")} for r in h["risk"]],
+            }
         with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
@@ -143,6 +170,13 @@ class RFQToolSession:
         }
 
     def get_past_quotes(self, material_id: str, supplier_id: str | None = None) -> dict[str, Any]:
+        if is_hybrid():
+            from src.data import rfq_hybrid
+
+            keep = ("quote_id", "rfq_id", "supplier_id", "price", "currency_code", "lead_time", "freight", "duty_tax",
+                    "landed_cost", "is_selected", "valid_until")
+            return {"material_id": material_id,
+                    "quotes": [{k: q.get(k) for k in keep} for q in rfq_hybrid.past_quotes(material_id, supplier_id)]}
         with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """
@@ -161,6 +195,24 @@ class RFQToolSession:
             return {"material_id": material_id, "quotes": [dict(r) for r in cur.fetchall()]}
 
     def get_open_po_signals(self, material_id: str) -> dict[str, Any]:
+        if is_hybrid():
+            from src.data import refstore
+
+            delays: dict[str, dict[str, Any]] = {}
+            for d in refstore.all_rows("supplier_delay_events"):
+                delays[d["po_id"]] = d
+            pos = {p["po_id"]: p for p in refstore.all_rows("purchase_orders")}
+            rows = []
+            for ln in refstore.all_rows("purchase_order_lines"):
+                p = pos.get(ln["po_id"])
+                if ln["material_id"] != material_id or not p or str(p.get("status") or "").lower() in ("closed", "cancelled", "received"):
+                    continue
+                d = delays.get(ln["po_id"]) or {}
+                rows.append({"po_id": ln["po_id"], "supplier_id": p["supplier_id"], "status": p.get("status"),
+                             "material_id": material_id, "quantity": ln.get("quantity"),
+                             "promised_date": ln.get("promised_date"), "old_date": d.get("old_date"),
+                             "new_date": d.get("new_date"), "delay_logged_at": d.get("created_at")})
+            return {"material_id": material_id, "open_pos": rows[:20]}
         with get_inv_connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 """

@@ -25,10 +25,23 @@ from psycopg.rows import dict_row
 
 from src.agents.quotes.engine import LeadParams, availability
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.engine.calendar_utils import add_working_days, working_days_between
 from src.platform.db import connection, fetch_all, fetch_one, to_jsonable
 from src.platform.errors import AppError, ErrorCode
 from src.services.read_models import _lot_stage_breakdown
+
+
+def _line_inputs(product_id: str, qty: Decimal, plant: str) -> Any:
+    """Availability inputs for one line (read-only): Redis + snapshot in hybrid mode, the legacy database otherwise."""
+    if is_hybrid():
+        from src.data import quotes_hybrid
+
+        return quotes_hybrid.gather_line_inputs(product_id, qty, plant, None)
+    from src.agents.quotes.service import gather_line_inputs
+
+    with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        return gather_line_inputs(cur, product_id, qty, plant, None)
 
 
 def _d(v: Any) -> date | None:
@@ -83,7 +96,17 @@ def rank_donors(donors: list[dict[str, Any]], qty_needed: Decimal, today: date) 
 def simulate_supplier_delay(material_id: str, delay_working_days: int, supplier_id: str | None = None) -> dict[str, Any]:
     if delay_working_days <= 0:
         raise AppError(ErrorCode.VALIDATION_ERROR, "delay_working_days must be positive.")
-    proposals = fetch_all(
+    if is_hybrid():
+        from src.data import simulation_hybrid
+
+        proposals = simulation_hybrid.proposal_rows()
+    else:
+        proposals = _legacy_proposals()
+    return _supplier_delay_result(proposals, material_id, delay_working_days, supplier_id)
+
+
+def _legacy_proposals() -> list[dict[str, Any]]:
+    return fetch_all(
         """
         SELECT dp.order_id, dp.status, dp.lots, COALESCE(dp.override_delivery_date, dp.complete_delivery_date) AS complete_date,
                dp.requested_dates->>'order_requested_date' AS requested_date, o.total_amount, o.customer_id, o.client_name
@@ -92,6 +115,10 @@ def simulate_supplier_delay(material_id: str, delay_working_days: int, supplier_
           AND COALESCE(o.status, '') NOT IN ('cancelled', 'rejected');
         """
     )
+
+
+def _supplier_delay_result(proposals: list[dict[str, Any]], material_id: str, delay_working_days: int,
+                           supplier_id: str | None) -> dict[str, Any]:
     impacted = []
     value_at_risk = Decimal(0)
     for p in proposals:
@@ -128,8 +155,6 @@ def simulate_supplier_delay(material_id: str, delay_working_days: int, supplier_
 
 def simulate_rush_order(product_id: str, quantity: float, need_by: date, plant_id: str | None = None,
                         today: date | None = None) -> dict[str, Any]:
-    from src.agents.quotes.service import gather_line_inputs
-
     s = get_settings()
     plant = (plant_id or s.default_plant_id).upper()
     today = today or datetime.now(UTC).date()
@@ -137,36 +162,22 @@ def simulate_rush_order(product_id: str, quantity: float, need_by: date, plant_i
     if qty <= 0:
         raise AppError(ErrorCode.VALIDATION_ERROR, "quantity must be positive.")
     lp = LeadParams(s.fg_handling_days, s.production_lead_days, s.post_prod_days, s.inbound_qc_days, s.quote_default_transit_days)
-    with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        inputs = gather_line_inputs(cur, product_id, qty, plant, None)
+    inputs = _line_inputs(product_id, qty, plant)
     tier, lead, flags = availability(inputs, lp)
     earliest = add_working_days(today, lead) if lead is not None else None
     options: list[dict[str, Any]] = [{"option": "standard", "availability": tier, "earliest_delivery": earliest,
                                       "meets_need_by": bool(earliest and earliest <= need_by), "flags": flags}]
     shortfall = max(Decimal(0), qty - inputs.fg_free)
     if shortfall > 0:
-        donors = fetch_all(
-            """
-            SELECT r.reservation_id, r.order_id, r.quantity, o.priority,
-                   COALESCE(NULLIF(o.requested_date, ''), NULL) AS need_date
-            FROM scm.fg_reservations r
-            JOIN scm.finished_goods_stock f ON f.fg_stock_id = r.fg_stock_id
-            JOIN scm.v_orders_unified o ON o.order_id = r.order_id
-            WHERE f.product_id = %s AND f.plant_id = %s AND r.released_at IS NULL
-              AND COALESCE(r.reservation_type, 'soft') = 'soft';
-            """,
-            (product_id, plant),
-        )
+        if is_hybrid():
+            from src.data import simulation_hybrid
+
+            donors = simulation_hybrid.donor_rows(product_id, plant)
+        else:
+            donors = _legacy_donors(product_id, plant)
         chosen, covered = rank_donors(donors, shortfall, today)
         realloc_date = add_working_days(today, lp.fg_handling_days + lp.transit_days)
-        options.append({
-            "option": "reallocate_soft_reservations", "requires_planner_approval": True,
-            "covered_qty": covered, "shortfall_qty": shortfall, "fully_covered": covered >= shortfall,
-            "earliest_delivery": realloc_date if covered >= shortfall else None,
-            "meets_need_by": covered >= shortfall and realloc_date <= need_by,
-            "donor_orders": chosen,
-            "note": "Donors keep their requested dates only if they can be refilled in their slack; review in the allocation ladder.",
-        })
+        options.append(_realloc_option(chosen, covered, shortfall, realloc_date, need_by))
     return {
         "scenario": "rush_order", "product_id": product_id, "quantity": qty, "need_by": need_by, "plant_id": plant,
         "evidence": {"fg_free": inputs.fg_free, "buildable_units": inputs.buildable_units,
@@ -177,11 +188,57 @@ def simulate_rush_order(product_id: str, quantity: float, need_by: date, plant_i
     }
 
 
-def simulate_demand_change(order_id: str, item_id: str, new_quantity: float, today: date | None = None) -> dict[str, Any]:
-    from src.agents.quotes.service import gather_line_inputs
+def _realloc_option(chosen: list[dict[str, Any]], covered: Decimal, shortfall: Decimal, realloc_date: date,
+                    need_by: date) -> dict[str, Any]:
+    return {
+        "option": "reallocate_soft_reservations", "requires_planner_approval": True,
+        "covered_qty": covered, "shortfall_qty": shortfall, "fully_covered": covered >= shortfall,
+        "earliest_delivery": realloc_date if covered >= shortfall else None,
+        "meets_need_by": covered >= shortfall and realloc_date <= need_by,
+        "donor_orders": chosen,
+        "note": "Donors keep their requested dates only if they can be refilled in their slack; review in the allocation ladder.",
+    }
 
+
+def _legacy_donors(product_id: str, plant: str) -> list[dict[str, Any]]:
+    return fetch_all(
+        """
+        SELECT r.reservation_id, r.order_id, r.quantity, o.priority,
+               COALESCE(NULLIF(o.requested_date, ''), NULL) AS need_date
+        FROM scm.fg_reservations r
+        JOIN scm.finished_goods_stock f ON f.fg_stock_id = r.fg_stock_id
+        JOIN scm.v_orders_unified o ON o.order_id = r.order_id
+        WHERE f.product_id = %s AND f.plant_id = %s AND r.released_at IS NULL
+          AND COALESCE(r.reservation_type, 'soft') = 'soft';
+        """,
+        (product_id, plant),
+    )
+
+
+def simulate_demand_change(order_id: str, item_id: str, new_quantity: float, today: date | None = None) -> dict[str, Any]:
     s = get_settings()
-    item = fetch_one(
+    item = _order_item(order_id, item_id)
+    if not item:
+        raise AppError(ErrorCode.NOT_FOUND, f"Item '{item_id}' on order '{order_id}' not found.")
+    today = today or datetime.now(UTC).date()
+    lp = LeadParams(s.fg_handling_days, s.production_lead_days, s.post_prod_days, s.inbound_qc_days, s.quote_default_transit_days)
+    plant = (item.get("plant_id") or s.default_plant_id).upper()
+    out = {}
+    for label, q in (("current", item["quantity"]), ("proposed", new_quantity)):
+        inp = _line_inputs(item["product_id"], Decimal(str(q)), plant)
+        tier, lead, flags = availability(inp, lp)
+        out[label] = {"quantity": q, "availability": tier, "lead_time_working_days": lead,
+                      "earliest_delivery": add_working_days(today, lead) if lead is not None else None, "flags": flags}
+    return {"scenario": "demand_change", "order_id": order_id, "item_id": item_id, "product_id": item["product_id"], **out,
+            "assumptions": ["Availability is evaluated as if the line were unreserved (its own reservations are not netted)."]}
+
+
+def _order_item(order_id: str, item_id: str) -> dict[str, Any] | None:
+    if is_hybrid():
+        from src.data import simulation_hybrid
+
+        return simulation_hybrid.order_item(order_id, item_id)
+    return fetch_one(
         "SELECT o.plant_id, i.product_id, i.quantity FROM scm.v_orders_unified o "
         "JOIN LATERAL (SELECT item_id, product_id, quantity FROM scm.customer_order_items WHERE order_id = o.order_id "
         "UNION ALL SELECT coi.item_id, coi.product_id, coi.quantity FROM public.customer_order_items coi "
@@ -190,20 +247,6 @@ def simulate_demand_change(order_id: str, item_id: str, new_quantity: float, tod
         "WHERE o.order_id = %s LIMIT 1;",
         (item_id, order_id),
     )
-    if not item:
-        raise AppError(ErrorCode.NOT_FOUND, f"Item '{item_id}' on order '{order_id}' not found.")
-    today = today or datetime.now(UTC).date()
-    lp = LeadParams(s.fg_handling_days, s.production_lead_days, s.post_prod_days, s.inbound_qc_days, s.quote_default_transit_days)
-    plant = (item.get("plant_id") or s.default_plant_id).upper()
-    out = {}
-    with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        for label, q in (("current", item["quantity"]), ("proposed", new_quantity)):
-            inp = gather_line_inputs(cur, item["product_id"], Decimal(str(q)), plant, None)
-            tier, lead, flags = availability(inp, lp)
-            out[label] = {"quantity": q, "availability": tier, "lead_time_working_days": lead,
-                          "earliest_delivery": add_working_days(today, lead) if lead is not None else None, "flags": flags}
-    return {"scenario": "demand_change", "order_id": order_id, "item_id": item_id, "product_id": item["product_id"], **out,
-            "assumptions": ["Availability is evaluated as if the line were unreserved (its own reservations are not netted)."]}
 
 
 def run_simulation(scenario: dict[str, Any], requested_by: str) -> dict[str, Any]:
@@ -221,6 +264,11 @@ def run_simulation(scenario: dict[str, Any], requested_by: str) -> dict[str, Any
     sim_id = f"SIM-{uuid.uuid4().hex[:10].upper()}"
     dur = int((time.perf_counter() - t0) * 1000)
     result = to_jsonable(result)
+    if is_hybrid():
+        from src.data import simulation_hybrid
+
+        simulation_hybrid.save(sim_id, to_jsonable(scenario), result, requested_by, dur)
+        return {"simulation_id": sim_id, "duration_ms": dur, **result}
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("INSERT INTO scm.simulation_runs (simulation_id, scenario, result, requested_by, duration_ms) "
                     "VALUES (%s, %s::jsonb, %s::jsonb, %s, %s);",

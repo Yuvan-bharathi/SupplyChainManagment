@@ -11,6 +11,7 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 from src.logging_setup import setup_logger
 from src.agent.schemas import InventoryCheckRequest
@@ -135,8 +136,7 @@ EVAL_CASES = [
 
 def clean_reservations():
     """Reset reservations before evals."""
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    admin_url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    admin_url = admin_database_url()
     with psycopg.connect(admin_url) as conn:
         with conn.cursor() as cur:
             cur.execute("""

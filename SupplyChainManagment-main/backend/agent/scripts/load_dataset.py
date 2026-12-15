@@ -8,6 +8,7 @@ from typing import Any
 import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from src.platform.admin_db import admin_database_url
 from src.config import get_settings
 
 DATA_DIR = Path("cache/supply_chain_data/supply_chain_agent_data_v1_2_1")
@@ -143,8 +144,7 @@ def clean_val(v: str) -> Any:
 
 def load_data(reset: bool = False):
     settings = get_settings()
-    host_part = settings.database_url.split("@")[1].split("/")[0]
-    admin_url = f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    admin_url = admin_database_url()
 
     print("Connecting as neondb_owner...")
     with psycopg.connect(admin_url) as conn:

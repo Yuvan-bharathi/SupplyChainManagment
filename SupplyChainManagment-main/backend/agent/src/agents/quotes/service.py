@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -13,6 +15,7 @@ from psycopg.rows import dict_row
 
 from src.agents.quotes.engine import LeadParams, LineInputs, quote_line, summarise
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.engine.inventory_engine import load_product_catalog, resolve_product_id
 from src.platform.db import connection, fetch_one, to_jsonable
 from src.platform.errors import AppError, ErrorCode
@@ -23,6 +26,16 @@ _FREE = "(COALESCE(on_hand,0) - COALESCE(allocated,0) - COALESCE(reserved,0) - C
 
 def _dec(v: Any) -> Decimal:
     return Decimal(str(v)) if v is not None else Decimal(0)
+
+
+@contextmanager
+def _read_cursor() -> Iterator[Any]:
+    """A read cursor on the legacy database; nothing in hybrid mode (the catalogue and stock come from Redis)."""
+    if is_hybrid():
+        yield None
+        return
+    with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        yield cur
 
 
 def gather_line_inputs(cur: Any, product_id: str, qty: Decimal, plant_id: str, target_price: Decimal | None) -> LineInputs:
@@ -93,7 +106,12 @@ def build_quote_for_enquiry(enquiry_id: int, *, actor: str, plant_id: str | None
                             lines_override: list[dict[str, Any]] | None = None, today: date | None = None) -> dict[str, Any]:
     """Create a draft quote. ``lines_override`` lets sales specify product_id/quantity when the enquiry is vague."""
     s = get_settings()
-    enq = fetch_one("SELECT * FROM public.enquiries WHERE id = %s;", (enquiry_id,))
+    if is_hybrid():
+        from src.data import quotes_hybrid
+
+        enq = quotes_hybrid.get_enquiry(enquiry_id)
+    else:
+        enq = fetch_one("SELECT * FROM public.enquiries WHERE id = %s;", (enquiry_id,))
     if not enq:
         raise AppError(ErrorCode.NOT_FOUND, f"Enquiry {enquiry_id} not found.")
     plant = (plant_id or s.default_plant_id).upper()
@@ -102,7 +120,7 @@ def build_quote_for_enquiry(enquiry_id: int, *, actor: str, plant_id: str | None
     margin = Decimal(str(s.quote_default_margin_pct))
     flags: list[str] = []
     lines: list[dict[str, Any]] = []
-    with connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+    with _read_cursor() as cur:
         if lines_override:
             requests = [(str(x["product_id"]), _dec(x["quantity"])) for x in lines_override]
         else:
@@ -118,7 +136,12 @@ def build_quote_for_enquiry(enquiry_id: int, *, actor: str, plant_id: str | None
         for pid, qty in requests:
             if qty <= 0:
                 raise AppError(ErrorCode.VALIDATION_ERROR, "Quantities must be positive.")
-            inputs = gather_line_inputs(cur, pid, qty, plant, target)
+            if is_hybrid():
+                from src.data import quotes_hybrid
+
+                inputs = quotes_hybrid.gather_line_inputs(pid, qty, plant, target)
+            else:
+                inputs = gather_line_inputs(cur, pid, qty, plant, target)
             lines.append(quote_line(inputs, lp, today=today, margin_pct=margin))
     summary = summarise(lines)
     if enq.get("expected_delivery_date") and summary["earliest_complete_delivery"]:
@@ -132,6 +155,17 @@ def build_quote_for_enquiry(enquiry_id: int, *, actor: str, plant_id: str | None
         "Availability reflects current free stock and is not reserved until an order is placed.",
         f"Supplier lead times use the P80 historical lead time ({s.date_percentile} policy).",
     ]
+    if is_hybrid():
+        from src.data import quotes_hybrid
+
+        quotes_hybrid.save_quote(to_jsonable({
+            "quote_id": quote_id, "enquiry_id": enquiry_id, "customer_id": enq.get("client_name"),
+            "contact_email": enq.get("contact_email"), "plant_id": plant, "currency": enq.get("currency") or "INR",
+            "lines": lines, "total_amount": summary["total_amount"],
+            "earliest_delivery": summary["earliest_complete_delivery"], "confidence": summary["confidence"],
+            "assumptions": assumptions, "flags": sorted(set(summary["flags"]) | set(flags)), "valid_until": valid_until,
+        }), actor)
+        return get_quote(quote_id)
     with connection() as conn, conn.transaction(), conn.cursor() as cur:
         cur.execute("UPDATE scm.quotes SET status='superseded', updated_at=now() WHERE enquiry_id=%s AND status='draft';", (enquiry_id,))
         cur.execute(
@@ -151,7 +185,12 @@ def build_quote_for_enquiry(enquiry_id: int, *, actor: str, plant_id: str | None
 
 
 def get_quote(quote_id: str) -> dict[str, Any]:
-    q = fetch_one("SELECT * FROM scm.quotes WHERE quote_id = %s;", (quote_id,))
+    if is_hybrid():
+        from src.data import quotes_hybrid
+
+        q = quotes_hybrid.get_quote(quote_id)
+    else:
+        q = fetch_one("SELECT * FROM scm.quotes WHERE quote_id = %s;", (quote_id,))
     if not q:
         raise AppError(ErrorCode.NOT_FOUND, f"Quote '{quote_id}' not found.")
     q["ready_to_send"] = "price_requires_review" not in (q.get("flags") or []) and q.get("total_amount") is not None
@@ -160,9 +199,13 @@ def get_quote(quote_id: str) -> dict[str, Any]:
 
 def approve_quote(*, quote_id: str, actor: str, line_prices: dict[str, float] | None = None) -> dict[str, Any]:
     """Approve (optionally re-pricing lines) and create the customer email draft for review/send."""
-    from src.agents.communications.agent import create_draft
     from src.services.feedback import FeedbackRecord, record_feedback
 
+    if is_hybrid():
+        from src.data import quotes_hybrid
+
+        q, lines, total = quotes_hybrid.approve(quote_id, actor, line_prices)
+        return _quote_draft(q, quote_id, lines, total, actor)
     with connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT * FROM scm.quotes WHERE quote_id=%s FOR UPDATE;", (quote_id,))
         q = cur.fetchone()
@@ -192,6 +235,12 @@ def approve_quote(*, quote_id: str, actor: str, line_prices: dict[str, float] | 
             cur.execute("UPDATE public.enquiries SET status='quoted' WHERE id=%s AND status='new';", (q["enquiry_id"],))
         emit_event(cur, event_type="quote.approved", entity_type="quote", entity_id=quote_id,
                    payload={"total_amount": total}, actor=actor)
+    return _quote_draft(q, quote_id, lines, total, actor)
+
+
+def _quote_draft(q: dict[str, Any], quote_id: str, lines: list[dict[str, Any]], total: float, actor: str) -> dict[str, Any]:
+    from src.agents.communications.agent import create_draft
+
     facts = {
         "quote_id": quote_id, "currency": q["currency"], "lines": lines, "total_amount": total,
         "valid_until": q["valid_until"], "client_name": q.get("customer_id"), "company_name": get_settings().company_name,

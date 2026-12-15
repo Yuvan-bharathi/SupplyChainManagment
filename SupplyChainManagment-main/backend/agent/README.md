@@ -66,13 +66,16 @@ ADMIN_DATABASE_URL=postgresql://... python scripts/apply_migration.py 050_agent_
 ADMIN_DATABASE_URL=postgresql://... python scripts/apply_migration.py 050_agent_platform.sql
 ADMIN_DATABASE_URL=postgresql://... python scripts/apply_migration.py 051_eta_writeback_and_routings.sql --dry-run
 ADMIN_DATABASE_URL=postgresql://... python scripts/apply_migration.py 051_eta_writeback_and_routings.sql
+ADMIN_DATABASE_URL=postgresql://... python scripts/apply_migration.py 052_document_agent.sql --dry-run
+ADMIN_DATABASE_URL=postgresql://... python scripts/apply_migration.py 052_document_agent.sql
 ```
 
 * **050** adds the agent platform: idempotency, domain events, webhooks, feedback, drafts, quotes, change
   requests, risk, supplier updates, simulations, copilot, and the unified order views.
 * **051** adds supplier ETA writeback to the purchase-order record and product routings. It requires 050.
+* **052** adds `scm.documents` for the Document Preparation agent. It requires 050.
 
-**Apply both before deploying this version.** The API refuses to start in staging or production when the schema is
+**Apply all three before deploying this version.** The API refuses to start in staging or production when the schema is
 behind.
 
 ## Production routings
@@ -93,6 +96,67 @@ centers of the plant are loaded on the production day. Production history suppor
 orders (87%) finished the day they started, and 99.6% within 2 days. Load a routing only for products that really
 span several days or put uneven load on one line. Plans say which routing each lot used.
 
+## UI screen endpoints
+
+Read-only endpoints behind the Order Agents UI (dashboard plus stages 1 to 6). Any signed-in role can read them;
+decisions still go through the existing action endpoints.
+
+| Screen | Endpoint |
+|---|---|
+| Dashboard counters | `GET /api/v1/dashboard/summary`: open orders, orders by stage, at risk, shortages, shipments in transit, approvals by type and `awaiting_my_approval` |
+| Order pipeline | `GET /api/v1/orders?open_only=true&stage=1..6`: each row adds `stage`, `stage_name`, `stage_status`, `total_qty` |
+| Needs your approval | `GET /api/v1/approvals` (`scope=mine\|all`, `type=`, `order_id=`): one inbox of every pending decision, with `can_decide` and the `href` to act on |
+| Stage 1 checks | `GET /api/v1/orders/{id}` adds `checks.credit` (ok, on_hold, blocked, over_limit or not_set) and `checks.gstin` (format and state code; not portal-verified) |
+| Stage 2 | `GET /api/v1/orders/{id}/stock-check`: BOM explosion (needed, gap, covered by need date), finished goods, shortage alerts, replenishment proposals |
+| Stage 3 | `GET /api/v1/purchase-orders`, `GET /api/v1/purchase-orders/{id}`, `GET /api/v1/rfqs`, `GET /api/v1/rfqs/{id}` (quote comparison) |
+| Stage 4 | `GET /api/v1/asns` (`status=in_transit\|overdue\|arrived`), `GET /api/v1/goods-receipts`, `GET /api/v1/goods-receipts/{id}` |
+| Stage 5 | `GET /api/v1/orders/{id}/fulfilment`: work orders, transport plan, shipments with LR and vehicle, tracking events, proof of delivery |
+
+**How the stage is derived**, using the most advanced evidence first:
+
+| Stage | Rule |
+|---|---|
+| 6 | Status is delivered or closed |
+| 5 | Status is shipped or in production, or confirmed with no open shortage |
+| 4 | Confirmed, but an open shortage alert means it is waiting for material |
+| 3 | A delivery date proposal is awaiting review, or sourcing and planning agents are running |
+| 2 | Stock check or allocation decision |
+| 1 | Intake: extracted or needs review |
+
+Declined and cancelled orders have no stage. "Open orders" excludes closed, declined and cancelled.
+
+**Quote costs:** `unit_price` is in the quote currency. `unit_price_inr`, `freight_inr`, `duty_tax_inr` and
+`landed_cost_inr` are per unit in INR, and landed cost = unit price × rate to INR + freight + duty (checked on all
+582 quotes). The awarded quote is not always the cheapest: the RFQ agent also weighs lead time and supplier risk.
+
+## Document Preparation agent
+
+The Document agent turns system records into reviewable business documents, so they no longer have to be typed up
+by hand. It uses no AI: every figure comes from the database, and it is recalculated and checked before anyone sees
+the document.
+
+1. **Load facts** from the system tables (for example the PO, its lines, the supplier, the plant and the winning quote).
+2. **Check** them. Blocking issues stop approval: a header total that disagrees with its lines, a missing price or
+   quantity, or an unknown material or supplier. Warnings are shown to the reviewer: a missing HSN code or GSTIN, an
+   invalid GSTIN, or a promised date that has passed.
+3. **Render** an A4 PDF. The output is deterministic: the same facts always give byte-identical files. Amounts use
+   exact decimals. INR uses Indian grouping and amount in words; other currencies use international grouping. The
+   supply type (intra-state, inter-state or import) comes from the GSTIN state codes.
+4. **Store** a new version in `scm.documents` with the file, its SHA-256, the source facts and the checks. If nothing
+   changed, regenerating returns the same version.
+5. **Review:** a person approves, rejects (with a reason) or marks the document issued. Each step emits a
+   `document.*` event.
+
+| Endpoint | Role |
+|---|---|
+| `POST /api/v1/documents/purchase-orders/{po_id}` | buyer, planner |
+| `POST /api/v1/documents/goods-receipts/{grn_id}` (GRN, plus a debit note when goods were rejected) | buyer, planner |
+| `GET /api/v1/documents`, `GET /api/v1/documents/{id}` (`?include_facts=true`), `GET /api/v1/documents/{id}/file` (`?download=true`) | viewer |
+| `POST /api/v1/documents/{id}/approve`, `/reject`, `/issue` | buyer, sales, planner |
+
+Set `COMPANY_NAME`, `COMPANY_ADDRESS` and `DOCUMENT_ACCENT_COLOR` for the letterhead. Available now: purchase
+order, goods receipt note, and debit note (created automatically when goods are rejected). More document types are being added one at a time.
+
 ## Supplier ETA writeback
 
 When a buyer applies a supplier ETA or delay update, the backend records it on the purchase order through
@@ -105,6 +169,26 @@ When a buyer applies a supplier ETA or delay update, the backend records it on t
 * Closed POs and supplier mismatches are refused.
 * Updates without a matching PO number fall back to a material-level re-check, and the update is flagged
   (`erp_writeback_note`).
+
+## Allocation advisor (stock conflicts)
+
+When orders compete for the same scarce material, the advisor proposes who gets what. A planner always approves.
+
+* **Fast mode** (default, `ALLOCATION_AGENT_MODE=fast`) takes about 20 s per conflict, using one or two AI calls.
+  Code gathers the facts and builds the options from the MILP solver and the three rule baselines (FCFS, priority
+  first, earliest due date), then prices each one exactly. The AI does two short jobs:
+  * reads the free-text order notes for risk signals, keeping only those whose evidence is an exact quote;
+  * chooses an option and writes the planner-facing reason.
+* **ReAct mode** (`ALLOCATION_AGENT_MODE=react`) is the original tool-calling loop: 12–20 AI calls and 4–9 minutes per
+  conflict. Almost all of that time is the model writing long JSON, at roughly 100 output tokens a second.
+* Both modes go through the same verifier before saving, which enforces 8 hard constraints. If Domo is unavailable,
+  fast mode falls back to the deterministic solver run.
+* A scan works on independent conflicts in parallel (`ALLOCATION_PARALLEL_WORKERS`, default 4).
+* `python scripts/eval_allocation_fast.py` checks the fast advisor against every open conflict and **saves
+  nothing**, so it is safe on a shared database. `scripts/run_evals_allocation.py` wipes the allocation tables, so
+  run it only on a disposable database.
+* `python scripts/purge_test_orders.py [--apply]` removes leftover live-test orders (`SO-EVTEST-`, `ZZ-TEST-`,
+  `SO-ORCHTEST-`) and gives their reserved stock back. Without `--apply` it is a dry run.
 
 ## LLM tool calling (Domo)
 

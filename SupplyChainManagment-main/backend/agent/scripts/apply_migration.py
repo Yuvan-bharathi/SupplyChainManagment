@@ -30,6 +30,7 @@ EXPECTED: dict[str, list[str]] = {
         "scm.product_routings",
         "fn:scm.fn_record_supplier_eta(text,text,date,text)",
     ],
+    "052_document_agent.sql": ["scm.documents"],
 }
 
 

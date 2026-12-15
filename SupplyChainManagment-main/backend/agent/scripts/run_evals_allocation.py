@@ -22,8 +22,8 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from src.platform.admin_db import admin_database_url
 from src.agent.allocation_agent import run_allocation_for_conflict
-from src.config import get_settings
 from src.engine.conflict_detector import detect_conflicts
 from src.services.allocation_approval import approve_proposal
 
@@ -50,9 +50,18 @@ SCENARIO_SPECS: list[dict[str, Any]] = [
 
 
 def _admin_url() -> str:
-    s = get_settings()
-    host_part = s.database_url.split("@")[1].split("/")[0]
-    return f"postgresql://neondb_owner:npg_0dl7KytrDCgL@{host_part}/supply_chain_management?sslmode=require"
+    return admin_database_url()
+
+
+def _require_disposable_database() -> None:
+    """This script DELETEs whole allocation tables (every pending decision). Refuse unless explicitly allowed."""
+    import os
+    if os.getenv("ALLOW_DESTRUCTIVE_TESTS") != "1":
+        raise SystemExit(
+            "Refusing to run: this wipes scm.allocation_proposals/conflicts/events for every order. Set "
+            "ALLOW_DESTRUCTIVE_TESTS=1 only against a disposable database (e.g. a Neon branch). "
+            "On the shared database use scripts/eval_allocation_fast.py, which saves nothing."
+        )
 
 
 def reset_all_alloc_tables() -> None:
@@ -252,6 +261,7 @@ def main():
     parser.add_argument("--out", default="cache/evals_allocation_report.json", help="Output JSON report path")
     args = parser.parse_args()
 
+    _require_disposable_database()
     reset_all_alloc_tables()
     confs = detect_conflicts(plant_id="P01", as_of=AS_OF, trigger="eval_setup", persist=True)
     cid_by_mat: dict[str, str] = {}

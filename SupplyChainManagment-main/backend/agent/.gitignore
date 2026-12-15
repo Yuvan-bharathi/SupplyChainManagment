@@ -11,12 +11,10 @@ __pycache__/
 .Python
 env/
 venv/
-.venv/
 ENV/
 
-# Pytest, Ruff & Coverage
+# Pytest & Coverage
 .pytest_cache/
-.ruff_cache/
 .coverage
 htmlcov/
 

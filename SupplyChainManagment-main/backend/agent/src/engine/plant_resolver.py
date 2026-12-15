@@ -17,6 +17,7 @@ from typing import Any
 from psycopg import errors as pg_errors
 
 from src.config import get_settings
+from src.data.backend import is_hybrid
 from src.logging_setup import setup_logger
 
 logger = setup_logger("plant_resolver")
@@ -58,6 +59,40 @@ def _match_rule(dest_city: str | None, dest_state: str | None, ship_to: str) -> 
     return bool(dest_city or dest_state)
 
 
+def _resolve_plant_redis(order_id: str, source: str, request_plant_id: str | None, order_plant_id: str | None,
+                         ship_to: str | None) -> tuple[str, str]:
+    """Same precedence as the SQL version, reading the order store and the seeded plant rules from Redis."""
+    from src.data import refstore
+    from src.data.factory import get_order_store
+
+    settings = get_settings()
+    req_p = _clean_opt(request_plant_id)
+    if req_p:
+        return req_p.upper(), "request"
+    ord_p, addr = _clean_opt(order_plant_id), _clean_opt(ship_to)
+    clean_oid = str(order_id or "").strip()
+    if (ord_p is None or addr is None) and clean_oid:
+        row = get_order_store().find_by_ref(clean_oid)
+        if row:
+            ord_p = ord_p or _clean_opt(row.get("plant_id"))
+            addr = addr or _clean_opt(row.get("ship_to_address")) or _clean_opt(row.get("ship_to"))
+    if ord_p:
+        return ord_p.upper(), "order"
+    if addr:
+        rules = sorted((r for r in refstore.all_rows("plant_assignment_rules") if r.get("is_active")),
+                       key=lambda r: (r.get("priority") or 0, r.get("rule_id") or 0))
+        for r in rules:
+            if _match_rule(r.get("dest_city"), r.get("dest_state"), addr) and _clean_opt(r.get("plant_id")):
+                return str(r["plant_id"]).strip().upper(), "rule"
+    default_p = settings.default_plant_id.strip().upper()
+    logger.warning(
+        f"Order '{order_id}' (source={source}) has no plant_id and matched no plant rule; "
+        f"using DEFAULT_PLANT_ID='{default_p}' (plant_source='default').",
+        extra={"order_id": order_id, "source": source, "plant_id": default_p, "plant_source": "default"},
+    )
+    return default_p, "default"
+
+
 def resolve_plant(
     cur: Any,
     *,
@@ -68,6 +103,8 @@ def resolve_plant(
     ship_to: str | None = None,
 ) -> tuple[str, str]:
     """Resolve `(plant_id, plant_source)` for an order cleanly in one place."""
+    if is_hybrid():
+        return _resolve_plant_redis(order_id, source, request_plant_id, order_plant_id, ship_to)
     settings = get_settings()
 
     req_p = _clean_opt(request_plant_id)

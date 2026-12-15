@@ -9,6 +9,7 @@ from typing import Any
 
 from psycopg.rows import dict_row
 
+from src.data.backend import is_hybrid
 from src.engine.calendar_utils import (
     confidence_from_sample_size,
     recency_weight,
@@ -44,9 +45,34 @@ class ProcCycleObs:
     cycle_working_days: float
 
 
+def _po_observations_redis(as_of_date: date, cutoff_start: date) -> list[POObservation]:
+    """Observations from the Redis snapshot: order date = promised date - supplier master lead time (derived)."""
+    from src.data import rfq_hybrid
+
+    out: list[POObservation] = []
+    for r in rfq_hybrid.po_observation_rows():
+        prom, ad = parse_date(r["promised_date"]), parse_date(r["arrival_date"])
+        if prom is None or ad is None:
+            continue
+        od = prom - timedelta(days=int(r["lead_time_days"]))
+        if ad > as_of_date or od < cutoff_start:
+            continue
+        rec_q, rej_q = float(r["received_qty"]), float(r["rejected_qty"])
+        out.append(POObservation(
+            po_line_id=str(r["po_line_id"]), po_id=str(r["po_id"]), plant_id=str(r["plant_id"] or "").strip().upper(),
+            supplier_id=str(r["supplier_id"]), material_id=str(r["material_id"]), order_date=od, promised_date=prom,
+            arrival_date=ad, lead_days=float(max(0, (ad - od).days)), slip_days=float((ad - prom).days),
+            on_time=1.0 if ad <= prom else 0.0,
+            fill_rate=min(1.0, max(0.0, rec_q / max(1.0, float(r["ordered_qty"])))),
+            reject_rate=min(0.5, max(0.0, rej_q / max(1.0, rec_q))) if rec_q > 0 else 0.0))
+    return out
+
+
 def load_po_observations(cur: Any, as_of_date: date, history_months: int = 18) -> list[POObservation]:
     """Load completed PO-line -> GRN observations arriving strictly on or before `as_of_date`."""
     cutoff_start = as_of_date - timedelta(days=int(history_months * 31))
+    if is_hybrid():
+        return _po_observations_redis(as_of_date, cutoff_start)
     cur.execute(
         """
         SELECT
@@ -120,6 +146,8 @@ def load_po_observations(cur: Any, as_of_date: date, history_months: int = 18) -
 def load_procurement_cycle_observations(cur: Any, as_of_date: date, history_months: int = 18) -> list[ProcCycleObs]:
     """Load working-day durations from replenishment proposal -> PO creation."""
     cutoff_start = as_of_date - timedelta(days=int(history_months * 31))
+    if is_hybrid():
+        return []  # manufacturing360 does not link purchase orders to RFQs; the estimator uses its default cycle time
     cur.execute(
         """
         SELECT
@@ -318,6 +346,12 @@ def estimate_supplier_material_lead_time(
 
 def refresh_supplier_lead_time_stats(as_of_date: date | None = None, history_months: int = 18, min_samples: int = 5) -> int:
     """Compute and upsert `scm.supplier_lead_time_stats` for every `(plant, supplier, material)` tuple."""
+    if is_hybrid():
+        from src.config import get_settings
+        from src.data import stats_hybrid
+
+        h_date = as_of_date or current_plant_date(get_settings().default_plant_id)
+        return stats_hybrid.refresh_supplier_lead_time_stats(h_date, history_months, min_samples)
     eval_date = as_of_date or current_plant_date("P01")
     with get_inv_connection() as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         obs = load_po_observations(cur, eval_date, history_months=history_months)

@@ -60,9 +60,15 @@ def render(kind: DraftKind, facts: dict[str, Any]) -> tuple[str, str]:
                 f"\n\nPlease note this is later than your requested date of {fmt_date(facts['requested_date'])}. "
                 "If the requested date is critical, reply to this email and we will review options with you."
             )
+        synthetic = ""
+        if facts.get("synthetic_estimate"):
+            synthetic = (
+                "\n\nNote: the transit part of this date is an estimate based on simulated (demonstration) shipment "
+                "history and is indicative only."
+            )
         body = (
             f"{_greeting(facts)}\n\nWe are pleased to confirm {ref}. The order will be delivered in full by "
-            f"{fmt_date(complete)}.{partial}{late}"
+            f"{fmt_date(complete)}.{partial}{late}{synthetic}"
         )
         return f"Delivery date confirmed: {ref}", body + _sign_off(facts)
 

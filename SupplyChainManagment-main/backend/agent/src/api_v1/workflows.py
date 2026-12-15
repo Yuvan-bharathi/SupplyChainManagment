@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from src.api_v1.deps import BUY, PLAN, READ, SELL, idempotency_key, idempotent, page_params
+from src.data.backend import is_hybrid
 from src.platform.auth import Principal
 from src.platform.db import Page, fetch_one, paginate
 from src.platform.errors import AppError, ErrorCode, envelope
@@ -26,6 +27,16 @@ def list_drafts(
     order_id: str | None = None,
     _p: Principal = Depends(READ),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import views_hybrid
+        from src.data.factory import get_doc_store
+
+        drafts = [{k: d.get(k) for k in ("draft_id", "kind", "audience", "order_id", "related_id", "to_address", "subject",
+                                         "generator", "status", "created_at")}
+                  for d in get_doc_store("communication_drafts").by_index("status", status)
+                  if (audience is None or d.get("audience") == audience) and (order_id is None or d.get("order_id") == order_id)]
+        rows, meta = views_hybrid.paginate_rows(drafts, page)
+        return envelope(rows, meta=meta)
     clauses, params = ["status = %s"], [status]
     if audience:
         clauses.append("audience = %s")
@@ -43,7 +54,12 @@ def list_drafts(
 
 @router.get("/drafts/{draft_id}", summary="Draft with body and the grounded facts it was built from")
 def get_draft(draft_id: str, _p: Principal = Depends(READ)) -> dict[str, Any]:
-    d = fetch_one("SELECT * FROM scm.communication_drafts WHERE draft_id = %s;", (draft_id,))
+    if is_hybrid():
+        from src.data.factory import get_doc_store
+
+        d = get_doc_store("communication_drafts").get(draft_id)
+    else:
+        d = fetch_one("SELECT * FROM scm.communication_drafts WHERE draft_id = %s;", (draft_id,))
     if not d:
         raise AppError(ErrorCode.NOT_FOUND, f"Draft '{draft_id}' not found.")
     return envelope(d)
@@ -96,6 +112,11 @@ def list_changes(
     order_id: str | None = None,
     _p: Principal = Depends(READ),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import order_changes_hybrid, views_hybrid
+
+        rows, meta = views_hybrid.paginate_rows(order_changes_hybrid.list_changes(status, order_id), page)
+        return envelope(rows, meta=meta)
     clauses, params = ["status = %s"], [status]
     if order_id:
         clauses.append("order_id = %s")
@@ -201,6 +222,12 @@ def list_supplier_updates(
     status: Literal["pending_review", "applied", "rejected"] = "pending_review",
     _p: Principal = Depends(READ),
 ) -> dict[str, Any]:
+    if is_hybrid():
+        from src.data import views_hybrid
+        from src.data.factory import get_doc_store
+
+        rows, meta = views_hybrid.paginate_rows(get_doc_store("supplier_updates").by_index("status", status), page)
+        return envelope(rows, meta=meta)
     rows, meta = paginate("SELECT * FROM scm.supplier_updates WHERE status = %s ORDER BY created_at ASC", [status], page)
     return envelope(rows, meta=meta)
 
