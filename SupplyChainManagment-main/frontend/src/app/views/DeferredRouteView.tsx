@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarClock, ArrowLeft, Layers, ExternalLink, Info } from 'lucide-react';
+import { CalendarClock, ArrowLeft } from 'lucide-react';
 import { useRouter } from '@/core/router/RouterContext';
 import type { CanonicalRoute } from '@/core/router/types';
 

@@ -19,6 +19,7 @@ from app.auth.postgres_stores import PostgresExternalIdentityStore
 from app.data.data_store import RelationalDataStore
 from app.middleware.context import HttpError, IdentityVerifier
 from app.routers.agent_live_routes import router as agent_live_router
+from app.routers.agent_trigger_routes import router as agent_trigger_router
 from app.routers.auth_routes import router as auth_router
 from app.routers.mutation_routes import router as mutation_router
 from app.routers.plant_head_routes import router as plant_head_router
@@ -186,6 +187,7 @@ def create_app(
     app.include_router(read_router)
     app.include_router(mutation_router)
     app.include_router(agent_live_router)
+    app.include_router(agent_trigger_router)
     app.include_router(sales_router)
     app.include_router(plant_head_router)
 

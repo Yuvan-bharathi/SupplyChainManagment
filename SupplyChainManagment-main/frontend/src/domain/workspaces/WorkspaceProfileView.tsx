@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { systemApi } from '@/services/api/supplyChainApi';
@@ -8,7 +8,7 @@ import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { Building2, Shield, UserCheck } from 'lucide-react';
 
 export const WorkspaceProfileView: React.FC<{ mode: 'workspaces' | 'profile' | 'preferences' }> = ({ mode }) => {
-  const { currentUser, currentPlant, setPlant, tenantId } = useAuth();
+  const { currentUser, currentPlant, setPlant } = useAuth();
   const [plants, setPlants] = useState<Array<Record<string, string>>>([]);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);

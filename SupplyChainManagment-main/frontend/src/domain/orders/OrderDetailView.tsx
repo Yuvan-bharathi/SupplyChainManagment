@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -24,7 +24,6 @@ import {
   Package,
   ShieldCheck,
   Truck,
-  AlertTriangle,
   Lock,
 } from 'lucide-react';
 
@@ -68,7 +67,7 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  const loadOrder = async () => {
+  const loadOrder = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -151,11 +150,11 @@ export const OrderDetailView: React.FC<OrderDetailViewProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [orderId, currentPlant]);
 
   useEffect(() => {
-    loadOrder();
-  }, [orderId, currentPlant]);
+    void loadOrder();
+  }, [loadOrder]);
 
   const handleValidateOrder = async () => {
     if (!order) return;

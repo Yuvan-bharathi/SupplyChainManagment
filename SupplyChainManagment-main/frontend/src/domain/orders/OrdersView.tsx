@@ -1,7 +1,6 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Button } from '@/components/primitives/Button';
-import { Badge } from '@/components/primitives/Badge';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { OrderStatusBadge, GateCheckBadge, type OrderStatusType } from '@/components/status/StatusBadge';
 import { ordersApi } from '@/services/api/supplyChainApi';
@@ -51,7 +50,7 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
   const [creating, setCreating] = useState(false);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
 
-  const loadOrders = async () => {
+  const loadOrders = useCallback(async () => {
     setLoading(true);
     const res = await fetchOrdersViewData({ plantId: currentPlant, status: statusFilter, page, limit: 20 });
     setOrders(res.orders);
@@ -59,15 +58,15 @@ export const OrdersView: React.FC<{ onNavigate: (route: string) => void; initial
     setTotalOrders(res.totalOrders);
     setLoadError(res.error);
     setLoading(false);
-  };
+  }, [currentPlant, statusFilter, page]);
 
   useEffect(() => {
     setPage(1);
   }, [currentPlant, statusFilter]);
 
   useEffect(() => {
-    loadOrders();
-  }, [currentPlant, statusFilter, page]);
+    void loadOrders();
+  }, [loadOrders]);
 
   const canCreateOrder =
     currentUser.permissions.includes('system.all') ||

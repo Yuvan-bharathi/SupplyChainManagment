@@ -31,7 +31,7 @@ interface MaterialItem {
 export const SupplyChainOverviewView: React.FC = () => {
   const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem | null>(null);
   const [activeTab, setActiveTab] = useState('Overview');
-  const [unitMode, setUnitMode] = useState('Inventory unit');
+  const [_unitMode, _setUnitMode] = useState('Inventory unit');
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
 
   useEffect(() => {

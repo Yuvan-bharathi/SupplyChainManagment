@@ -1,6 +1,5 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
-import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
 import { QmsDispositionBadge } from '@/components/status/StatusBadge';
@@ -37,7 +36,7 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
   const [grnRejected, setGrnRejected] = useState(0);
   const [grnQc, setGrnQc] = useState<'pass' | 'conditional'>('conditional');
 
-  const loadReceipts = async () => {
+  const loadReceipts = useCallback(async () => {
     setLoading(true);
     const res = await fetchInboundViewData({ tab, plantId: currentPlant, page, limit: 20 });
     setReceipts(res.receipts);
@@ -46,15 +45,15 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
     setTotalCount(res.totalCount);
     setLoadError(res.error);
     setLoading(false);
-  };
+  }, [tab, currentPlant, page, currentUser.id]);
 
   useEffect(() => {
     setPage(1);
   }, [currentPlant, tab]);
 
   useEffect(() => {
-    loadReceipts();
-  }, [currentPlant, page, tab, currentUser.id]);
+    void loadReceipts();
+  }, [loadReceipts]);
 
   const handleRecordGrn = async (e: React.FormEvent) => {
     e.preventDefault();

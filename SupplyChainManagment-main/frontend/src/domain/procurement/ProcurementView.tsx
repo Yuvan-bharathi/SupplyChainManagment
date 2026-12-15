@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -43,7 +43,7 @@ export const ProcurementView: React.FC<{
     setPage(1);
   }, [currentPlant, tab]);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoadingList(true);
     setLoadError(null);
     try {
@@ -88,11 +88,11 @@ export const ProcurementView: React.FC<{
     } finally {
       setLoadingList(false);
     }
-  };
+  }, [currentPlant, page, tab, currentUser.id]);
 
   useEffect(() => {
-    loadData();
-  }, [currentPlant, page, tab, currentUser.id]);
+    void loadData();
+  }, [loadData]);
 
   const handleBuyerAwardApproval = async (rfq: RfqDto) => {
     setLoadingId(rfq.id);
@@ -127,7 +127,7 @@ export const ProcurementView: React.FC<{
         deadline: newDeadline,
         plantId: currentPlant,
       });
-      setActionMsg(`Created ${created.rfqNumber} with ${created.quotesCount} supplier bids.`);
+      setActionMsg(`Created ${created.rfqNumber} with ${created.quotes?.length ?? 0} supplier bids.`);
       setShowNewRfq(false);
       await loadData();
     } catch (err: any) {

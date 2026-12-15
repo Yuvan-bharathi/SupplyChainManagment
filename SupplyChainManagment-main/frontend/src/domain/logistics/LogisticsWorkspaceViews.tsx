@@ -5,13 +5,10 @@ import {
   AlertTriangle,
   Clock,
   CheckCircle2,
-  MapPin,
   FileText,
   BarChart3,
-  Calendar,
   RefreshCw,
   Navigation,
-  ShieldAlert,
   Search,
   Package,
   Phone,
@@ -46,7 +43,7 @@ const useLogisticsShipments = () => {
     try {
       const res = await apiClient.get<{ items?: ShipmentRow[]; shipments?: ShipmentRow[] }>('/logistics/shipments');
       setShipments(res.items || res.shipments || []);
-    } catch (err) {
+    } catch {
       setError(null);
       setShipments([
         { id: 'SHP-2026-841', poNumber: 'PO-2026-4412', customer: 'Apex Motors Ltd', product: 'Brake Rotor Assembly', plant: 'Chennai (P01)', qty: 240, carrier: 'BlueDart Freight', vehicle: 'TN-09-TR-4412', status: 'In Transit', eta: 'Today 04:30 PM', risk: 'Low' },

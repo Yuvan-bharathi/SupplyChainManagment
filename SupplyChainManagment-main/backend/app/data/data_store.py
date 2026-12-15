@@ -262,6 +262,7 @@ class RelationalDataStore:
         self.rfqs_by_id: Dict[str, CsvRow] = {}
         self.rfq_suppliers_by_rfq_id: Dict[str, List[CsvRow]] = {}
         self.quotes_by_rfq_id: Dict[str, List[CsvRow]] = {}
+        self.quote_lines_by_quote_id: Dict[str, List[CsvRow]] = {}
         self.awards_by_rfq_id: Dict[str, List[CsvRow]] = {}
         self.po_by_id: Dict[str, CsvRow] = {}
         self.po_lines_by_po_id: Dict[str, List[CsvRow]] = {}
@@ -834,6 +835,7 @@ class RelationalDataStore:
         self.rfqs_by_id.clear()
         self.rfq_suppliers_by_rfq_id.clear()
         self.quotes_by_rfq_id.clear()
+        self.quote_lines_by_quote_id.clear()
         self.awards_by_rfq_id.clear()
         self.po_by_id.clear()
         self.po_lines_by_po_id.clear()
@@ -986,12 +988,15 @@ class RelationalDataStore:
             self.versions.setdefault(f"transfer:{tid}", 1)
 
         # Procurement
+        self._pk_columns.setdefault("supplier_quote_lines", "quote_line_id")
         for r in self.get_table("rfqs"):
             self.rfqs_by_id[r["rfq_id"]] = r
         for r in self.get_table("rfq_suppliers"):
             self.push_group(self.rfq_suppliers_by_rfq_id, r["rfq_id"], r)
         for r in self.get_table("supplier_quotes"):
             self.push_group(self.quotes_by_rfq_id, r["rfq_id"], r)
+        for r in self.get_table("supplier_quote_lines"):
+            self.push_group(self.quote_lines_by_quote_id, r["quote_id"], r)
         for r in self.get_table("award_decisions"):
             self.push_group(self.awards_by_rfq_id, r["rfq_id"], r)
         for r in self.get_table("purchase_orders"):

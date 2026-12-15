@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { clsx } from 'clsx';
 import { ChevronLeft, ChevronRight, Pause, Play, Radio, RotateCcw, UserCheck, Workflow } from 'lucide-react';
 import { Badge } from '@/components/primitives/Badge';
@@ -81,13 +81,16 @@ const FlowDiagram: React.FC<DiagramProps> = ({ selected, current, pathNodes, don
     }
   };
 
+  const hoveredNode = hover && hover !== 'orch' ? NODES[hover] : null;
+
   return (
-    <svg
-      viewBox={`0 0 ${VIEWBOX.w} ${VIEWBOX.h}`}
-      className="block w-full h-auto max-w-[720px] mx-auto"
-      role="img"
-      aria-label="Order-to-delivery agent flow: intake, order intake, orders outbox, inventory ladder with planner approval, stock, build and split routes, RFQ and supplier agents, production planning, logistics, date proposal, planner review and customer promise"
-    >
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${VIEWBOX.w} ${VIEWBOX.h}`}
+        className="block w-full h-auto max-w-[720px] mx-auto"
+        role="img"
+        aria-label="Order-to-delivery agent flow: intake, order intake, orders outbox, inventory ladder with planner approval, stock, build and split routes, RFQ and supplier agents, production planning, logistics, date proposal, planner review and customer promise"
+      >
       <defs>
         <marker id="af-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
           <path d="M0 0L10 5L0 10z" fill="#8a93a8" />
@@ -205,7 +208,29 @@ const FlowDiagram: React.FC<DiagramProps> = ({ selected, current, pathNodes, don
           </g>
         );
       })}
-    </svg>
+      </svg>
+
+      {hoveredNode && (
+        <div
+          role="tooltip"
+          className="mt-2 rounded-lg border border-[var(--brand-purple)]/40 bg-[var(--surface)] p-3 shadow-md text-xs space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[var(--text-primary)]">{hoveredNode.title}</span>
+            <Badge variant="purple" size="sm">{NODE_TYPE_LABEL[hoveredNode.type]}</Badge>
+          </div>
+          <div className="text-[11px] text-[var(--text-secondary)]">
+            <strong>Trigger:</strong> {hoveredNode.trigger} &bull; <strong>Hands off to:</strong> {hoveredNode.handsOffTo}
+          </div>
+          <ul className="m-0 pl-4 list-disc space-y-0.5 text-[11px] text-[var(--text-primary)]">
+            {hoveredNode.does.slice(0, 3).map((step, idx) => (
+              <li key={idx}>{step}</li>
+            ))}
+          </ul>
+          <div className="text-[10px] text-[var(--text-muted)]">Click node to pin full trace, payload, and guardrails in the Inspector.</div>
+        </div>
+      )}
+    </div>
   );
 };
 

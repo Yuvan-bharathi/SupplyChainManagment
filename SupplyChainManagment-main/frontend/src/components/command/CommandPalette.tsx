@@ -18,7 +18,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     if (!isOpen) setQuery('');
   }, [isOpen]);
 
-  const userPerms = currentUser.permissions || [];
+  const userPerms = useMemo(() => currentUser.permissions || [], [currentUser.permissions]);
   const isSuper = userPerms.includes('system.all');
 
   const items = useMemo(() => {

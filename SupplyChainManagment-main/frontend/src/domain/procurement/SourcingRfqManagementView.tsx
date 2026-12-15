@@ -1,365 +1,711 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Share2,
-  History,
-  Send,
-  CheckCircle2,
-  Clock,
-  Ban,
+  FileSpreadsheet,
+  Plus,
+  RefreshCw,
   Award,
-  X,
-  TrendingDown,
-  ShoppingCart,
+  CheckCircle2,
+  AlertTriangle,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
+import { Button } from '@/components/primitives/Button';
+import { ApiErrorState } from '@/components/feedback/ApiErrorState';
+import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
+import { useAuth } from '@/core/auth/AuthContext';
+import { useRouter } from '@/core/router/RouterContext';
+import { agentTriggersApi, procurementApi } from '@/services/api/supplyChainApi';
+import type { RfqDto, SupplierQuoteDto } from '@/services/api/types';
 
-interface QuotationRow {
-  id: string;
-  supplier: string;
-  address: string;
-  status: 'In Preparation' | 'Completed' | 'Awarded';
-  netValue: string;
-  date: string;
-  fullyQuoted: string;
-  bestPriced: string;
+interface QuoteLineDraft {
+  materialId: string;
+  materialName: string;
+  maxQty: number;
+  quantity: number;
+  unitPrice: number;
+  freight: number;
+  dutyTax: number;
 }
 
-const INITIAL_QUOTATIONS: QuotationRow[] = [
-  { id: '8000000047', supplier: 'DC Walldorf (1050)', address: 'Hasso-Plattner-Ring 7, Walldorf, Germany', status: 'In Preparation', netValue: '0.00 EUR', date: '2026-12-08', fullyQuoted: '1/1', bestPriced: '1/1' },
-  { id: '8000000050', supplier: 'Inlandslieferant DE 2 (10300001)', address: '23 India Hullerner Strasse, Haltern, Germany', status: 'Completed', netValue: '850.00 EUR', date: '2026-12-08', fullyQuoted: '1/1', bestPriced: '1/1' },
-  { id: '8000000046', supplier: 'DEMO (51)', address: '10367 Berlin, Germany', status: 'Completed', netValue: '920.00 EUR', date: '2026-12-07', fullyQuoted: '1/1', bestPriced: '0/1' },
-  { id: '8000000048', supplier: 'DC 1735 (1735)', address: 'Munich, Germany', status: 'Awarded', netValue: '1,000.00 EUR', date: '2026-12-06', fullyQuoted: '1/1', bestPriced: '0/1' },
-];
-
-const QUOTE_MATRIX = [
-  {
-    item: 'WIDG-A',
-    qty: 5,
-    quotes: [
-      { supplier: 'Outback CNC', price: '$3,750', days: '28 days', best: false },
-      { supplier: "Bob's Machining", price: '$3,550', days: '21 days', best: false },
-      { supplier: 'JIT Precision', price: '$4,750', days: '10 days', best: false },
-      { supplier: 'CNC Ya Later', price: '$2,250', days: '14 days', best: true },
-    ],
-  },
-  {
-    item: 'WIDG-B',
-    qty: 5,
-    quotes: [
-      { supplier: 'Outback CNC', price: '$4,000', days: '28 days', best: false },
-      { supplier: "Bob's Machining", price: '$3,250', days: '21 days', best: false },
-      { supplier: 'JIT Precision', price: '$3,725', days: '10 days', best: false },
-      { supplier: 'CNC Ya Later', price: '$2,500', days: '14 days', best: true },
-    ],
-  },
-  {
-    item: 'WIDG-C',
-    qty: 3,
-    quotes: [
-      { supplier: 'Outback CNC', price: '$2,850', days: '28 days', best: false },
-      { supplier: "Bob's Machining", price: '$2,070', days: '21 days', best: false },
-      { supplier: 'JIT Precision', price: '$1,650', days: '10 days', best: true },
-      { supplier: 'CNC Ya Later', price: '$1,935', days: '14 days', best: false },
-    ],
-  },
-  {
-    item: 'WIDG-D',
-    qty: 3,
-    quotes: [
-      { supplier: 'Outback CNC', price: '-', days: '-', best: false },
-      { supplier: "Bob's Machining", price: '$3,375', days: '21 days', best: false },
-      { supplier: 'JIT Precision', price: '$3,600', days: '10 days', best: false },
-      { supplier: 'CNC Ya Later', price: '$2,385', days: '14 days', best: true },
-    ],
-  },
-  {
-    item: 'WIDG-E',
-    qty: 3,
-    quotes: [
-      { supplier: 'Outback CNC', price: '-', days: '-', best: false },
-      { supplier: "Bob's Machining", price: '$3,375', days: '21 days', best: true },
-      { supplier: 'JIT Precision', price: '$3,900', days: '10 days', best: false },
-      { supplier: 'CNC Ya Later', price: '$3,900', days: '14 days', best: false },
-    ],
-  },
-];
-
 export const SourcingRfqManagementView: React.FC = () => {
-  const [rfqId, setRfqId] = useState('7000000091');
-  const [quotations, setQuotations] = useState<QuotationRow[]>(INITIAL_QUOTATIONS);
-  const [selectedQuoteIds, setSelectedQuoteIds] = useState<string[]>([]);
-  const [selectedMatrix, setSelectedMatrix] = useState<Record<string, string>>({
-    'WIDG-A': 'CNC Ya Later',
-    'WIDG-B': 'CNC Ya Later',
-    'WIDG-C': 'JIT Precision',
-    'WIDG-D': 'CNC Ya Later',
-    'WIDG-E': "Bob's Machining",
-  });
-  const [showActivity, setShowActivity] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const { currentPlant, currentUser } = useAuth();
+  const { params, pathname, navigate } = useRouter();
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 2600);
-  };
+  const [rfqs, setRfqs] = useState<RfqDto[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [selectedRfqId, setSelectedRfqId] = useState<string>(params.rfqId || '');
+  const [quotes, setQuotes] = useState<SupplierQuoteDto[]>([]);
+  const [loadingRfqs, setLoadingRfqs] = useState(true);
+  const [loadingQuotes, setLoadingQuotes] = useState(false);
+  const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const toggleQuote = (id: string) => {
-    setSelectedQuoteIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
+  // Create RFQ form
+  const [showNewRfq, setShowNewRfq] = useState(pathname === '/app/procurement/rfqs/new');
+  const [newDeadline, setNewDeadline] = useState('2026-12-30');
+  const [newSupplierIds, setNewSupplierIds] = useState('SUP-0001,SUP-0002');
+  const [newLines, setNewLines] = useState<Array<{ materialId: string; quantity: number }>>([
+    { materialId: 'MAT-0001', quantity: 200 },
+  ]);
 
-  const awardSelected = () => {
-    if (selectedQuoteIds.length === 0) return;
-    setQuotations((prev) =>
-      prev.map((q) => (selectedQuoteIds.includes(q.id) ? { ...q, status: 'Awarded' } : q))
+  // Submit Quote form
+  const [showQuoteForm, setShowQuoteForm] = useState(false);
+  const [quoteSupplierId, setQuoteSupplierId] = useState('SUP-0001');
+  const [quoteLeadTime, setQuoteLeadTime] = useState(5);
+  const [quoteCurrency, setQuoteCurrency] = useState('INR');
+  const [quoteValidUntil, setQuoteValidUntil] = useState('2026-12-31');
+  const [quotePaymentTerms, setQuotePaymentTerms] = useState('Net 30');
+  const [quoteLineDrafts, setQuoteLineDrafts] = useState<QuoteLineDraft[]>([]);
+
+  // Award form
+  const [awardReason, setAwardReason] = useState('Lowest landed cost and reliable lead time');
+
+  const canCreateRfq =
+    currentUser.permissions.includes('system.all') || currentUser.permissions.includes('rfq.create');
+  const canAward =
+    currentUser.permissions.includes('system.all') || currentUser.permissions.includes('supplier.award.approve');
+
+  const loadRfqs = useCallback(async () => {
+    setLoadingRfqs(true);
+    setLoadError(null);
+    try {
+      const res = await procurementApi.listRfqs({ plantId: currentPlant, page, limit: 10 });
+      const list = res.items || [];
+      setRfqs(list);
+      setTotalPages(res.pagination?.totalPages || 1);
+      const targetId = params.rfqId || selectedRfqId;
+      if (targetId && list.some((r) => r.id === targetId)) {
+        setSelectedRfqId(targetId);
+      } else if (list.length > 0 && (!selectedRfqId || !list.some((r) => r.id === selectedRfqId))) {
+        setSelectedRfqId(list[0].id);
+      }
+    } catch (err) {
+      setRfqs([]);
+      setLoadError(classifyApiError(err, 'Unable to load RFQs.'));
+    } finally {
+      setLoadingRfqs(false);
+    }
+  }, [currentPlant, page, params.rfqId, selectedRfqId]);
+
+  useEffect(() => {
+    void loadRfqs();
+  }, [loadRfqs]);
+
+  const selectedRfq = useMemo(
+    () => rfqs.find((r) => r.id === selectedRfqId) || null,
+    [rfqs, selectedRfqId],
+  );
+
+  const loadQuotes = useCallback(async (rfqId: string) => {
+    if (!rfqId) {
+      setQuotes([]);
+      return;
+    }
+    setLoadingQuotes(true);
+    try {
+      const list = await procurementApi.listRfqQuotes(rfqId);
+      setQuotes(Array.isArray(list) ? list : []);
+    } catch {
+      setQuotes([]);
+    } finally {
+      setLoadingQuotes(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (selectedRfq?.id) {
+      void loadQuotes(selectedRfq.id);
+    }
+  }, [selectedRfq?.id, loadQuotes]);
+
+  const openQuoteModal = () => {
+    if (!selectedRfq) return;
+    const rfqLines =
+      selectedRfq.lines && selectedRfq.lines.length > 0
+        ? selectedRfq.lines
+        : [{ materialId: selectedRfq.materialId, materialName: selectedRfq.materialName, quantity: selectedRfq.targetQuantity }];
+    setQuoteLineDrafts(
+      rfqLines.map((l) => ({
+        materialId: l.materialId,
+        materialName: l.materialName,
+        maxQty: l.quantity,
+        quantity: l.quantity,
+        unitPrice: 100,
+        freight: 5,
+        dutyTax: 0,
+      })),
     );
-    showToast(`Awarded quotation(s): ${selectedQuoteIds.join(', ')}`);
+    setShowQuoteForm(true);
   };
+
+  const handleCreateRfq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyKey('create-rfq');
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const supIds = newSupplierIds
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const created = await procurementApi.createRfq({
+        plantId: currentPlant,
+        deadline: newDeadline,
+        lines: newLines.map((l) => ({ materialId: l.materialId.trim(), quantity: Number(l.quantity) })),
+        supplierIds: supIds.length > 0 ? supIds : undefined,
+      });
+      setActionMsg(`Created RFQ ${created.id} (${created.targetQuantity} units). Ready for supplier quote submission.`);
+      setShowNewRfq(false);
+      setSelectedRfqId(created.id);
+      await loadRfqs();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to create RFQ.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSubmitQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRfq) return;
+    setBusyKey('submit-quote');
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const submitted = await procurementApi.submitRfqQuote(selectedRfq.id, {
+        supplierId: quoteSupplierId.trim(),
+        leadTimeDays: Number(quoteLeadTime),
+        currencyCode: quoteCurrency,
+        validUntil: quoteValidUntil,
+        paymentTerms: quotePaymentTerms,
+        lines: quoteLineDrafts.map((l) => ({
+          materialId: l.materialId,
+          quantity: Number(l.quantity),
+          unitPrice: Number(l.unitPrice),
+          freight: Number(l.freight),
+          dutyTax: Number(l.dutyTax),
+        })),
+      });
+      setActionMsg(`Submitted quote ${submitted.quoteId} from ${submitted.supplierName} (${submitted.currencyCode}).`);
+      setShowQuoteForm(false);
+      await loadQuotes(selectedRfq.id);
+      await loadRfqs();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to submit supplier quote.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRecommendAward = async () => {
+    if (!selectedRfq) return;
+    setBusyKey('ai-recommend-award');
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const rec = await agentTriggersApi.recommendRfqAward(selectedRfq.id);
+      setActionMsg(
+        `AI Recommendation (Human Approval Required): ${rec.rationale}`,
+      );
+      await loadQuotes(selectedRfq.id);
+      await loadRfqs();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to generate AI RFQ award recommendation.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleAward = async (quoteId: string) => {
+    if (!selectedRfq) return;
+    setBusyKey(`award-${quoteId}`);
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const awd = await procurementApi.createAward({
+        rfqId: selectedRfq.id,
+        quoteId,
+        reason: awardReason.trim() || 'Buyer selected best landed cost / lead-time balance',
+      });
+      setActionMsg(
+        `Award ${awd.awardId} created for ${selectedRfq.id}. Purchase Order ${awd.poId} created in ${awd.poStatus} (Total: ${awd.currencyCode || 'INR'} ${Number(awd.totalCost || 0).toLocaleString()}).`,
+      );
+      await loadQuotes(selectedRfq.id);
+      await loadRfqs();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to award quote.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const bestQuoteId = useMemo(() => {
+    if (quotes.length === 0) return null;
+    const sorted = [...quotes].sort((a, b) => {
+      const aTotal = a.quotedTotalAmount ?? a.landedCost;
+      const bTotal = b.quotedTotalAmount ?? b.landedCost;
+      return aTotal - bTotal;
+    });
+    return sorted[0]?.quoteId || null;
+  }, [quotes]);
 
   return (
-    <div className="space-y-4 text-xs">
-      {/* Top Header */}
-      <Card className="p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <h1 className="text-lg font-bold text-slate-900">Compare {rfqId}</h1>
-            <select
-              value={rfqId}
-              onChange={(e) => setRfqId(e.target.value)}
-              className="h-7 px-2 rounded border border-slate-200 bg-white font-mono text-xs"
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[var(--text-primary)]">RFQ &amp; Supplier Quote Comparison</h1>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            Submit verified supplier quotes per material line, compare landed costs, and award to create Purchase Orders (Plant {currentPlant})
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={() => void loadRfqs()} loading={loadingRfqs}>
+            Refresh
+          </Button>
+          {selectedRfq && quotes.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              onClick={() => void handleRecommendAward()}
+              loading={busyKey === 'ai-recommend-award'}
             >
-              <option value="7000000091">7000000091 (SILK-00002)</option>
-              <option value="7000000092">7000000092 (OLED-REQ-04)</option>
-            </select>
-            <Badge variant="green">Published</Badge>
-          </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => showToast('RFQ link copied to clipboard.')} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium text-slate-700 hover:bg-slate-50">
-              <Share2 className="w-3.5 h-3.5" /> Share
-            </button>
-            <button type="button" onClick={() => setShowActivity(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-medium text-slate-700 hover:bg-slate-50">
-              <History className="w-3.5 h-3.5" /> Activity
-            </button>
-            <button type="button" onClick={() => showToast(`RFQ ${rfqId} sent to invited suppliers.`)} className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-violet-600 text-white font-semibold hover:bg-violet-700">
-              <Send className="w-3.5 h-3.5" /> Send to Suppliers
-            </button>
-          </div>
+              AI Recommend Award
+            </Button>
+          )}
+          {canCreateRfq && (
+            <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowNewRfq((v) => !v)}>
+              New RFQ
+            </Button>
+          )}
         </div>
+      </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 pt-2 border-t border-slate-100">
-          <div className="space-y-0.5 text-[11px] text-slate-600">
-            <div>Created By: <span className="font-semibold text-slate-800">Example Purchaser</span></div>
-            <div>Created On: <span className="font-medium">2026-12-01</span></div>
-            <div>RFQ Type: <span className="font-medium">Int. Sourcing Req.</span></div>
-          </div>
-          <div>
-            <div className="text-[11px] text-slate-500">Status</div>
-            <div className="text-base font-bold text-slate-900">Published</div>
-          </div>
-          <div>
-            <div className="text-[11px] text-slate-500">Quotation Deadline</div>
-            <div className="text-base font-bold text-slate-900">2026-12-23</div>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <svg viewBox="0 0 36 36" className="w-9 h-9 -rotate-90">
-              <circle cx="18" cy="18" r="14" fill="none" stroke="#E2E8F0" strokeWidth="6" />
-              <circle cx="18" cy="18" r="14" fill="none" stroke="#7C3AED" strokeWidth="6" strokeDasharray="70 88" />
-            </svg>
-            <div>
-              <div className="text-[11px] text-slate-500">Invited Bidders</div>
-              <div className="text-base font-bold text-slate-900">4 / 5</div>
-            </div>
-          </div>
-          <div className="space-y-1">
-            <div className="flex justify-between text-[11px]">
-              <span className="text-slate-500">Target Value</span>
-              <span className="font-bold text-slate-900">1,000.00 EUR</span>
-            </div>
-            <div className="h-1.5 bg-violet-600 rounded-full w-full" />
-            <div className="flex justify-between text-[11px]">
-              <span className="text-slate-500">Best Quotation</span>
-              <span className="font-bold text-emerald-700">850.00 EUR</span>
-            </div>
-          </div>
+      {actionMsg && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{actionMsg}</span>
         </div>
-
-        {/* Bid Status Columns (inside same card) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
-          <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-700"><Ban className="w-3.5 h-3.5 text-slate-400" /> No Bid</div>
-            <div className="font-semibold text-slate-800">Northwest Production Source</div>
-            <div className="text-[10px] text-slate-400">Last activity 7 days ago</div>
-          </div>
-          <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-slate-700"><Clock className="w-3.5 h-3.5 text-amber-500" /> Open</div>
-            <div className="text-slate-500">1 supplier reviewing</div>
-          </div>
-          <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/60 space-y-1.5">
-            <div className="flex items-center gap-1.5 font-semibold text-emerald-800"><CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Completed</div>
-            <div className="text-emerald-700 font-medium">4 supplier quotes received</div>
-          </div>
-        </div>
-      </Card>
-
-      {toast && (
-        <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
-          {toast}
+      )}
+      {actionError && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{actionError}</span>
         </div>
       )}
 
-      {/* Quotes Comparison Matrix */}
-      <Card className="p-4 space-y-3 overflow-x-auto shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">Quotes Comparison Matrix</h2>
-            <p className="text-[11px] text-slate-500">Click any supplier cell to select the preferred quote per line item.</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-semibold text-[11px] border border-emerald-200">
-              <TrendingDown className="w-3.5 h-3.5" /> Est. Savings: $3,815 (24%)
-            </span>
-            <button
-              type="button"
-              onClick={() => showToast(`Draft POs generated for ${Object.keys(selectedMatrix).length} selected line items.`)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800"
-            >
-              <ShoppingCart className="w-3.5 h-3.5" /> Create PO from Selection
-            </button>
-          </div>
-        </div>
-        <table className="w-full text-left text-xs whitespace-nowrap">
-          <thead className="border-b border-slate-200 text-slate-600 bg-slate-50">
-            <tr>
-              <th className="py-2 px-3">Item</th>
-              <th className="py-2 px-3">Qty</th>
-              <th className="py-2 px-3">Outback CNC</th>
-              <th className="py-2 px-3">Bob&apos;s Machining</th>
-              <th className="py-2 px-3">JIT Precision</th>
-              <th className="py-2 px-3">CNC Ya Later</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {QUOTE_MATRIX.map((row) => (
-              <tr key={row.item}>
-                <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">{row.item}</td>
-                <td className="py-2.5 px-3">{row.qty}</td>
-                {row.quotes.map((q) => {
-                  const isSelected = selectedMatrix[row.item] === q.supplier;
-                  return (
-                    <td key={q.supplier} className="py-2 px-2">
-                      <button
-                        type="button"
-                        disabled={q.price === '-'}
-                        onClick={() => setSelectedMatrix((prev) => ({ ...prev, [row.item]: q.supplier }))}
-                        className={`w-full text-left p-2 rounded-lg border transition-all ${
-                          isSelected
-                            ? 'border-violet-600 bg-violet-50/80 ring-2 ring-violet-100 shadow-sm'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
-                        } disabled:opacity-50 disabled:cursor-not-allowed`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`font-bold ${q.best ? 'text-emerald-700' : 'text-slate-800'}`}>{q.price}</span>
-                          {q.best && (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[9px] font-bold">BEST</span>
-                          )}
-                        </div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">{q.days}</div>
-                      </button>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
-
-      {/* Quotations Table */}
-      <Card className="p-4 space-y-3 overflow-x-auto">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-bold text-slate-900">Quotations ({quotations.length})</h2>
-          <button
-            type="button"
-            disabled={selectedQuoteIds.length === 0}
-            onClick={awardSelected}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-violet-600 text-white font-semibold disabled:opacity-40 hover:bg-violet-700"
-          >
-            <Award className="w-3.5 h-3.5" /> Award Selected
-          </button>
-        </div>
-        <table className="w-full text-left text-xs whitespace-nowrap">
-          <thead className="border-b border-slate-200 text-slate-500">
-            <tr>
-              <th className="py-2 pr-2"></th>
-              <th className="py-2 pr-3">Supplier Quotation</th>
-              <th className="py-2 pr-3">Supplier</th>
-              <th className="py-2 pr-3">Address</th>
-              <th className="py-2 pr-3">Status</th>
-              <th className="py-2 pr-3">Total Net Value</th>
-              <th className="py-2 pr-3">Quotation Date</th>
-              <th className="py-2 pr-3">Fully Quoted</th>
-              <th className="py-2">Best-Priced</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {quotations.map((q) => {
-              const isBestQuote = q.id === '8000000050';
-              return (
-              <tr key={q.id} className={isBestQuote ? 'bg-emerald-50/70 hover:bg-emerald-50' : 'hover:bg-slate-50'}>
-                <td className="py-2.5 pr-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedQuoteIds.includes(q.id)}
-                    onChange={() => toggleQuote(q.id)}
-                    className="rounded border-slate-300 text-violet-600"
-                  />
-                </td>
-                <td className="py-2.5 pr-3 font-mono font-semibold text-violet-700">
-                  <div className="flex items-center gap-1.5">
-                    <span>{q.id}</span>
-                    {isBestQuote && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold">BEST</span>
-                    )}
-                  </div>
-                </td>
-                <td className="py-2.5 pr-3 font-medium text-slate-800">{q.supplier}</td>
-                <td className="py-2.5 pr-3 text-slate-500">{q.address}</td>
-                <td className="py-2.5 pr-3">
-                  <Badge variant={q.status === 'Awarded' ? 'green' : q.status === 'Completed' ? 'blue' : 'orange'}>
-                    {q.status}
-                  </Badge>
-                </td>
-                <td className={`py-2.5 pr-3 font-semibold ${isBestQuote ? 'text-emerald-700 font-bold' : ''}`}>{q.netValue}</td>
-                <td className="py-2.5 pr-3">{q.date}</td>
-                <td className="py-2.5 pr-3">{q.fullyQuoted}</td>
-                <td className="py-2.5">{q.bestPriced}</td>
-              </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </Card>
-
-      {/* Activity Slide-Over Drawer */}
-      {showActivity && (
-        <div className="fixed inset-y-0 right-0 w-full max-w-sm bg-white border-l border-slate-200 shadow-2xl z-50 flex flex-col">
-          <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">RFQ Activity Log — {rfqId}</h3>
-            <button type="button" onClick={() => setShowActivity(false)} className="p-1 rounded hover:bg-slate-100"><X className="w-4 h-4" /></button>
-          </div>
-          <div className="p-4 space-y-3 text-xs">
-            {[
-              { time: '2026-12-08 14:20', text: 'Inlandslieferant DE 2 submitted quote 8000000050 (850.00 EUR).' },
-              { time: '2026-12-07 11:05', text: 'DEMO (51) submitted quote 8000000046 (920.00 EUR).' },
-              { time: '2026-12-06 09:30', text: 'RFQ published to 5 invited suppliers.' },
-            ].map((item) => (
-              <div key={item.time} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50">
-                <div className="text-[10px] text-slate-400 font-mono">{item.time}</div>
-                <div className="text-slate-700 mt-0.5">{item.text}</div>
+      {showNewRfq && canCreateRfq && (
+        <Card className="flex flex-col gap-3 border-2 border-[var(--brand-purple)]/30">
+          <h2 className="text-sm font-bold text-[var(--text-primary)]">Create New RFQ Package (Plant {currentPlant})</h2>
+          <form onSubmit={handleCreateRfq} className="flex flex-col gap-3 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label className="font-semibold text-[var(--text-secondary)]">Quote Deadline</label>
+                <input
+                  required
+                  type="date"
+                  value={newDeadline}
+                  onChange={(e) => setNewDeadline(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                />
               </div>
-            ))}
-          </div>
+              <div>
+                <label className="font-semibold text-[var(--text-secondary)]">Invited Suppliers (comma-separated)</label>
+                <input
+                  value={newSupplierIds}
+                  onChange={(e) => setNewSupplierIds(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--text-secondary)]">Material Lines</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setNewLines((prev) => [...prev, { materialId: 'MAT-0002', quantity: 100 }])}
+                >
+                  + Add Material
+                </Button>
+              </div>
+              {newLines.map((l, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    required
+                    value={l.materialId}
+                    onChange={(e) =>
+                      setNewLines((prev) => prev.map((x, i) => (i === idx ? { ...x, materialId: e.target.value } : x)))
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                  />
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={l.quantity}
+                    onChange={(e) =>
+                      setNewLines((prev) => prev.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)))
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                  />
+                  {newLines.length > 1 && (
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setNewLines((prev) => prev.filter((_, i) => i !== idx))}>
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm" loading={busyKey === 'create-rfq'}>
+                Create RFQ
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowNewRfq(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
+
+      {loadError ? (
+        <ApiErrorState error={loadError} onRetry={() => void loadRfqs()} />
+      ) : loadingRfqs ? (
+        <div className="h-56 rounded-xl border border-[var(--border-line)] bg-[var(--surface)] animate-pulse" />
+      ) : rfqs.length === 0 ? (
+        <Card className="p-8 text-center text-xs text-[var(--text-muted)]">
+          No RFQs found for Plant {currentPlant}. Convert a Purchase Requisition or create a new RFQ above.
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* Left: RFQ Register */}
+          <Card className="flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[var(--text-primary)]">RFQs ({rfqs.length})</span>
+              <div className="flex items-center gap-1 text-xs">
+                <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((p) => p - 1)} icon={<ChevronLeft className="w-3.5 h-3.5" />} />
+                <span>{page}/{totalPages}</span>
+                <Button size="sm" variant="ghost" disabled={page >= totalPages} onClick={() => setPage((p) => p + 1)} icon={<ChevronRight className="w-3.5 h-3.5" />} />
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              {rfqs.map((r) => {
+                const active = r.id === selectedRfq?.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedRfqId(r.id);
+                      setShowQuoteForm(false);
+                    }}
+                    className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-[var(--brand-purple)] bg-[var(--brand-purple-soft)]'
+                        : 'border-[var(--border-line)] bg-[var(--surface)] hover:bg-[var(--kg-bg-2)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-xs text-[var(--brand-purple)]">{r.rfqNumber}</span>
+                      <Badge variant={r.status.toUpperCase() === 'AWARDED' ? 'green' : 'blue'} size="sm">
+                        {r.status}
+                      </Badge>
+                    </div>
+                    <div className="text-xs font-semibold text-[var(--text-primary)] mt-1 truncate">{r.materialName}</div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      Qty: {r.targetQuantity.toLocaleString()} &bull; Due: {r.requiredDate}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+
+          {/* Right: Selected RFQ Quotes & Comparison */}
+          <Card className="lg:col-span-2 flex flex-col gap-4">
+            {!selectedRfq ? (
+              <p className="text-xs text-[var(--text-muted)]">Select an RFQ to inspect lines, submit quotes, and award.</p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-line)] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <FileSpreadsheet className="w-5 h-5 text-[var(--brand-purple)]" />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-bold text-[var(--text-primary)]">{selectedRfq.rfqNumber}</h2>
+                        <Badge variant={selectedRfq.status.toUpperCase() === 'AWARDED' ? 'green' : 'blue'} size="sm">
+                          {selectedRfq.status}
+                        </Badge>
+                        {selectedRfq.linkedPoId && (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/app/procurement/purchase-orders/${encodeURIComponent(selectedRfq.linkedPoId!)}`)}
+                            className="text-xs font-mono text-emerald-700 underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            PO: {selectedRfq.linkedPoId} <ArrowRight className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                        Lines:{' '}
+                        {selectedRfq.lines && selectedRfq.lines.length > 0
+                          ? selectedRfq.lines.map((l) => `${l.materialId} (${l.quantity})`).join(', ')
+                          : `${selectedRfq.materialId} (${selectedRfq.targetQuantity})`}
+                      </div>
+                    </div>
+                  </div>
+                  {canCreateRfq && selectedRfq.status.toUpperCase() === 'OPEN' && (
+                    <Button size="sm" variant="primary" icon={<Plus className="w-3.5 h-3.5" />} onClick={openQuoteModal}>
+                      Submit Supplier Quote
+                    </Button>
+                  )}
+                </div>
+
+                {showQuoteForm && canCreateRfq && (
+                  <form onSubmit={handleSubmitQuote} className="p-3 rounded-lg border border-[var(--brand-purple)]/30 bg-[var(--kg-bg-2)] flex flex-col gap-3 text-xs">
+                    <div className="font-bold text-[var(--text-primary)]">Submit Supplier Quote for {selectedRfq.rfqNumber}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                      <div>
+                        <label className="font-semibold text-[var(--text-secondary)]">Supplier ID</label>
+                        <input
+                          required
+                          value={quoteSupplierId}
+                          onChange={(e) => setQuoteSupplierId(e.target.value)}
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-[var(--text-secondary)]">Lead Time (Days)</label>
+                        <input
+                          required
+                          type="number"
+                          min={1}
+                          value={quoteLeadTime}
+                          onChange={(e) => setQuoteLeadTime(Number(e.target.value))}
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-[var(--text-secondary)]">Currency</label>
+                        <select
+                          value={quoteCurrency}
+                          onChange={(e) => setQuoteCurrency(e.target.value)}
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                        >
+                          <option value="INR">INR</option>
+                          <option value="USD">USD</option>
+                          <option value="EUR">EUR</option>
+                          <option value="CNY">CNY</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="font-semibold text-[var(--text-secondary)]">Valid Until</label>
+                        <input
+                          required
+                          type="date"
+                          value={quoteValidUntil}
+                          onChange={(e) => setQuoteValidUntil(e.target.value)}
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                        />
+                      </div>
+                      <div>
+                        <label className="font-semibold text-[var(--text-secondary)]">Payment Terms</label>
+                        <input
+                          value={quotePaymentTerms}
+                          onChange={(e) => setQuotePaymentTerms(e.target.value)}
+                          className="mt-1 w-full px-2 py-1.5 rounded border border-[var(--border-line)] bg-[var(--surface)]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      <div className="font-semibold text-[var(--text-secondary)]">Per-Material Quote Lines</div>
+                      {quoteLineDrafts.map((ql, idx) => (
+                        <div key={ql.materialId} className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+                          <div className="sm:col-span-2">
+                            <span className="text-[11px] font-mono font-bold">{ql.materialId}</span>
+                            <div className="text-[10px] text-[var(--text-muted)]">Max {ql.maxQty}</div>
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[var(--text-secondary)]">Qty</label>
+                            <input
+                              type="number"
+                              min={1}
+                              max={ql.maxQty}
+                              value={ql.quantity}
+                              onChange={(e) =>
+                                setQuoteLineDrafts((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, quantity: Number(e.target.value) } : x)),
+                                )
+                              }
+                              className="w-full px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[var(--text-secondary)]">Unit Price</label>
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="0.01"
+                              value={ql.unitPrice}
+                              onChange={(e) =>
+                                setQuoteLineDrafts((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, unitPrice: Number(e.target.value) } : x)),
+                                )
+                              }
+                              className="w-full px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[var(--text-secondary)]">Freight / Unit</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={ql.freight}
+                              onChange={(e) =>
+                                setQuoteLineDrafts((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, freight: Number(e.target.value) } : x)),
+                                )
+                              }
+                              className="w-full px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[10px] text-[var(--text-secondary)]">Duty/Tax / Unit</label>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              value={ql.dutyTax}
+                              onChange={(e) =>
+                                setQuoteLineDrafts((prev) =>
+                                  prev.map((x, i) => (i === idx ? { ...x, dutyTax: Number(e.target.value) } : x)),
+                                )
+                              }
+                              className="w-full px-2 py-1 rounded border border-[var(--border-line)] bg-[var(--surface)] font-mono"
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <Button type="submit" size="sm" variant="primary" loading={busyKey === 'submit-quote'}>
+                        Save Quote
+                      </Button>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setShowQuoteForm(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                {canAward && selectedRfq.status.toUpperCase() === 'OPEN' && quotes.length > 0 && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <label className="font-semibold text-[var(--text-secondary)] shrink-0">Award Rationale:</label>
+                    <input
+                      value={awardReason}
+                      onChange={(e) => setAwardReason(e.target.value)}
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-line)] bg-[var(--surface)]"
+                    />
+                  </div>
+                )}
+
+                {loadingQuotes ? (
+                  <div className="h-32 rounded-lg bg-[var(--kg-bg-2)] animate-pulse" />
+                ) : quotes.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-[var(--text-muted)] border border-dashed border-[var(--border-line)] rounded-lg">
+                    No supplier quotes submitted yet for {selectedRfq.rfqNumber}. Use &ldquo;Submit Supplier Quote&rdquo; to record real supplier bids.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-[var(--kg-bg-2)] border-b border-[var(--border-line)] text-[11px] uppercase text-[var(--text-secondary)]">
+                          <th className="px-3 py-2">Quote / Supplier</th>
+                          <th className="px-3 py-2">Unit / Landed</th>
+                          <th className="px-3 py-2">Line Breakdown</th>
+                          <th className="px-3 py-2">Lead Time</th>
+                          <th className="px-3 py-2">Status</th>
+                          <th className="px-3 py-2 text-right">Human Award</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--border-line)]">
+                        {quotes.map((q) => (
+                          <tr key={q.quoteId} className={q.quoteId === bestQuoteId ? 'bg-emerald-50/40' : ''}>
+                            <td className="px-3 py-2.5">
+                              <div className="font-mono font-bold text-[var(--brand-purple)]">{q.quoteId}</div>
+                              <div className="font-semibold text-[var(--text-primary)]">{q.supplierName}</div>
+                              <div className="text-[10px] text-[var(--text-muted)]">{q.paymentTerms} &bull; Valid {q.validUntil}</div>
+                            </td>
+                            <td className="px-3 py-2.5 font-mono">
+                              <div className="font-bold">
+                                {q.currencyCode} {(q.quotedTotalAmount ?? q.landedCost).toLocaleString()}
+                              </div>
+                              <div className="text-[10px] text-[var(--text-muted)]">
+                                Unit avg: {q.landedCost.toLocaleString()}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5">
+                              {q.lines && q.lines.length > 0 ? (
+                                <div className="flex flex-col gap-0.5 text-[11px] font-mono">
+                                  {q.lines.map((l) => (
+                                    <span key={l.quoteLineId}>
+                                      {l.materialId}: {l.quantity} &times; {l.landedCost} = {l.lineTotal.toLocaleString()}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-[var(--text-muted)]">Header-level quote</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono">{q.leadTimeDays}d</td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex flex-col gap-1 items-start">
+                                <Badge variant={q.isSelected ? 'green' : 'neutral'} size="sm">
+                                  {q.quoteStatus}
+                                </Badge>
+                                {q.quoteId === bestQuoteId && (
+                                  <Badge variant="green" size="sm">Lowest Cost</Badge>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-right">
+                              {canAward && selectedRfq.status.toUpperCase() === 'OPEN' && !selectedRfq.linkedPoId ? (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  icon={<Award className="w-3.5 h-3.5" />}
+                                  loading={busyKey === `award-${q.quoteId}`}
+                                  onClick={() => void handleAward(q.quoteId)}
+                                >
+                                  Award Quote
+                                </Button>
+                              ) : q.isSelected ? (
+                                <span className="text-emerald-700 font-semibold">Awarded</span>
+                              ) : (
+                                <span className="text-[var(--text-muted)]">-</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
         </div>
       )}
     </div>

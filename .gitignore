@@ -2,6 +2,9 @@
 node_modules/
 **/node_modules/
 .pnpm-store/
+/backend/
+/backend_ts_backup/
+/frontend/
 
 # Build outputs
 dist/

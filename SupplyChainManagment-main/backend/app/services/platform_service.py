@@ -68,8 +68,32 @@ class PlatformService:
         self.store = store
         self._locks_guard = threading.Lock()
         self._entity_locks: Dict[str, threading.RLock] = {}
-        self._rfq_material_hints: Dict[str, Tuple[str, float]] = {}
         self._approval_requesters: Dict[str, str] = {}
+
+    def _resolve_rfq_lines_from_store(
+        self,
+        rfq: CsvRow,
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Tuple[str, float]]:
+        """Resolves persisted (material_id, quantity) lines for an RFQ from replenishment_proposals."""
+        rfq_id = str(rfq.get("rfq_id") or "")
+        proposal_id = str(rfq.get("proposal_id") or "")
+        tenant_id = ctx.tenant_id if ctx and ctx.tenant_id else str(rfq.get("tenant_id") or "")
+        proposals = self.store.get_table("replenishment_proposals")
+        by_run: List[Tuple[str, float]] = []
+        by_prop: List[Tuple[str, float]] = []
+        for p in proposals:
+            if tenant_id and p.get("tenant_id") and p.get("tenant_id") != tenant_id:
+                continue
+            mat_id = str(p.get("material_id") or "").strip()
+            qty = _num(p.get("qty_needed"), 0.0)
+            if not mat_id or qty <= 0:
+                continue
+            if rfq_id and str(p.get("run_id") or "") == rfq_id:
+                by_run.append((mat_id, qty))
+            elif proposal_id and str(p.get("proposal_id") or "") == proposal_id:
+                by_prop.append((mat_id, qty))
+        return by_run or by_prop
 
     @contextmanager
     def _entity_lock(self, key: str) -> Iterator[None]:
@@ -440,7 +464,11 @@ class PlatformService:
         if ctx and ctx.tenant_id and hasattr(self.store, "ensure_order_detail_loaded"):
             self.store.ensure_order_detail_loaded(ctx.tenant_id, order_id)
         o = (
-            self.store.get_tenant_row("customer_orders", order_id, ctx.tenant_id)
+            (
+                self.store.get_tenant_row("customer_orders", order_id, ctx.tenant_id)
+                or self.store.orders_by_id.get(order_id)
+                or self.store.get_live_row("customer_orders", order_id)
+            )
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
             else self.store.orders_by_id.get(order_id)
         )
@@ -1127,17 +1155,45 @@ class PlatformService:
                 None,
             )
             po_lines = self.store.po_lines_by_po_id.get(po["po_id"], []) if po else []
-            mat_id = po_lines[0].get("material_id", "MAT-0001") if po_lines else "MAT-0001"
+            persisted_lines = self._resolve_rfq_lines_from_store(rfq, ctx)
+            if persisted_lines:
+                rfq_lines_out = []
+                for l_mat_id, l_qty in persisted_lines:
+                    l_mat = self.store.materials_by_id.get(l_mat_id)
+                    q_out: Any = int(l_qty) if float(l_qty).is_integer() else l_qty
+                    rfq_lines_out.append(
+                        {
+                            "materialId": l_mat_id,
+                            "materialName": (l_mat.get("name") if l_mat else None) or l_mat_id,
+                            "quantity": q_out,
+                        }
+                    )
+                mat_id = rfq_lines_out[0]["materialId"]
+                target_qty: Any = sum(l_qty for _, l_qty in persisted_lines)
+                if isinstance(target_qty, float) and target_qty.is_integer():
+                    target_qty = int(target_qty)
+            else:
+                mat_id = po_lines[0].get("material_id", "MAT-0001") if po_lines else "MAT-0001"
+                rfq_lines_out = [
+                    {
+                        "materialId": l.get("material_id", "MAT-0001"),
+                        "materialName": (
+                            self.store.materials_by_id.get(l.get("material_id", ""), {}) or {}
+                        ).get("name")
+                        or l.get("material_id", "MAT-0001"),
+                        "quantity": _num_out(l.get("quantity")),
+                    }
+                    for l in po_lines
+                ]
+                target_qty = (
+                    _num_out(award.get("awarded_quantity"))
+                    if award
+                    else (sum(_num(l.get("quantity")) for l in po_lines) or 1000)
+                )
+                if isinstance(target_qty, float) and target_qty.is_integer():
+                    target_qty = int(target_qty)
             mat = self.store.materials_by_id.get(mat_id)
             decided_user = self.store.users_by_id.get(award.get("decided_by", "")) if award else None
-
-            target_qty = (
-                _num_out(award.get("awarded_quantity"))
-                if award
-                else (sum(_num(l.get("quantity")) for l in po_lines) or 1000)
-            )
-            if isinstance(target_qty, float) and target_qty.is_integer():
-                target_qty = int(target_qty)
 
             items.append(
                 {
@@ -1148,6 +1204,7 @@ class PlatformService:
                     "materialId": mat_id,
                     "materialName": (mat.get("name") if mat else None) or "Electronic Assembly Component",
                     "targetQuantity": target_qty,
+                    "lines": rfq_lines_out,
                     "requiredDate": rfq.get("deadline", ""),
                     "status": (rfq.get("status") or "").upper(),
                     "quotes": quotes,
@@ -4465,7 +4522,11 @@ class PlatformService:
             row_locks=[("approval_requests", approval_id)],
         ):
             approval = (
-            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+            (
+                self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+                or self.store.approvals_by_id.get(approval_id)
+                or self.store.get_live_row("approval_requests", approval_id)
+            )
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
             else self.store.approvals_by_id.get(approval_id)
         )
@@ -4578,7 +4639,11 @@ class PlatformService:
         ctx: RequestContext,
     ) -> Dict[str, Any]:
         approval = (
-            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+            (
+                self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+                or self.store.approvals_by_id.get(approval_id)
+                or self.store.get_live_row("approval_requests", approval_id)
+            )
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
             else self.store.approvals_by_id.get(approval_id)
         )
@@ -5449,67 +5514,976 @@ class PlatformService:
 
         return self.store.run_transaction(self._actor(ctx), "REVOKE_DELEGATION", _tx_fn)
 
-    def create_rfq(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
-        material_id = payload.get("materialId")
-        quantity = payload.get("quantity")
-        deadline = payload.get("deadline")
-        if not material_id or not deadline or not (isinstance(quantity, (int, float)) and quantity > 0):
-            raise HttpError(
-                400,
-                "INVALID_RFQ",
-                "materialId, positive quantity, and deadline are required.",
+    @staticmethod
+    def _normalize_material_lines(payload: Dict[str, Any], error_code: str = "INVALID_RFQ") -> List[Tuple[str, float]]:
+        raw_lines = payload.get("lines")
+        normalized_lines: List[Tuple[str, float]] = []
+        if isinstance(raw_lines, list) and len(raw_lines) > 0:
+            for item in raw_lines:
+                if not isinstance(item, dict):
+                    raise HttpError(400, error_code, "Each line must be an object with materialId and quantity.")
+                m_id = str(item.get("materialId") or "").strip()
+                qty = item.get("quantity")
+                if (
+                    not m_id
+                    or isinstance(qty, bool)
+                    or not isinstance(qty, (int, float))
+                    or math.isnan(float(qty))
+                    or math.isinf(float(qty))
+                    or float(qty) <= 0
+                ):
+                    raise HttpError(400, error_code, "Each line requires a valid materialId and positive quantity.")
+                normalized_lines.append((m_id, float(qty)))
+        else:
+            material_id = str(payload.get("materialId") or "").strip()
+            quantity = payload.get("quantity")
+            if (
+                not material_id
+                or isinstance(quantity, bool)
+                or not isinstance(quantity, (int, float))
+                or math.isnan(float(quantity))
+                or math.isinf(float(quantity))
+                or float(quantity) <= 0
+            ):
+                raise HttpError(400, error_code, "materialId and positive quantity (or lines) are required.")
+            normalized_lines.append((material_id, float(quantity)))
+        return normalized_lines
+
+    @staticmethod
+    def _parse_pr_rationale(raw: str) -> Dict[str, Any]:
+        s = str(raw or "").strip()
+        if s.startswith("{"):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
+                pass
+        return {"justification": s}
+
+    def _format_pr_record(self, pr_id: str, rows: List[CsvRow]) -> Dict[str, Any]:
+        first = rows[0]
+        meta = self._parse_pr_rationale(first.get("rationale", ""))
+        lines_out = []
+        total_qty = 0.0
+        for r in rows:
+            m_id = str(r.get("material_id") or "")
+            qty = _num(r.get("qty_needed"), 0.0)
+            total_qty += qty
+            mat = self.store.materials_by_id.get(m_id)
+            q_val: Any = int(qty) if float(qty).is_integer() else qty
+            lines_out.append(
+                {
+                    "proposalId": r.get("proposal_id", ""),
+                    "materialId": m_id,
+                    "materialName": (mat.get("name") if mat else None) or m_id,
+                    "quantity": q_val,
+                }
             )
+        t_out: Any = int(total_qty) if float(total_qty).is_integer() else total_qty
+        return {
+            "id": pr_id,
+            "prNumber": pr_id,
+            "plantId": first.get("plant_id", ""),
+            "tenantId": first.get("tenant_id", ""),
+            "requester": meta.get("requester") or "SYSTEM",
+            "justification": meta.get("justification") or "",
+            "requiredDate": meta.get("requiredDate") or "",
+            "status": str(first.get("status") or "open").upper(),
+            "rfqId": meta.get("rfqId") or None,
+            "materialId": lines_out[0]["materialId"] if lines_out else "",
+            "materialName": lines_out[0]["materialName"] if lines_out else "",
+            "totalQuantity": t_out,
+            "lines": lines_out,
+            "createdAt": first.get("created_at", ""),
+            "updatedAt": first.get("updated_at", ""),
+        }
+
+    def _group_pr_rows(
+        self,
+        *,
+        plant_id: Optional[str] = None,
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, List[CsvRow]]:
+        rows = self._filter_scope(self.store.get_table("replenishment_proposals"), plant_id, ctx)
+        grouped: Dict[str, List[CsvRow]] = {}
+        for r in rows:
+            run_id = str(r.get("run_id") or "")
+            if run_id.startswith("RFQ-"):
+                continue
+            pr_id = run_id if run_id.startswith("PR-") else str(r.get("proposal_id") or "")
+            if not pr_id:
+                continue
+            grouped.setdefault(pr_id, []).append(r)
+        return grouped
+
+    def get_requisitions(
+        self,
+        *,
+        plant_id: Optional[str],
+        status: Optional[str] = None,
+        page: int = 1,
+        limit: int = 25,
+        ctx: Optional[RequestContext] = None,
+    ) -> Dict[str, Any]:
+        grouped = self._group_pr_rows(plant_id=plant_id, ctx=ctx)
+        records = [self._format_pr_record(pr_id, rows) for pr_id, rows in reversed(list(grouped.items()))]
+        if status and status.upper() != "ALL":
+            want = status.upper()
+            records = [rec for rec in records if rec["status"] == want]
+        total = len(records)
+        offset = (page - 1) * limit
+        return {
+            "items": records[offset : offset + limit],
+            "pagination": {
+                "total": total,
+                "page": page,
+                "limit": limit,
+                "totalPages": max(1, math.ceil(total / limit)),
+            },
+        }
+
+    def _find_pr_rows_unfiltered(self, pr_id: str) -> List[CsvRow]:
+        rows = [
+            r
+            for r in self.store.get_table("replenishment_proposals")
+            if str(r.get("run_id") or "") == pr_id or str(r.get("proposal_id") or "") == pr_id
+        ]
+        # Exclude internal RFQ line rows from PR lookup
+        return [r for r in rows if not str(r.get("run_id") or "").startswith("RFQ-")]
+
+    def get_requisition_detail(self, pr_id: str, ctx: RequestContext) -> Dict[str, Any]:
+        rows = self._find_pr_rows_unfiltered(pr_id)
+        if not rows:
+            raise HttpError(404, "PR_NOT_FOUND", f"Purchase Requisition {pr_id} not found.")
+        assert_entity_scope(ctx, rows[0], f"Purchase Requisition {pr_id}")
+        return self._format_pr_record(pr_id, rows)
+
+    def create_requisition(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        normalized_lines = self._normalize_material_lines(payload, error_code="INVALID_PR")
+        justification = str(payload.get("justification") or payload.get("rationale") or "").strip()
+        required_date = str(payload.get("requiredDate") or payload.get("deadline") or "").strip()
+        if not justification or not required_date:
+            raise HttpError(400, "INVALID_PR", "justification and requiredDate are required.")
+
         plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
         assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        idem_key = idempotency_key or payload.get("idempotencyKey")
+        lock_target = idem_key or normalized_lines[0][0]
         with self._distributed_lock(
-            [f"rfq-create:{ctx.tenant_id}:{plant_id}:{material_id}"],
-            refresh_tables=["rfqs", "rfq_suppliers", "supplier_quotes", "suppliers"],
+            [f"pr-create:{ctx.tenant_id}:{plant_id}:{lock_target}"],
+            refresh_tables=["replenishment_proposals"],
         ):
-            return self._create_rfq_locked(payload, plant_id, ctx)
+            operation = "POST:/procurement/requisitions"
+            request_hash = json.dumps(
+                {
+                    "plantId": plant_id,
+                    "justification": justification,
+                    "requiredDate": required_date,
+                    "lines": [{"materialId": m, "quantity": q} for m, q in normalized_lines],
+                },
+                sort_keys=True,
+            )
+            replayed = self._lookup_idempotent_replay(ctx, operation, plant_id, idem_key, request_hash)
+            if replayed is not None:
+                return replayed
 
-    def _create_rfq_locked(self, payload: Dict[str, Any], plant_id: str, ctx: RequestContext) -> Dict[str, Any]:
-        material_id = payload.get("materialId")
-        quantity = payload.get("quantity")
-        deadline = payload.get("deadline")
+            now = self._now_str()
+            meta_json = json.dumps(
+                {
+                    "justification": justification,
+                    "requester": ctx.user_id,
+                    "requiredDate": required_date,
+                    "rfqId": None,
+                },
+                sort_keys=True,
+            )
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_pr_num = self._next_seq_number("replenishment_proposals", "run_id", "PR-")
+                pr_id = f"PR-{next_pr_num:06d}"
+                next_prop_num = self._next_seq_number("replenishment_proposals", "proposal_id", "PRP-")
+                created_rows: List[CsvRow] = []
+                for idx, (m_id, qty) in enumerate(normalized_lines):
+                    prop_id = f"PRP-{next_prop_num + idx:06d}"
+                    row: CsvRow = {
+                        "proposal_id": prop_id,
+                        "material_id": m_id,
+                        "qty_needed": self._fmt_qty(qty),
+                        "rationale": meta_json,
+                        "status": "open",
+                        "run_id": pr_id,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("replenishment_proposals", row, None)
+                    created_rows.append(row)
+
+                resp = self._format_pr_record(pr_id, created_rows)
+                if idem_key:
+                    tx.save_idempotency(
+                        raw_key=idem_key,
+                        operation=operation,
+                        target_id=plant_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "CREATE_REQUISITION", _tx_fn)
+
+    def update_requisition(
+        self,
+        pr_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        with self._distributed_lock(
+            [f"pr-update:{ctx.tenant_id}:{pr_id}"],
+            refresh_tables=["replenishment_proposals"],
+        ):
+            rows = self._find_pr_rows_unfiltered(pr_id)
+            if not rows:
+                raise HttpError(404, "PR_NOT_FOUND", f"Purchase Requisition {pr_id} not found.")
+            assert_entity_scope(ctx, rows[0], f"Purchase Requisition {pr_id}")
+            current_status = str(rows[0].get("status") or "open").lower()
+            if current_status == "converted_to_rfq":
+                raise HttpError(409, "PR_ALREADY_CONVERTED", f"Purchase Requisition {pr_id} has already been converted to an RFQ.")
+
+            next_status = str(payload.get("status") or current_status).strip().lower()
+            if next_status not in {"open", "draft", "cancelled"}:
+                raise HttpError(400, "INVALID_PR_STATUS", "Allowed statuses are open, draft, or cancelled.")
+
+            meta = self._parse_pr_rationale(rows[0].get("rationale", ""))
+            if "justification" in payload:
+                just = str(payload.get("justification") or "").strip()
+                if not just:
+                    raise HttpError(400, "INVALID_PR", "justification cannot be empty.")
+                meta["justification"] = just
+            if "requiredDate" in payload:
+                rd = str(payload.get("requiredDate") or "").strip()
+                if not rd:
+                    raise HttpError(400, "INVALID_PR", "requiredDate cannot be empty.")
+                meta["requiredDate"] = rd
+
+            operation = "PATCH:/procurement/requisitions"
+            request_hash = json.dumps({"prId": pr_id, "status": next_status, "meta": meta}, sort_keys=True)
+            replayed = self._lookup_idempotent_replay(ctx, operation, pr_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            now = self._now_str()
+            meta_json = json.dumps(meta, sort_keys=True)
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                updated_rows: List[CsvRow] = []
+                for r in rows:
+                    nxt: CsvRow = {**r, "status": next_status, "rationale": meta_json, "updated_at": now}
+                    tx.upsert("replenishment_proposals", nxt, r)
+                    updated_rows.append(nxt)
+                resp = self._format_pr_record(pr_id, updated_rows)
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=pr_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "UPDATE_REQUISITION", _tx_fn)
+
+    def convert_requisition_to_rfq(
+        self,
+        pr_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        with self._distributed_lock(
+            [f"pr-convert:{ctx.tenant_id}:{pr_id}"],
+            refresh_tables=["replenishment_proposals", "rfqs", "rfq_suppliers", "supplier_quotes", "suppliers"],
+        ):
+            rows = self._find_pr_rows_unfiltered(pr_id)
+            if not rows:
+                raise HttpError(404, "PR_NOT_FOUND", f"Purchase Requisition {pr_id} not found.")
+            assert_entity_scope(ctx, rows[0], f"Purchase Requisition {pr_id}")
+            plant_id = str(rows[0].get("plant_id") or ctx.plant_id or "P01")
+            assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+
+            meta = self._parse_pr_rationale(rows[0].get("rationale", ""))
+            deadline = str(payload.get("deadline") or meta.get("requiredDate") or "").strip()
+            if not deadline:
+                raise HttpError(400, "INVALID_RFQ", "deadline is required to convert requisition to RFQ.")
+            supplier_ids = payload.get("supplierIds")
+
+            operation = "POST:/procurement/requisitions/convert-to-rfq"
+            request_hash = json.dumps(
+                {"prId": pr_id, "deadline": deadline, "supplierIds": supplier_ids or []},
+                sort_keys=True,
+            )
+            replayed = self._lookup_idempotent_replay(ctx, operation, pr_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            current_status = str(rows[0].get("status") or "open").lower()
+            if current_status == "converted_to_rfq" or meta.get("rfqId"):
+                raise HttpError(409, "PR_ALREADY_CONVERTED", f"Purchase Requisition {pr_id} has already been converted.")
+            if current_status == "cancelled":
+                raise HttpError(409, "PR_CANCELLED", f"Cancelled Purchase Requisition {pr_id} cannot be converted.")
+
+            lines_payload = [
+                {"materialId": str(r.get("material_id") or ""), "quantity": _num(r.get("qty_needed"), 0.0)}
+                for r in rows
+            ]
+            normalized_lines = [(l["materialId"], float(l["quantity"])) for l in lines_payload]
+            supplier_ids_in = (
+                [str(s).strip() for s in supplier_ids if str(s).strip()]
+                if isinstance(supplier_ids, list)
+                else []
+            )
+            invited_suppliers = self._resolve_invited_suppliers(supplier_ids_in, ctx)
+            now = self._now_str()
+
+            def _tx_convert(tx: StoreTransaction) -> Dict[str, Any]:
+                rfq_created = self._stage_rfq_creation_in_tx(
+                    tx,
+                    normalized_lines=normalized_lines,
+                    normalized_quotes=[],
+                    invited_suppliers=invited_suppliers,
+                    deadline=deadline,
+                    plant_id=plant_id,
+                    ctx=ctx,
+                    now=now,
+                )
+                next_meta = {**meta, "rfqId": rfq_created["id"]}
+                next_meta_json = json.dumps(next_meta, sort_keys=True)
+                updated_rows: List[CsvRow] = []
+                for r in rows:
+                    nxt: CsvRow = {**r, "status": "converted_to_rfq", "rationale": next_meta_json, "updated_at": now}
+                    tx.upsert("replenishment_proposals", nxt, r)
+                    updated_rows.append(nxt)
+                resp = {
+                    "requisition": self._format_pr_record(pr_id, updated_rows),
+                    "rfq": rfq_created,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=pr_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "CONVERT_PR_TO_RFQ", _tx_convert)
+
+    def _format_quote_record(
+        self,
+        q: CsvRow,
+        rfq: CsvRow,
+        ctx: Optional[RequestContext] = None,
+        quote_lines_override: Optional[List[CsvRow]] = None,
+    ) -> Dict[str, Any]:
+        sup = self._in_tenant(self.store.suppliers_by_id.get(q.get("supplier_id", "")), ctx)
+        rfq_status = str(rfq.get("status") or "").lower()
+        is_sel = _bool(q.get("is_selected"))
+        quote_status = "AWARDED" if is_sel else ("NOT_SELECTED" if rfq_status == "awarded" else "SUBMITTED")
+        source_lines = quote_lines_override if quote_lines_override is not None else self.store.quote_lines_by_quote_id.get(q["quote_id"], [])
+        q_lines_raw = [
+            ql
+            for ql in source_lines
+            if not ctx or not ctx.tenant_id or not ql.get("tenant_id") or ql.get("tenant_id") == ctx.tenant_id
+        ]
+        lines_out = []
+        total_amount = 0.0
+        for ql in q_lines_raw:
+            qty = _num(ql.get("quantity"), 0.0)
+            landed = _num(ql.get("landed_cost"), 0.0)
+            line_total = round(qty * landed, 2)
+            total_amount = round(total_amount + line_total, 2)
+            mat = self.store.materials_by_id.get(ql.get("material_id", ""))
+            lines_out.append(
+                {
+                    "quoteLineId": ql.get("quote_line_id", ""),
+                    "materialId": ql.get("material_id", ""),
+                    "materialName": (mat.get("name") if mat else None) or ql.get("material_id", ""),
+                    "quantity": int(qty) if float(qty).is_integer() else qty,
+                    "unitPrice": _num_out(ql.get("unit_price")),
+                    "freight": _num_out(ql.get("freight")),
+                    "dutyTax": _num_out(ql.get("duty_tax")),
+                    "landedCost": _num_out(ql.get("landed_cost")),
+                    "lineTotal": line_total,
+                }
+            )
+        return {
+            "quoteId": q["quote_id"],
+            "rfqId": q.get("rfq_id", ""),
+            "supplierId": q.get("supplier_id", ""),
+            "supplierName": (sup.get("name") if sup else None) or q.get("supplier_id", ""),
+            "unitPrice": _num_out(q.get("price")),
+            "freight": _num_out(q.get("freight")),
+            "dutyTax": _num_out(q.get("duty_tax")),
+            "landedCost": _num_out(q.get("landed_cost")),
+            "quotedTotalAmount": total_amount if lines_out else None,
+            "lines": lines_out,
+            "leadTimeDays": _num_out(q.get("lead_time")),
+            "currencyCode": q.get("currency_code") or "INR",
+            "paymentTerms": q.get("payment_terms") or "Net 30",
+            "validUntil": q.get("valid_until") or "",
+            "submissionTimestamp": q.get("created_at") or "",
+            "quoteStatus": quote_status,
+            "isSelected": is_sel,
+        }
+
+    def get_rfq_quotes(self, rfq_id: str, ctx: RequestContext) -> List[Dict[str, Any]]:
+        rfq = self.store.rfqs_by_id.get(rfq_id)
+        if not rfq:
+            raise HttpError(404, "RFQ_NOT_FOUND", f"RFQ {rfq_id} not found.")
+        assert_entity_scope(ctx, rfq, f"RFQ {rfq_id}")
+        quotes = [
+            q
+            for q in self.store.quotes_by_rfq_id.get(rfq_id, [])
+            if not q.get("tenant_id") or q.get("tenant_id") == ctx.tenant_id
+        ]
+        return [self._format_quote_record(q, rfq, ctx) for q in quotes]
+
+    def submit_rfq_quote(
+        self,
+        rfq_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        with self._distributed_lock(
+            [f"rfq-quote:{ctx.tenant_id}:{rfq_id}"],
+            refresh_tables=[
+                "rfqs",
+                "rfq_suppliers",
+                "supplier_quotes",
+                "supplier_quote_lines",
+                "replenishment_proposals",
+                "suppliers",
+                "currencies",
+            ],
+            row_locks=[("rfqs", rfq_id)],
+        ):
+            rfq = self.store.rfqs_by_id.get(rfq_id)
+            if not rfq:
+                raise HttpError(404, "RFQ_NOT_FOUND", f"RFQ {rfq_id} not found.")
+            assert_entity_scope(ctx, rfq, f"RFQ {rfq_id}")
+            if str(rfq.get("status") or "").lower() != "open":
+                raise HttpError(409, "RFQ_NOT_OPEN", f"RFQ {rfq_id} is not open for quote submission.")
+
+            supplier_id = str(payload.get("supplierId") or "").strip()
+            raw_lt = payload.get("leadTimeDays", payload.get("leadTime"))
+            currency_code = str(payload.get("currencyCode") or "INR").strip().upper()
+            valid_until = str(payload.get("validUntil") or "").strip()
+            payment_terms = str(payload.get("paymentTerms") or "Net 30").strip()
+
+            if (
+                not supplier_id
+                or not valid_until
+                or isinstance(raw_lt, bool)
+                or not isinstance(raw_lt, (int, float))
+                or math.isnan(float(raw_lt))
+                or math.isinf(float(raw_lt))
+                or float(raw_lt) <= 0
+            ):
+                raise HttpError(
+                    400,
+                    "INVALID_QUOTE",
+                    "supplierId, positive leadTimeDays, and validUntil are required.",
+                )
+
+            rfq_lines = self._resolve_rfq_lines_from_store(rfq, ctx)
+            rfq_line_map = {m_id: req_qty for m_id, req_qty in rfq_lines}
+            raw_quote_lines = payload.get("lines")
+            normalized_quote_lines: List[Dict[str, Any]] = []
+
+            if raw_quote_lines is not None:
+                if not isinstance(raw_quote_lines, list) or len(raw_quote_lines) == 0:
+                    raise HttpError(400, "INVALID_QUOTE_LINE", "lines must be a non-empty list when provided.")
+                seen_mats: set[str] = set()
+                for ql_in in raw_quote_lines:
+                    if not isinstance(ql_in, dict):
+                        raise HttpError(400, "INVALID_QUOTE_LINE", "Each quote line must be an object.")
+                    m_id = str(ql_in.get("materialId") or "").strip()
+                    if not m_id or (rfq_line_map and m_id not in rfq_line_map):
+                        raise HttpError(400, "INVALID_QUOTE_LINE", f"Material {m_id or '<empty>'} does not belong to RFQ {rfq_id}.")
+                    if m_id in seen_mats:
+                        raise HttpError(400, "INVALID_QUOTE_LINE", f"Duplicate materialId {m_id} in quote lines.")
+                    seen_mats.add(m_id)
+
+                    req_qty = rfq_line_map.get(m_id)
+                    raw_q_qty = ql_in.get("quantity", req_qty)
+                    if (
+                        raw_q_qty is None
+                        or isinstance(raw_q_qty, bool)
+                        or not isinstance(raw_q_qty, (int, float))
+                        or math.isnan(float(raw_q_qty))
+                        or math.isinf(float(raw_q_qty))
+                        or float(raw_q_qty) <= 0
+                    ):
+                        raise HttpError(400, "INVALID_QUOTE_LINE", f"Positive quantity is required for material {m_id}.")
+                    q_qty = float(raw_q_qty)
+                    # Policy: partial quotes (0 < q_qty <= req_qty) are allowed; over-quoting (> req_qty) is rejected.
+                    if req_qty is not None and q_qty > req_qty + 1e-9:
+                        raise HttpError(
+                            400,
+                            "INVALID_QUOTE_QUANTITY",
+                            f"Quoted quantity {q_qty} for {m_id} exceeds RFQ requested quantity {req_qty}.",
+                        )
+
+                    raw_lp = ql_in.get("unitPrice", ql_in.get("price"))
+                    raw_lf = ql_in.get("freight", 0.0)
+                    raw_ld = ql_in.get("dutyTax", 0.0)
+                    if (
+                        isinstance(raw_lp, bool)
+                        or not isinstance(raw_lp, (int, float))
+                        or math.isnan(float(raw_lp))
+                        or math.isinf(float(raw_lp))
+                        or float(raw_lp) <= 0
+                        or isinstance(raw_lf, bool)
+                        or not isinstance(raw_lf, (int, float))
+                        or math.isnan(float(raw_lf))
+                        or math.isinf(float(raw_lf))
+                        or float(raw_lf) < 0
+                        or isinstance(raw_ld, bool)
+                        or not isinstance(raw_ld, (int, float))
+                        or math.isnan(float(raw_ld))
+                        or math.isinf(float(raw_ld))
+                        or float(raw_ld) < 0
+                    ):
+                        raise HttpError(
+                            400,
+                            "INVALID_QUOTE_LINE",
+                            f"Material {m_id} requires positive unitPrice and non-negative freight/dutyTax.",
+                        )
+                    u_price = float(raw_lp)
+                    u_freight = float(raw_lf)
+                    u_duty = float(raw_ld)
+                    u_landed = round(u_price + u_freight + u_duty, 4)
+                    normalized_quote_lines.append(
+                        {
+                            "materialId": m_id,
+                            "quantity": q_qty,
+                            "unitPrice": u_price,
+                            "freight": u_freight,
+                            "dutyTax": u_duty,
+                            "landedCost": u_landed,
+                        }
+                    )
+                total_q_qty = sum(l["quantity"] for l in normalized_quote_lines)
+                unit_price = round(sum(l["unitPrice"] * l["quantity"] for l in normalized_quote_lines) / total_q_qty, 4)
+                freight = round(sum(l["freight"] * l["quantity"] for l in normalized_quote_lines) / total_q_qty, 4)
+                duty_tax = round(sum(l["dutyTax"] * l["quantity"] for l in normalized_quote_lines) / total_q_qty, 4)
+                landed_cost = round(sum(l["landedCost"] * l["quantity"] for l in normalized_quote_lines) / total_q_qty, 4)
+            else:
+                raw_price = payload.get("unitPrice", payload.get("price"))
+                raw_freight = payload.get("freight", 0.0)
+                raw_duty = payload.get("dutyTax", 0.0)
+                if (
+                    isinstance(raw_price, bool)
+                    or not isinstance(raw_price, (int, float))
+                    or math.isnan(float(raw_price))
+                    or math.isinf(float(raw_price))
+                    or float(raw_price) <= 0
+                    or isinstance(raw_freight, bool)
+                    or not isinstance(raw_freight, (int, float))
+                    or math.isnan(float(raw_freight))
+                    or math.isinf(float(raw_freight))
+                    or float(raw_freight) < 0
+                    or isinstance(raw_duty, bool)
+                    or not isinstance(raw_duty, (int, float))
+                    or math.isnan(float(raw_duty))
+                    or math.isinf(float(raw_duty))
+                    or float(raw_duty) < 0
+                ):
+                    raise HttpError(
+                        400,
+                        "INVALID_QUOTE",
+                        "positive unitPrice and non-negative freight/dutyTax are required.",
+                    )
+                unit_price = float(raw_price)
+                freight = float(raw_freight)
+                duty_tax = float(raw_duty)
+                landed_cost = round(unit_price + freight + duty_tax, 4)
+
+            valid_currencies = {
+                str(c.get("currency_code") or "").upper()
+                for c in self.store.get_table("currencies")
+                if not c.get("tenant_id") or c.get("tenant_id") == ctx.tenant_id
+            } or {"INR", "USD", "EUR", "CNY"}
+            if currency_code not in valid_currencies:
+                raise HttpError(400, "INVALID_CURRENCY", f"Unsupported currencyCode {currency_code}.")
+
+            sup = self.store.suppliers_by_id.get(supplier_id)
+            if not sup:
+                raise HttpError(404, "SUPPLIER_NOT_FOUND", f"Supplier {supplier_id} not found.")
+            assert_entity_scope(ctx, sup, f"Supplier {supplier_id}")
+
+            operation = "POST:/procurement/rfqs/quotes"
+            request_hash = json.dumps(
+                {
+                    "rfqId": rfq_id,
+                    "supplierId": supplier_id,
+                    "unitPrice": unit_price,
+                    "freight": freight,
+                    "dutyTax": duty_tax,
+                    "lines": normalized_quote_lines,
+                    "leadTimeDays": int(raw_lt),
+                    "currencyCode": currency_code,
+                    "validUntil": valid_until,
+                    "paymentTerms": payment_terms,
+                },
+                sort_keys=True,
+            )
+            replayed = self._lookup_idempotent_replay(ctx, operation, rfq_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            invited_rows = [
+                r
+                for r in self.store.rfq_suppliers_by_rfq_id.get(rfq_id, [])
+                if not r.get("tenant_id") or r.get("tenant_id") == ctx.tenant_id
+            ]
+            invited_match = next((r for r in invited_rows if r.get("supplier_id") == supplier_id), None)
+            if invited_rows and not invited_match:
+                raise HttpError(403, "SUPPLIER_NOT_INVITED", f"Supplier {supplier_id} was not invited to RFQ {rfq_id}.")
+
+            existing_quotes = [
+                q
+                for q in self.store.quotes_by_rfq_id.get(rfq_id, [])
+                if not q.get("tenant_id") or q.get("tenant_id") == ctx.tenant_id
+            ]
+            if any(q.get("supplier_id") == supplier_id for q in existing_quotes):
+                raise HttpError(409, "DUPLICATE_QUOTE", f"Supplier {supplier_id} has already submitted a quote for {rfq_id}.")
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                qt_id = f"QT-{self._next_seq_number('supplier_quotes', 'quote_id', 'QT-'):06d}"
+                q_row: CsvRow = {
+                    "quote_id": qt_id,
+                    "rfq_id": rfq_id,
+                    "supplier_id": supplier_id,
+                    "price": str(unit_price),
+                    "currency_code": currency_code,
+                    "lead_time": str(int(raw_lt)),
+                    "freight": str(freight),
+                    "duty_tax": str(duty_tax),
+                    "landed_cost": str(landed_cost),
+                    "payment_terms": payment_terms,
+                    "valid_until": valid_until,
+                    "is_selected": "False",
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": rfq.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("supplier_quotes", q_row, None)
+
+                q_line_rows: List[CsvRow] = []
+                if normalized_quote_lines:
+                    next_qtl_num = self._next_seq_number("supplier_quote_lines", "quote_line_id", "QTL-")
+                    for idx, ql in enumerate(normalized_quote_lines):
+                        qtl_id = f"QTL-{next_qtl_num + idx:06d}"
+                        ql_row: CsvRow = {
+                            "quote_line_id": qtl_id,
+                            "quote_id": qt_id,
+                            "rfq_id": rfq_id,
+                            "material_id": ql["materialId"],
+                            "quantity": self._fmt_qty(ql["quantity"]),
+                            "unit_price": str(ql["unitPrice"]),
+                            "freight": str(ql["freight"]),
+                            "duty_tax": str(ql["dutyTax"]),
+                            "landed_cost": str(ql["landedCost"]),
+                            "tenant_id": ctx.tenant_id,
+                            "plant_id": rfq.get("plant_id", ""),
+                            "created_at": now,
+                            "updated_at": now,
+                        }
+                        tx.upsert("supplier_quote_lines", ql_row, None)
+                        q_line_rows.append(ql_row)
+
+                if invited_match is not None:
+                    next_inv: CsvRow = {**invited_match, "response_status": "quoted", "updated_at": now}
+                    tx.upsert("rfq_suppliers", next_inv, invited_match)
+
+                def _after() -> None:
+                    live_q = self.store.get_live_row("supplier_quotes", qt_id) or q_row
+                    self.store.push_group(self.store.quotes_by_rfq_id, rfq_id, live_q)
+                    for ql_r in q_line_rows:
+                        live_ql = self.store.get_live_row("supplier_quote_lines", ql_r["quote_line_id"]) or ql_r
+                        self.store.push_group(self.store.quote_lines_by_quote_id, qt_id, live_ql)
+                    if invited_match is not None:
+                        live_inv = self.store.get_live_row("rfq_suppliers", invited_match["rfq_supplier_id"])
+                        if live_inv:
+                            self.store.rfq_suppliers_by_rfq_id[rfq_id] = [
+                                live_inv if r["rfq_supplier_id"] == live_inv["rfq_supplier_id"] else r
+                                for r in self.store.rfq_suppliers_by_rfq_id.get(rfq_id, [])
+                            ]
+
+                tx.on_after_commit(_after)
+                resp = self._format_quote_record(q_row, rfq, ctx, quote_lines_override=q_line_rows)
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=rfq_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "SUBMIT_SUPPLIER_QUOTE", _tx_fn)
+
+    def create_rfq(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        deadline = str(payload.get("deadline") or "").strip()
+        normalized_lines = self._normalize_material_lines(payload, error_code="INVALID_RFQ")
+
+        if not deadline:
+            raise HttpError(400, "INVALID_RFQ", "deadline is required.")
+
+        raw_quotes = payload.get("quotes")
+        if raw_quotes is not None and not isinstance(raw_quotes, list):
+            raise HttpError(400, "INVALID_QUOTE", "quotes must be a list when provided.")
+        normalized_quotes: List[Dict[str, Any]] = []
+        for q_in in raw_quotes or []:
+            if not isinstance(q_in, dict):
+                raise HttpError(400, "INVALID_QUOTE", "Each quote entry must be an object.")
+            sup_id = str(q_in.get("supplierId") or "").strip()
+            raw_price = q_in.get("unitPrice", q_in.get("price"))
+            raw_freight = q_in.get("freight", 0.0)
+            raw_duty = q_in.get("dutyTax", 0.0)
+            raw_lt = q_in.get("leadTimeDays", q_in.get("leadTime", 5))
+            if (
+                not sup_id
+                or isinstance(raw_price, bool)
+                or not isinstance(raw_price, (int, float))
+                or math.isnan(float(raw_price))
+                or math.isinf(float(raw_price))
+                or float(raw_price) <= 0
+                or isinstance(raw_freight, bool)
+                or not isinstance(raw_freight, (int, float))
+                or float(raw_freight) < 0
+                or isinstance(raw_duty, bool)
+                or not isinstance(raw_duty, (int, float))
+                or float(raw_duty) < 0
+                or isinstance(raw_lt, bool)
+                or not isinstance(raw_lt, (int, float))
+                or float(raw_lt) < 0
+            ):
+                raise HttpError(400, "INVALID_QUOTE", "Quote requires supplierId, positive unitPrice, and non-negative freight/duty/leadTimeDays.")
+            normalized_quotes.append(
+                {
+                    "supplierId": sup_id,
+                    "unitPrice": float(raw_price),
+                    "freight": float(raw_freight),
+                    "dutyTax": float(raw_duty),
+                    "leadTimeDays": int(raw_lt),
+                    "currencyCode": str(q_in.get("currencyCode") or "INR"),
+                    "paymentTerms": str(q_in.get("paymentTerms") or "Net 30"),
+                    "validUntil": str(q_in.get("validUntil") or deadline),
+                    "isSelected": bool(q_in.get("isSelected", False)),
+                }
+            )
+
+        plant_id = payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        idem_key = idempotency_key or payload.get("idempotencyKey")
+        lock_target = idem_key or normalized_lines[0][0]
+        with self._distributed_lock(
+            [f"rfq-create:{ctx.tenant_id}:{plant_id}:{lock_target}"],
+            refresh_tables=["rfqs", "rfq_suppliers", "supplier_quotes", "suppliers", "replenishment_proposals"],
+        ):
+            return self._create_rfq_locked(
+                payload=payload,
+                normalized_lines=normalized_lines,
+                normalized_quotes=normalized_quotes,
+                deadline=deadline,
+                plant_id=plant_id,
+                ctx=ctx,
+                idempotency_key=idem_key,
+            )
+
+    def _create_rfq_locked(
+        self,
+        *,
+        payload: Dict[str, Any],
+        normalized_lines: List[Tuple[str, float]],
+        normalized_quotes: List[Dict[str, Any]],
+        deadline: str,
+        plant_id: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str],
+    ) -> Dict[str, Any]:
+        raw_sup_ids = payload.get("supplierIds")
+        supplier_ids_in = (
+            [str(s).strip() for s in raw_sup_ids if str(s).strip()]
+            if isinstance(raw_sup_ids, list)
+            else []
+        )
+        operation = "POST:/procurement/rfqs"
+        request_hash = json.dumps(
+            {
+                "plantId": plant_id,
+                "deadline": deadline,
+                "lines": [{"materialId": m, "quantity": q} for m, q in normalized_lines],
+                "supplierIds": supplier_ids_in,
+                "quotes": normalized_quotes,
+            },
+            sort_keys=True,
+        )
+        replayed = self._lookup_idempotent_replay(ctx, operation, plant_id, idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
         now = self._now_str()
+        tenant_suppliers = [
+            s for s in self.store.get_table("suppliers") if s.get("tenant_id") == ctx.tenant_id
+        ]
+        tenant_sup_by_id = {s["supplier_id"]: s for s in tenant_suppliers}
+        for q_in in normalized_quotes:
+            if q_in["supplierId"] not in tenant_sup_by_id:
+                raise HttpError(404, "SUPPLIER_NOT_FOUND", f"Supplier {q_in['supplierId']} not found in tenant.")
+
+        invited_suppliers = self._resolve_invited_suppliers(supplier_ids_in, ctx)
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
-            rfq_id = f"RFQ-{self._next_seq_number('rfqs', 'rfq_id', 'RFQ-'):06d}"
-            rfq_row: CsvRow = {
-                "rfq_id": rfq_id,
-                "proposal_id": f"PRP-{int(time.time() * 1000)}",
-                "deadline": str(deadline),
-                "status": "open",
+            return self._stage_rfq_creation_in_tx(
+                tx,
+                normalized_lines=normalized_lines,
+                normalized_quotes=normalized_quotes,
+                invited_suppliers=invited_suppliers,
+                deadline=deadline,
+                plant_id=plant_id,
+                ctx=ctx,
+                now=now,
+                idempotency_key=idempotency_key,
+                operation=operation,
+                request_hash=request_hash,
+            )
+
+        return self.store.run_transaction(self._actor(ctx), "CREATE_RFQ", _tx_fn)
+
+    def _resolve_invited_suppliers(self, supplier_ids_in: List[str], ctx: RequestContext) -> List[CsvRow]:
+        tenant_suppliers = [
+            s for s in self.store.get_table("suppliers") if s.get("tenant_id") == ctx.tenant_id
+        ]
+        tenant_sup_by_id = {s["supplier_id"]: s for s in tenant_suppliers}
+        if supplier_ids_in:
+            invited: List[CsvRow] = []
+            for sid in supplier_ids_in:
+                if sid not in tenant_sup_by_id:
+                    raise HttpError(404, "SUPPLIER_NOT_FOUND", f"Supplier {sid} not found in tenant.")
+                invited.append(tenant_sup_by_id[sid])
+            return invited
+        return tenant_suppliers[:2]
+
+    def _stage_rfq_creation_in_tx(
+        self,
+        tx: StoreTransaction,
+        *,
+        normalized_lines: List[Tuple[str, float]],
+        normalized_quotes: List[Dict[str, Any]],
+        invited_suppliers: List[CsvRow],
+        deadline: str,
+        plant_id: str,
+        ctx: RequestContext,
+        now: str,
+        idempotency_key: Optional[str] = None,
+        operation: str = "POST:/procurement/rfqs",
+        request_hash: str = "",
+    ) -> Dict[str, Any]:
+        rfq_id = f"RFQ-{self._next_seq_number('rfqs', 'rfq_id', 'RFQ-'):06d}"
+        next_prop_num = self._next_seq_number("replenishment_proposals", "proposal_id", "PRP-")
+        primary_prop_id = f"PRP-{next_prop_num:06d}"
+        rfq_row: CsvRow = {
+            "rfq_id": rfq_id,
+            "proposal_id": primary_prop_id,
+            "deadline": deadline,
+            "status": "open",
+            "tenant_id": ctx.tenant_id,
+            "plant_id": plant_id,
+            "created_at": now,
+            "updated_at": now,
+        }
+        tx.upsert("rfqs", rfq_row, None)
+
+        for idx, (m_id, qty) in enumerate(normalized_lines):
+            prop_id = f"PRP-{next_prop_num + idx:06d}"
+            prop_row: CsvRow = {
+                "proposal_id": prop_id,
+                "material_id": m_id,
+                "qty_needed": self._fmt_qty(qty),
+                "rationale": f"RFQ {rfq_id} line {idx + 1}",
+                "status": "rfq_created",
+                "run_id": rfq_id,
                 "tenant_id": ctx.tenant_id,
                 "plant_id": plant_id,
                 "created_at": now,
                 "updated_at": now,
             }
-            tx.upsert("rfqs", rfq_row, None)
-            self._rfq_material_hints[rfq_id] = (str(material_id), float(quantity))
+            tx.upsert("replenishment_proposals", prop_row, None)
 
-            suppliers = [
-                s for s in self.store.get_table("suppliers") if s.get("tenant_id") == ctx.tenant_id
-            ][:2]
+        next_rs_num = self._next_seq_number("rfq_suppliers", "rfq_supplier_id", "RFQS-")
+        rfq_sup_rows: List[CsvRow] = []
+        for idx, sup in enumerate(invited_suppliers):
+            rs_id = f"RFQS-{next_rs_num + idx:06d}"
+            rs_row: CsvRow = {
+                "rfq_supplier_id": rs_id,
+                "rfq_id": rfq_id,
+                "supplier_id": sup["supplier_id"],
+                "sent_at": now,
+                "response_status": "invited",
+                "tenant_id": ctx.tenant_id,
+                "plant_id": plant_id,
+                "created_at": now,
+                "updated_at": now,
+            }
+            tx.upsert("rfq_suppliers", rs_row, None)
+            rfq_sup_rows.append(rs_row)
+
+        quote_rows: List[CsvRow] = []
+        if normalized_quotes:
             next_qt_num = self._next_seq_number("supplier_quotes", "quote_id", "QT-")
-            quote_rows: List[CsvRow] = []
-            for idx, sup in enumerate(suppliers):
-                unit_price = 585 if idx == 0 else 610
-                freight = 3.5 if idx == 0 else 2.0
+            for idx, q_in in enumerate(normalized_quotes):
                 qt_id = f"QT-{next_qt_num + idx:06d}"
+                landed = round(q_in["unitPrice"] + q_in["freight"] + q_in["dutyTax"], 4)
                 q_row: CsvRow = {
                     "quote_id": qt_id,
                     "rfq_id": rfq_id,
-                    "supplier_id": sup["supplier_id"],
-                    "price": str(unit_price),
-                    "currency_code": "INR",
-                    "lead_time": str(5 if idx == 0 else 4),
-                    "freight": str(freight),
-                    "duty_tax": "0.0",
-                    "landed_cost": str(unit_price + freight),
-                    "payment_terms": "Net 30",
-                    "valid_until": str(deadline),
-                    "is_selected": "False",
+                    "supplier_id": q_in["supplierId"],
+                    "price": str(q_in["unitPrice"]),
+                    "currency_code": q_in["currencyCode"],
+                    "lead_time": str(q_in["leadTimeDays"]),
+                    "freight": str(q_in["freight"]),
+                    "duty_tax": str(q_in["dutyTax"]),
+                    "landed_cost": str(landed),
+                    "payment_terms": q_in["paymentTerms"],
+                    "valid_until": q_in["validUntil"],
+                    "is_selected": "True" if q_in["isSelected"] else "False",
                     "tenant_id": ctx.tenant_id,
                     "plant_id": plant_id,
                     "created_at": now,
@@ -5518,27 +6492,54 @@ class PlatformService:
                 tx.upsert("supplier_quotes", q_row, None)
                 quote_rows.append(q_row)
 
-            def _after() -> None:
-                self.store.rfqs_by_id[rfq_id] = self.store.get_live_row("rfqs", rfq_id) or rfq_row
-                self.store.quotes_by_rfq_id[rfq_id] = [
-                    self.store.get_live_row("supplier_quotes", q["quote_id"]) or q for q in quote_rows
-                ]
+        def _after() -> None:
+            self.store.rfqs_by_id[rfq_id] = self.store.get_live_row("rfqs", rfq_id) or rfq_row
+            self.store.rfq_suppliers_by_rfq_id[rfq_id] = [
+                self.store.get_live_row("rfq_suppliers", r["rfq_supplier_id"]) or r for r in rfq_sup_rows
+            ]
+            self.store.quotes_by_rfq_id[rfq_id] = [
+                self.store.get_live_row("supplier_quotes", q["quote_id"]) or q for q in quote_rows
+            ]
 
-            tx.on_after_commit(_after)
-            mat = self.store.materials_by_id.get(str(material_id))
-            return {
-                "id": rfq_id,
-                "rfqNumber": rfq_id,
-                "plantId": plant_id,
-                "materialId": str(material_id),
-                "materialName": (mat.get("name") if mat else None) or str(material_id),
-                "targetQuantity": quantity,
-                "requiredDate": str(deadline),
-                "status": "OPEN",
-                "quotesCount": len(quote_rows),
-            }
-
-        return self.store.run_transaction(self._actor(ctx), "CREATE_RFQ", _tx_fn)
+        tx.on_after_commit(_after)
+        primary_material_id = normalized_lines[0][0]
+        total_qty = sum(q for _, q in normalized_lines)
+        total_qty_out: Any = int(total_qty) if float(total_qty).is_integer() else total_qty
+        mat = self.store.materials_by_id.get(primary_material_id)
+        lines_out = []
+        for m_id, l_qty in normalized_lines:
+            l_mat = self.store.materials_by_id.get(m_id)
+            q_val: Any = int(l_qty) if float(l_qty).is_integer() else l_qty
+            lines_out.append(
+                {
+                    "materialId": m_id,
+                    "materialName": (l_mat.get("name") if l_mat else None) or m_id,
+                    "quantity": q_val,
+                }
+            )
+        result = {
+            "id": rfq_id,
+            "rfqNumber": rfq_id,
+            "proposalId": primary_prop_id,
+            "plantId": plant_id,
+            "materialId": primary_material_id,
+            "materialName": (mat.get("name") if mat else None) or primary_material_id,
+            "targetQuantity": total_qty_out,
+            "lines": lines_out,
+            "requiredDate": deadline,
+            "status": "OPEN",
+            "quotesCount": len(quote_rows),
+        }
+        if idempotency_key:
+            tx.save_idempotency(
+                raw_key=idempotency_key,
+                operation=operation,
+                target_id=plant_id,
+                request_hash=request_hash,
+                status_code=201,
+                response=result,
+            )
+        return result
 
     def create_award_decision(self, payload: Dict[str, Any], ctx: RequestContext) -> Dict[str, Any]:
         rfq_id = str(payload.get("rfqId") or "")
@@ -5550,7 +6551,8 @@ class PlatformService:
                 "supplier_quotes",
                 "award_decisions",
                 "purchase_orders",
-                "po_lines",
+                "purchase_order_lines",
+                "replenishment_proposals",
                 "approval_requests",
                 "approval_steps",
                 "doa_policies",
@@ -5584,6 +6586,69 @@ class PlatformService:
         if not quote:
             raise HttpError(404, "QUOTE_NOT_FOUND", f"Quote {quote_id} not found for RFQ {rfq_id}.")
 
+        unit_cost = _num(quote.get("landed_cost"), 0.0)
+        if unit_cost <= 0:
+            unit_cost = _num(quote.get("price"), 0.0) + _num(quote.get("freight"), 0.0) + _num(quote.get("duty_tax"), 0.0)
+        if unit_cost <= 0 or math.isnan(unit_cost) or math.isinf(unit_cost):
+            raise HttpError(400, "INVALID_QUOTE", f"Quote {quote_id} has invalid landed cost or unit price.")
+
+        raw_award_qty = payload.get("awardedQuantity")
+        override_qty: Optional[float] = None
+        if raw_award_qty is not None:
+            if (
+                isinstance(raw_award_qty, bool)
+                or not isinstance(raw_award_qty, (int, float))
+                or math.isnan(float(raw_award_qty))
+                or math.isinf(float(raw_award_qty))
+                or float(raw_award_qty) <= 0
+            ):
+                raise HttpError(400, "INVALID_AWARD_QUANTITY", "awardedQuantity must be a positive number.")
+            override_qty = float(raw_award_qty)
+
+        persisted_lines = self._resolve_rfq_lines_from_store(rfq, ctx)
+        if persisted_lines:
+            award_lines = (
+                [(persisted_lines[0][0], override_qty)]
+                if len(persisted_lines) == 1 and override_qty is not None
+                else persisted_lines
+            )
+        else:
+            fallback_qty = override_qty if override_qty is not None else 1000.0
+            award_lines = [("MAT-0001", fallback_qty)]
+
+        for mat_id, line_qty in award_lines:
+            if not mat_id or line_qty <= 0 or math.isnan(line_qty) or math.isinf(line_qty):
+                raise HttpError(400, "INVALID_RFQ_LINE", "Award lines must have a valid materialId and positive quantity.")
+
+        quote_lines = [
+            ql
+            for ql in self.store.quote_lines_by_quote_id.get(quote_id, [])
+            if not ql.get("tenant_id") or ql.get("tenant_id") == ctx.tenant_id
+        ]
+        priced_award_lines: List[Tuple[str, float, float]] = []
+        if quote_lines:
+            ql_by_mat = {str(ql.get("material_id") or ""): ql for ql in quote_lines}
+            for mat_id, req_qty in award_lines:
+                ql = ql_by_mat.get(mat_id)
+                if not ql:
+                    raise HttpError(
+                        400,
+                        "INCOMPLETE_QUOTE",
+                        f"Quote {quote_id} is missing pricing for RFQ material {mat_id}.",
+                    )
+                ql_qty = _num(ql.get("quantity"), req_qty)
+                ql_cost = _num(ql.get("landed_cost"), 0.0)
+                if ql_cost <= 0:
+                    ql_cost = _num(ql.get("unit_price"), 0.0) + _num(ql.get("freight"), 0.0) + _num(ql.get("duty_tax"), 0.0)
+                if ql_qty <= 0 or ql_cost <= 0 or math.isnan(ql_cost) or math.isinf(ql_cost):
+                    raise HttpError(400, "INVALID_QUOTE_LINE", f"Quote line for {mat_id} has invalid quantity or cost.")
+                priced_award_lines.append((mat_id, ql_qty, ql_cost))
+            total_qty = sum(q for _, q, _ in priced_award_lines)
+            po_total_cost = round(sum(round(q * c, 2) for _, q, c in priced_award_lines), 2)
+        else:
+            priced_award_lines = [(mat_id, line_qty, unit_cost) for mat_id, line_qty in award_lines]
+            total_qty = sum(q for _, q, _ in priced_award_lines)
+            po_total_cost = round(unit_cost * total_qty, 2)
         now = self._now_str()
 
         def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
@@ -5603,10 +6668,10 @@ class PlatformService:
                 "reason": reason or "Buyer L1 selected best landed cost / lead-time balance",
                 "decided_by": ctx.user_id,
                 "run_id": f"TSK-BUYER-{int(time.time() * 1000)}",
-                "recommended_by": "A-RFQ",
+                "recommended_by": str(payload.get("recommendedBy") or ("A-RFQ" if _bool(quote.get("is_selected")) else ctx.user_id)),
                 "recommended_at": now,
                 "decided_at": now,
-                "awarded_quantity": "1000.0",
+                "awarded_quantity": self._fmt_qty(total_qty),
                 "tenant_id": ctx.tenant_id,
                 "plant_id": rfq.get("plant_id", ""),
                 "created_at": now,
@@ -5617,10 +6682,6 @@ class PlatformService:
             next_rfq: CsvRow = {**rfq, "status": "awarded", "updated_at": now}
             tx.upsert("rfqs", next_rfq, rfq)
 
-            hint = self._rfq_material_hints.get(rfq_id)
-            po_material_id = hint[0] if hint else "MAT-0001"
-            po_line_qty = hint[1] if hint else _num(award_row.get("awarded_quantity"), 1000.0)
-            po_total_cost = _num(quote.get("landed_cost")) * 1000.0
             po_id = f"PO-{self._next_seq_number('purchase_orders', 'po_id', 'PO-'):06d}"
 
             po_apr_row, po_step_rows = self._stage_centralized_approval(
@@ -5652,25 +6713,32 @@ class PlatformService:
             }
             tx.upsert("purchase_orders", po_row, None)
 
-            po_line_id = f"POL-{self._next_seq_number('purchase_order_lines', 'po_line_id', 'POL-'):06d}"
-            po_line_row: CsvRow = {
-                "po_line_id": po_line_id,
-                "po_id": po_id,
-                "material_id": po_material_id,
-                "quantity": self._fmt_qty(po_line_qty),
-                "unit_price": str(_num(quote.get("landed_cost"))),
-                "promised_date": str(quote.get("valid_until") or now[:10]),
-                "tenant_id": ctx.tenant_id,
-                "plant_id": rfq.get("plant_id", ""),
-                "created_at": now,
-                "updated_at": now,
-            }
-            tx.upsert("purchase_order_lines", po_line_row, None)
+            next_pol_num = self._next_seq_number("purchase_order_lines", "po_line_id", "POL-")
+            po_line_rows: List[CsvRow] = []
+            for idx, (po_material_id, po_line_qty, po_line_unit_cost) in enumerate(priced_award_lines):
+                po_line_id = f"POL-{next_pol_num + idx:06d}"
+                po_line_row: CsvRow = {
+                    "po_line_id": po_line_id,
+                    "po_id": po_id,
+                    "material_id": po_material_id,
+                    "quantity": self._fmt_qty(po_line_qty),
+                    "unit_price": str(round(po_line_unit_cost, 4)),
+                    "promised_date": str(quote.get("valid_until") or now[:10]),
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": rfq.get("plant_id", ""),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("purchase_order_lines", po_line_row, None)
+                po_line_rows.append(po_line_row)
 
             def _after() -> None:
                 live_award = self.store.get_live_row("award_decisions", award_id) or award_row
                 live_po = self.store.get_live_row("purchase_orders", po_id) or po_row
-                live_po_line = self.store.get_live_row("purchase_order_lines", po_line_id) or po_line_row
+                live_po_lines = [
+                    self.store.get_live_row("purchase_order_lines", l["po_line_id"]) or l
+                    for l in po_line_rows
+                ]
                 live_apr = self.store.get_live_row("approval_requests", po_apr_id) or po_apr_row
                 live_steps = [
                     self.store.get_live_row("approval_steps", sr["approval_step_id"]) or sr
@@ -5678,7 +6746,8 @@ class PlatformService:
                 ]
                 self.store.push_group(self.store.awards_by_rfq_id, rfq_id, live_award)
                 self.store.po_by_id[po_id] = live_po
-                self.store.push_group(self.store.po_lines_by_po_id, po_id, live_po_line)
+                for l in live_po_lines:
+                    self.store.push_group(self.store.po_lines_by_po_id, po_id, l)
                 self.store.approvals_by_id[po_apr_id] = live_apr
                 self.store.push_group(self.store.approvals_by_subject_id, po_id, live_apr)
                 self.store.approval_steps_by_approval_id[po_apr_id] = live_steps
@@ -5691,6 +6760,10 @@ class PlatformService:
                 "quoteId": quote_id,
                 "poId": po_id,
                 "poStatus": po_row["status"],
+                "totalCost": po_total_cost,
+                "currencyCode": po_row["currency_code"],
+                "awardedQuantity": total_qty,
+                "lineCount": len(po_line_rows),
                 "decidedBy": ctx.user_id,
             }
             if idempotency_key:
@@ -5706,15 +6779,28 @@ class PlatformService:
 
         return self.store.run_transaction(self._actor(ctx), "CREATE_AWARD_DECISION", _tx_fn)
 
-    def approve_purchase_order(self, po_id: str, ctx: RequestContext) -> Dict[str, Any]:
+    def approve_purchase_order(
+        self,
+        po_id: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        lock_keys = [f"po:{ctx.tenant_id}:{po_id}"]
+        if idempotency_key:
+            lock_keys.append(f"po-approve-idem:{ctx.tenant_id}:{ctx.user_id}:{idempotency_key}")
         with self._distributed_lock(
-            [f"po:{ctx.tenant_id}:{po_id}"],
+            lock_keys,
             refresh_tables=["purchase_orders", "approval_requests", "approval_steps", "doa_policies"],
             row_locks=[("purchase_orders", po_id)],
         ):
-            return self._approve_purchase_order_locked(po_id, ctx)
+            return self._approve_purchase_order_locked(po_id, ctx, idempotency_key=idempotency_key)
 
-    def _approve_purchase_order_locked(self, po_id: str, ctx: RequestContext) -> Dict[str, Any]:
+    def _approve_purchase_order_locked(
+        self,
+        po_id: str,
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
         po = (
             self.store.get_tenant_row("purchase_orders", po_id, ctx.tenant_id)
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
@@ -5723,14 +6809,36 @@ class PlatformService:
         if not po:
             raise HttpError(404, "PO_NOT_FOUND", f"Purchase Order {po_id} not found.")
         assert_entity_scope(ctx, po, f"Purchase Order {po_id}")
+
+        operation = "POST:/procurement/purchase-orders/approve"
+        request_hash = json.dumps({"poId": po_id}, sort_keys=True)
+        # Scope idempotency by operation + user + key (target_id="*") so reusing the same key on a different po_id returns 409 mismatch.
+        replayed = self._lookup_idempotent_replay(ctx, operation, "*", idempotency_key, request_hash)
+        if replayed is not None:
+            return replayed
+
         if po.get("status") == "approved":
-            return {
+            resp = {
                 "poId": po["po_id"],
                 "status": po["status"],
                 "approvedBy": ctx.user_id,
                 "approvedAt": po.get("updated_at", ""),
                 "alreadyApproved": True,
             }
+            if idempotency_key:
+                self.store.run_transaction(
+                    self._actor(ctx),
+                    "APPROVE_PO_IDEMPOTENCY",
+                    lambda tx: tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id="*",
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=resp,
+                    ),
+                )
+            return resp
 
         apr = (
             self.store.get_tenant_row("approval_requests", po.get("approval_id", ""), ctx.tenant_id)
@@ -5785,7 +6893,7 @@ class PlatformService:
             ctx,
         )
         updated_po = self.store.po_by_id.get(po_id) or po
-        return {
+        resp = {
             "poId": po_id,
             "status": updated_po.get("status", "pending_approval"),
             "approvalId": apr_id,
@@ -5794,6 +6902,20 @@ class PlatformService:
             "approvedBy": ctx.user_id,
             "approvedAt": apr_res.get("responseAt") or self._now_str(),
         }
+        if idempotency_key:
+            self.store.run_transaction(
+                self._actor(ctx),
+                "APPROVE_PO_IDEMPOTENCY",
+                lambda tx: tx.save_idempotency(
+                    raw_key=idempotency_key,
+                    operation=operation,
+                    target_id="*",
+                    request_hash=request_hash,
+                    status_code=200,
+                    response=resp,
+                ),
+            )
+        return resp
 
     def record_receipt(
         self,
@@ -9726,5 +10848,734 @@ class PlatformService:
                 return resp
 
             return self.store.run_transaction(self._actor(ctx), "FINANCE_HANDOFF_DEBIT_NOTE", _tx_fn)
+
+    # -----------------------------------------------------------------------
+    # Manual AI Triggers (Human-in-the-Loop Proposals)
+    # -----------------------------------------------------------------------
+
+    def trigger_shortage_scan(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        plant_id = str(body.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        limit = int(body.get("limit") or 10)
+        if limit < 1 or limit > 50:
+            raise HttpError(400, "INVALID_LIMIT", "limit must be between 1 and 50.")
+
+        operation = "POST:/agent/workflows/shortage-scan"
+        request_hash = json.dumps({"plantId": plant_id, "limit": limit}, sort_keys=True)
+        with self._distributed_lock(
+            [f"agent-shortage-scan:{ctx.tenant_id}:{plant_id}"],
+            refresh_tables=["inventory_stock", "shortage_alerts", "replenishment_proposals", "material_policies"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, plant_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            inv_items = self.get_inventory_summary(plant_id, deduct_safety_stock=True, ctx=ctx)
+            shortages = self.get_shortages(plant_id, ctx=ctx)
+            shortage_by_mat: Dict[str, float] = {}
+            for sh in shortages:
+                m_id = str(sh.get("materialId") or "")
+                if m_id:
+                    shortage_by_mat[m_id] = shortage_by_mat.get(m_id, 0.0) + float(sh.get("deficitQuantity") or 0)
+
+            existing_pending_mats = {
+                str(r.get("material_id") or "")
+                for r in self.store.get_table("replenishment_proposals")
+                if r.get("tenant_id") == ctx.tenant_id
+                and r.get("plant_id") == plant_id
+                and str(r.get("status") or "").lower() in ("pending_approval", "pending", "open")
+            }
+
+            candidates: List[Dict[str, Any]] = []
+            for item in inv_items:
+                m_id = str(item.get("materialId") or "")
+                net_avail = float(item.get("currentNetAvailable") or 0)
+                reorder_pt = float(item.get("reorderPoint") or 0)
+                safety = float((item.get("buckets") or {}).get("safetyStock") or 0)
+                deficit = shortage_by_mat.get(m_id, 0.0)
+                if net_avail <= 0 or (reorder_pt > 0 and net_avail < reorder_pt) or deficit > 0:
+                    recommended_qty = max(
+                        deficit,
+                        max(1.0, (reorder_pt if reorder_pt > 0 else max(safety, 50.0)) - max(0.0, net_avail)),
+                    )
+                    candidates.append(
+                        {
+                            "materialId": m_id,
+                            "materialCode": item.get("materialCode") or m_id,
+                            "materialName": item.get("materialName") or m_id,
+                            "currentNetAvailable": net_avail,
+                            "reorderPoint": reorder_pt,
+                            "deficitQuantity": deficit,
+                            "recommendedQty": round(recommended_qty, 2),
+                        }
+                    )
+
+            candidates.sort(key=lambda c: (c["currentNetAvailable"], -c["deficitQuantity"]))
+            selected = candidates[:limit]
+            import uuid
+            now = self._now_str()
+            scan_id = f"SCAN-{uuid.uuid4().hex[:10].upper()}"
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_prop_num = self._next_seq_number("replenishment_proposals", "proposal_id", "PRP-")
+                created_proposals: List[Dict[str, Any]] = []
+                seq_offset = 0
+                for cand in selected:
+                    if cand["materialId"] in existing_pending_mats:
+                        continue
+                    prop_id = f"PRP-{next_prop_num + seq_offset:06d}"
+                    seq_offset += 1
+                    rationale = (
+                        f"Agent shortage scan ({scan_id}): netAvailable={cand['currentNetAvailable']}, "
+                        f"reorderPoint={cand['reorderPoint']}, deficit={cand['deficitQuantity']}."
+                    )
+                    row: CsvRow = {
+                        "proposal_id": prop_id,
+                        "material_id": cand["materialId"],
+                        "qty_needed": self._fmt_qty(cand["recommendedQty"]),
+                        "rationale": rationale,
+                        "status": "pending_approval",
+                        "run_id": scan_id,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("replenishment_proposals", row, None)
+                    created_proposals.append(
+                        {
+                            "proposalId": prop_id,
+                            "materialId": cand["materialId"],
+                            "materialCode": cand["materialCode"],
+                            "materialName": cand["materialName"],
+                            "plantId": plant_id,
+                            "recommendedQty": cand["recommendedQty"],
+                            "currentNetAvailable": cand["currentNetAvailable"],
+                            "status": "pending_approval",
+                            "rationale": rationale,
+                        }
+                    )
+
+                resp = {
+                    "scanId": scan_id,
+                    "plantId": plant_id,
+                    "scannedMaterialsCount": len(inv_items),
+                    "shortagesDetected": len(candidates),
+                    "proposalsCreated": len(created_proposals),
+                    "proposals": created_proposals,
+                    "candidates": selected,
+                    "requiresHumanApproval": True,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=plant_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "AGENT_SHORTAGE_SCAN", _tx_fn)
+
+    def recommend_rfq_award(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        rfq_id = str(body.get("rfqId") or "").strip()
+        if not rfq_id:
+            raise HttpError(400, "INVALID_RFQ", "rfqId is required.")
+
+        rfq = self.store.rfqs_by_id.get(rfq_id)
+        if not rfq:
+            raise HttpError(404, "RFQ_NOT_FOUND", f"RFQ {rfq_id} not found.")
+        assert_entity_scope(ctx, rfq, f"RFQ {rfq_id}")
+
+        operation = "POST:/agent/proposals/rfq-award"
+        request_hash = json.dumps({"rfqId": rfq_id}, sort_keys=True)
+        with self._distributed_lock(
+            [f"agent-rfq-award:{ctx.tenant_id}:{rfq_id}"],
+            refresh_tables=["rfqs", "supplier_quotes", "supplier_quote_lines"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, rfq_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            quotes = self.get_rfq_quotes(rfq_id, ctx)
+            if not quotes:
+                raise HttpError(409, "NO_QUOTES_TO_RECOMMEND", f"RFQ {rfq_id} has no submitted supplier quotes.")
+
+            min_cost = min(max(0.01, float(q.get("landedCost") or q.get("unitPrice") or 0.01)) for q in quotes)
+            min_lead = min(max(1.0, float(q.get("leadTimeDays") or 1.0)) for q in quotes)
+
+            rankings: List[Dict[str, Any]] = []
+            for q in quotes:
+                sup = self.store.suppliers_by_id.get(str(q.get("supplierId") or "")) or {}
+                quality = float(sup.get("quality_rating") or 4.0)
+                cost = max(0.01, float(q.get("landedCost") or q.get("unitPrice") or 0.01))
+                lead = max(1.0, float(q.get("leadTimeDays") or 1.0))
+                cost_score = (min_cost / cost) * 60.0
+                lead_score = (min_lead / lead) * 25.0
+                qual_score = (min(5.0, max(0.0, quality)) / 5.0) * 15.0
+                total_score = round(cost_score + lead_score + qual_score, 2)
+                rankings.append(
+                    {
+                        "quoteId": q["quoteId"],
+                        "supplierId": q["supplierId"],
+                        "supplierName": q["supplierName"],
+                        "landedCost": q["landedCost"],
+                        "leadTimeDays": q["leadTimeDays"],
+                        "qualityRating": quality,
+                        "score": total_score,
+                    }
+                )
+
+            rankings.sort(key=lambda r: (-r["score"], r["landedCost"], r["leadTimeDays"]))
+            best = rankings[0]
+            now = self._now_str()
+            rationale = (
+                f"Recommended {best['supplierName']} ({best['quoteId']}) with composite score {best['score']}/100 "
+                f"(landedCost={best['landedCost']}, leadTime={best['leadTimeDays']}d, quality={best['qualityRating']}/5)."
+            )
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                for q_row in self.store.quotes_by_rfq_id.get(rfq_id, []):
+                    if q_row.get("tenant_id") and q_row.get("tenant_id") != ctx.tenant_id:
+                        continue
+                    is_rec = "true" if q_row.get("quote_id") == best["quoteId"] else "false"
+                    nxt = {**q_row, "is_recommended": is_rec, "updated_at": now}
+                    tx.upsert("supplier_quotes", nxt, q_row)
+
+                resp = {
+                    "rfqId": rfq_id,
+                    "recommendedQuoteId": best["quoteId"],
+                    "supplierId": best["supplierId"],
+                    "supplierName": best["supplierName"],
+                    "landedCost": best["landedCost"],
+                    "leadTimeDays": best["leadTimeDays"],
+                    "score": best["score"],
+                    "rationale": rationale,
+                    "rankings": rankings,
+                    "requiresHumanApproval": True,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=rfq_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "AGENT_RFQ_AWARD_RECOMMENDED", _tx_fn)
+
+    def propose_inventory_rebalance(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        target_plant = str(body.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, target_plant, f"Plant {target_plant}")
+        material_filter = str(body.get("materialId") or "").strip() or None
+
+        operation = "POST:/agent/proposals/rebalance"
+        request_hash = json.dumps({"plantId": target_plant, "materialId": material_filter}, sort_keys=True)
+        if idempotency_key:
+            replayed = self._lookup_idempotent_replay(ctx, operation, target_plant, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+        all_items = self.get_inventory_summary(None, deduct_safety_stock=True, ctx=ctx)
+        by_material: Dict[str, List[Dict[str, Any]]] = {}
+        for item in all_items:
+            m_id = str(item.get("materialId") or "")
+            if material_filter and m_id != material_filter:
+                continue
+            by_material.setdefault(m_id, []).append(item)
+
+        created_transfers: List[Dict[str, Any]] = []
+        recommendations: List[Dict[str, Any]] = []
+
+        for m_id, rows in by_material.items():
+            deficit_row = next(
+                (
+                    r
+                    for r in rows
+                    if r.get("plantId") == target_plant
+                    and (
+                        float(r.get("currentNetAvailable") or 0) <= 0
+                        or (float(r.get("reorderPoint") or 0) > 0 and float(r.get("currentNetAvailable") or 0) < float(r.get("reorderPoint") or 0))
+                    )
+                ),
+                None,
+            )
+            if not deficit_row:
+                continue
+
+            surplus_rows = [
+                r
+                for r in rows
+                if r.get("plantId") != target_plant
+                and float(r.get("currentNetAvailable") or 0) > max(10.0, float(r.get("reorderPoint") or 0) * 1.2)
+            ]
+            if not surplus_rows:
+                continue
+            surplus_rows.sort(key=lambda r: -float(r.get("currentNetAvailable") or 0))
+            donor = surplus_rows[0]
+            donor_plant = str(donor["plantId"])
+
+            # Only auto-create transfer proposal if caller has plant access to source plant
+            has_donor_access = ("*" in (ctx.allowed_plants or [])) or (donor_plant in (ctx.allowed_plants or []))
+            needed = max(
+                10.0,
+                float(deficit_row.get("reorderPoint") or 50.0) - max(0.0, float(deficit_row.get("currentNetAvailable") or 0)),
+            )
+            available_surplus = max(1.0, float(donor.get("currentNetAvailable") or 0) - float(donor.get("reorderPoint") or 0))
+            qty = round(min(needed, available_surplus), 2)
+            if qty <= 0:
+                continue
+
+            rec = {
+                "materialId": m_id,
+                "materialCode": deficit_row.get("materialCode") or m_id,
+                "materialName": deficit_row.get("materialName") or m_id,
+                "fromPlant": donor_plant,
+                "toPlant": target_plant,
+                "quantity": qty,
+                "donorNetAvailable": donor.get("currentNetAvailable"),
+                "targetNetAvailable": deficit_row.get("currentNetAvailable"),
+            }
+            recommendations.append(rec)
+
+            if has_donor_access and len(created_transfers) < 3:
+                trf_idem = f"{idempotency_key}:{m_id}:{donor_plant}" if idempotency_key else None
+                created = self.create_transfer_proposal(
+                    {
+                        "materialId": m_id,
+                        "fromPlant": donor_plant,
+                        "toPlant": target_plant,
+                        "quantity": qty,
+                    },
+                    ctx,
+                    idempotency_key=trf_idem,
+                )
+                created_transfers.append(created)
+
+        resp = {
+            "plantId": target_plant,
+            "proposalsCreated": len(created_transfers),
+            "transfers": created_transfers,
+            "recommendations": recommendations,
+            "requiresHumanApproval": True,
+        }
+        return resp
+
+    def get_replenishment_proposals(
+        self,
+        *,
+        plant_id: Optional[str] = None,
+        status: Optional[str] = "pending_approval",
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Dict[str, Any]]:
+        rows = self._filter_scope(self.store.get_table("replenishment_proposals"), plant_id, ctx)
+        items: List[Dict[str, Any]] = []
+        for r in rows:
+            run_id = str(r.get("run_id") or "")
+            if run_id.startswith("PR-") or run_id.startswith("RFQ-"):
+                continue
+            r_status = str(r.get("status") or "").lower()
+            if status and status.lower() != "all" and r_status != status.lower():
+                continue
+            mat_id = str(r.get("material_id") or "")
+            mat = self.store.materials_by_id.get(mat_id) or {}
+            items.append(
+                {
+                    "proposalId": r.get("proposal_id", ""),
+                    "materialId": mat_id,
+                    "materialCode": mat.get("code") or mat_id,
+                    "materialName": mat.get("name") or mat_id,
+                    "plantId": r.get("plant_id", ""),
+                    "qtyNeeded": _num_out(r.get("qty_needed")),
+                    "rationale": r.get("rationale", ""),
+                    "status": r.get("status", "pending_approval"),
+                    "runId": run_id,
+                    "createdAt": r.get("created_at", ""),
+                }
+            )
+        items.sort(key=lambda x: str(x.get("createdAt") or ""), reverse=True)
+        return items
+
+    def convert_proposal_to_pr(
+        self,
+        proposal_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        prop_id = str(proposal_id or "").strip()
+        if not prop_id:
+            raise HttpError(400, "INVALID_PROPOSAL", "proposalId is required.")
+
+        operation = "POST:/procurement/replenishment-proposals/convert-to-pr"
+        request_hash = json.dumps(
+            {
+                "proposalId": prop_id,
+                "requiredDate": payload.get("requiredDate"),
+                "justification": payload.get("justification"),
+            },
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"prop-to-pr:{ctx.tenant_id}:{prop_id}"],
+            refresh_tables=["replenishment_proposals"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, prop_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            prop_row = next(
+                (r for r in self.store.get_table("replenishment_proposals") if r.get("proposal_id") == prop_id),
+                None,
+            )
+            if not prop_row:
+                raise HttpError(404, "PROPOSAL_NOT_FOUND", f"Replenishment proposal {prop_id} not found.")
+            assert_entity_scope(ctx, prop_row, f"Replenishment proposal {prop_id}")
+
+            plant_id = str(prop_row.get("plant_id") or ctx.plant_id or "P01")
+            assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+
+            run_id = str(prop_row.get("run_id") or "")
+            if run_id.startswith("PR-") or run_id.startswith("RFQ-"):
+                raise HttpError(409, "PROPOSAL_NOT_CONVERTIBLE", f"Record {prop_id} is already a PR/RFQ line.")
+            if str(prop_row.get("status") or "").lower() not in ("pending_approval", "pending", "open"):
+                raise HttpError(
+                    409,
+                    "PROPOSAL_ALREADY_CONVERTED",
+                    f"Proposal {prop_id} is in status '{prop_row.get('status')}' and cannot be converted.",
+                )
+
+            mat_id = str(prop_row.get("material_id") or "")
+            qty = _num(prop_row.get("qty_needed"))
+            if not mat_id or qty <= 0:
+                raise HttpError(400, "INVALID_PROPOSAL", f"Proposal {prop_id} has invalid material or quantity.")
+
+            required_date = str(payload.get("requiredDate") or "2026-12-30").strip()
+            justification = str(payload.get("justification") or prop_row.get("rationale") or f"Converted from {prop_id}").strip()
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_pr_num = self._next_seq_number("replenishment_proposals", "run_id", "PR-")
+                pr_id = f"PR-{next_pr_num:06d}"
+                next_prop_num = self._next_seq_number("replenishment_proposals", "proposal_id", "PRP-")
+                pr_line_id = f"PRP-{next_prop_num:06d}"
+
+                meta_json = json.dumps(
+                    {
+                        "type": "purchase_requisition",
+                        "requester": ctx.user_id,
+                        "justification": justification,
+                        "requiredDate": required_date,
+                        "sourceProposalId": prop_id,
+                        "rfqId": None,
+                    },
+                    sort_keys=True,
+                )
+
+                pr_row: CsvRow = {
+                    "proposal_id": pr_line_id,
+                    "material_id": mat_id,
+                    "qty_needed": self._fmt_qty(qty),
+                    "rationale": meta_json,
+                    "status": "open",
+                    "run_id": pr_id,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("replenishment_proposals", pr_row, None)
+
+                updated_prop: CsvRow = {
+                    **prop_row,
+                    "status": "converted_to_pr",
+                    "updated_at": now,
+                }
+                tx.upsert("replenishment_proposals", updated_prop, prop_row)
+
+                resp = {
+                    "proposalId": prop_id,
+                    "requisition": self._format_pr_record(pr_id, [pr_row]),
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=prop_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "CONVERT_PROPOSAL_TO_PR", _tx_fn)
+
+    # -----------------------------------------------------------------------
+    # Warehouse Production Orders / Material Issue / Cycle Counts / Contracts
+    # -----------------------------------------------------------------------
+
+    def get_warehouse_production_orders(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Dict[str, Any]]:
+        work_orders = list(
+            reversed(self._filter_scope(self.store.get_table("production_work_orders"), plant_id, ctx)[-50:])
+        )
+        inv_items = self.get_inventory_summary(plant_id, deduct_safety_stock=True, ctx=ctx)
+        inv_by_mat = {str(i.get("materialId") or ""): i for i in inv_items}
+
+        result: List[Dict[str, Any]] = []
+        for wo in work_orders:
+            prod_id = str(wo.get("product_id") or "")
+            bom_id = str(wo.get("bom_id") or "")
+            if not bom_id and prod_id:
+                boms = self.store.boms_by_product_id.get(prod_id, [])
+                if boms:
+                    bom_id = str(boms[0].get("bom_id") or "")
+            wo_qty = max(1.0, _num(wo.get("quantity") or wo.get("planned_qty") or 1))
+            bom_lines: List[Dict[str, Any]] = []
+            for bi in self.store.bom_items_by_bom_id.get(bom_id, []):
+                mat_id = str(bi.get("material_id") or "")
+                mat = self.store.materials_by_id.get(mat_id) or {}
+                qty_per = _num(bi.get("quantity_per") or bi.get("qty_per_unit") or 1)
+                req_qty = round(qty_per * wo_qty, 2)
+                inv = inv_by_mat.get(mat_id)
+                net_avail = float(inv.get("currentNetAvailable") or 0) if inv else 0.0
+                bom_lines.append(
+                    {
+                        "materialId": mat_id,
+                        "materialCode": mat.get("code") or mat_id,
+                        "materialName": mat.get("name") or mat_id,
+                        "requiredQty": req_qty,
+                        "netAvailable": net_avail,
+                        "shortfall": round(max(0.0, req_qty - net_avail), 2),
+                    }
+                )
+            result.append(
+                {
+                    "workOrderId": wo.get("work_order_id") or wo.get("id") or "",
+                    "orderId": wo.get("order_id") or "",
+                    "productId": prod_id,
+                    "bomId": bom_id,
+                    "plantId": wo.get("plant_id") or "",
+                    "quantity": wo_qty,
+                    "status": wo.get("status") or "scheduled",
+                    "bomComponents": bom_lines,
+                }
+            )
+        return result
+
+    def issue_material_to_production(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or "").strip()
+        qty = payload.get("quantity")
+        if not material_id or not isinstance(qty, (int, float)) or isinstance(qty, bool) or float(qty) <= 0:
+            raise HttpError(400, "INVALID_MATERIAL_ISSUE", "materialId and positive quantity are required.")
+        issue_qty = float(qty)
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        reference = str(payload.get("workOrderId") or payload.get("reference") or "PROD-ISSUE").strip()
+
+        operation = "POST:/warehouse/material-issues"
+        request_hash = json.dumps(
+            {"materialId": material_id, "quantity": issue_qty, "plantId": plant_id, "reference": reference},
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["inventory_stock", "inventory_movements"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, f"{plant_id}:{material_id}", idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            stock_row = self._find_stock_row(ctx.tenant_id, plant_id, material_id, "")
+            if stock_row is None:
+                raise HttpError(404, "STOCK_NOT_FOUND", f"No stock record for {material_id} at plant {plant_id}.")
+            current_on_hand = _num(stock_row.get("on_hand"))
+            if current_on_hand + 1e-6 < issue_qty:
+                raise HttpError(
+                    409,
+                    "INSUFFICIENT_STOCK",
+                    f"Cannot issue {issue_qty} of {material_id}; available on_hand is {self._qty_out(current_on_hand)}.",
+                )
+
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                new_on_hand = max(0.0, current_on_hand - issue_qty)
+                updated_stock: CsvRow = {**stock_row, "on_hand": self._fmt_qty(new_on_hand), "updated_at": now}
+                tx.upsert("inventory_stock", updated_stock, stock_row)
+
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                mov: CsvRow = {
+                    "movement_id": mov_id,
+                    "material_id": material_id,
+                    "location_id": updated_stock.get("location_id", ""),
+                    "lot_id": updated_stock.get("lot_id", ""),
+                    "movement_type": "MATERIAL_ISSUE_TO_PRODUCTION",
+                    "quantity": self._fmt_qty(issue_qty),
+                    "reference": reference,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_movements", mov, None)
+                resp = {
+                    "movementId": mov_id,
+                    "materialId": material_id,
+                    "plantId": plant_id,
+                    "issuedQty": self._qty_out(issue_qty),
+                    "remainingOnHand": self._qty_out(new_on_hand),
+                    "reference": reference,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{plant_id}:{material_id}",
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "MATERIAL_ISSUE_TO_PRODUCTION", _tx_fn)
+
+    def record_cycle_count(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or "").strip()
+        counted_raw = payload.get("countedQty")
+        if not material_id or not isinstance(counted_raw, (int, float)) or isinstance(counted_raw, bool) or float(counted_raw) < 0:
+            raise HttpError(400, "INVALID_CYCLE_COUNT", "materialId and non-negative countedQty are required.")
+        counted_qty = float(counted_raw)
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        reason = str(payload.get("reason") or "Physical cycle count reconciliation").strip()
+
+        operation = "POST:/warehouse/cycle-counts"
+        request_hash = json.dumps(
+            {"materialId": material_id, "countedQty": counted_qty, "plantId": plant_id, "reason": reason},
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["inventory_stock", "inventory_movements"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, f"{plant_id}:{material_id}", idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            stock_row = self._find_stock_row(ctx.tenant_id, plant_id, material_id, "")
+            if stock_row is None:
+                raise HttpError(404, "STOCK_NOT_FOUND", f"No stock record for {material_id} at plant {plant_id}.")
+            system_on_hand = _num(stock_row.get("on_hand"))
+            variance = round(counted_qty - system_on_hand, 4)
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                updated_stock: CsvRow = {**stock_row, "on_hand": self._fmt_qty(counted_qty), "updated_at": now}
+                tx.upsert("inventory_stock", updated_stock, stock_row)
+
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                mov: CsvRow = {
+                    "movement_id": mov_id,
+                    "material_id": material_id,
+                    "location_id": updated_stock.get("location_id", ""),
+                    "lot_id": updated_stock.get("lot_id", ""),
+                    "movement_type": "CYCLE_COUNT_ADJUSTMENT",
+                    "quantity": self._fmt_qty(abs(variance)),
+                    "reference": reason,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_movements", mov, None)
+                resp = {
+                    "movementId": mov_id,
+                    "materialId": material_id,
+                    "plantId": plant_id,
+                    "systemOnHand": self._qty_out(system_on_hand),
+                    "countedQty": self._qty_out(counted_qty),
+                    "variance": variance,
+                    "reason": reason,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{plant_id}:{material_id}",
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "CYCLE_COUNT_ADJUSTMENT", _tx_fn)
+
+    def get_procurement_contracts(
+        self,
+        plant_id: Optional[str],
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Dict[str, Any]]:
+        suppliers = self._filter_scope(self.store.get_table("suppliers"), None, ctx)
+        pos = self._filter_scope(self.store.get_table("purchase_orders"), plant_id, ctx)
+        po_by_sup: Dict[str, List[CsvRow]] = {}
+        for po in pos:
+            po_by_sup.setdefault(str(po.get("supplier_id") or ""), []).append(po)
+
+        contracts: List[Dict[str, Any]] = []
+        for idx, sup in enumerate(suppliers, start=1):
+            sup_id = str(sup.get("supplier_id") or "")
+            sup_pos = po_by_sup.get(sup_id, [])
+            utilized = sum(_num(p.get("total_amount")) for p in sup_pos)
+            contracts.append(
+                {
+                    "contractId": f"CTR-{sup_id or idx}",
+                    "supplierId": sup_id,
+                    "supplierName": sup.get("name") or sup_id,
+                    "country": sup.get("country") or "IN",
+                    "paymentTerms": sup.get("payment_terms") or "Net 30",
+                    "leadTimeDays": int(_num(sup.get("lead_time_days") or 7)),
+                    "qualityRating": float(_num(sup.get("quality_rating") or 4.0)),
+                    "activePoCount": len(sup_pos),
+                    "utilizedSpend": round(utilized, 2),
+                    "status": "Active" if str(sup.get("status") or "active").lower() == "active" else str(sup.get("status") or "Active"),
+                }
+            )
+        return contracts
+
+
 
 

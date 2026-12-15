@@ -52,7 +52,7 @@ export const PlantHeadOrderOverviewView: React.FC = () => {
   const [risk, setRisk] = useState('ALL');
   const [reqDate, setReqDate] = useState('');
   const [selected, setSelected] = useState<SalesOrder | null>(null);
-  const [tab, setTab] = useState<(typeof DETAIL_TABS)[number]>('Overview');
+  const [_tab, setTab] = useState<(typeof DETAIL_TABS)[number]>('Overview');
   const [lastUpdated, setLastUpdated] = useState('18:52:00');
 
   const clearAll = () => {
