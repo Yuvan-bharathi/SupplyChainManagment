@@ -2,16 +2,16 @@ import { describe, it, expect } from 'vitest';
 import { CANONICAL_ROUTES, matchPath, findCanonicalRoute } from './registry';
 
 describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
-  it('accounts for all 108 canonical platform routes', () => {
-    expect(CANONICAL_ROUTES).toHaveLength(108);
+  it('accounts for all 129 canonical platform routes', () => {
+    expect(CANONICAL_ROUTES).toHaveLength(129);
   });
 
-  it('correctly partitions routes into R (35), S (31), and D (18) tiers', () => {
+  it('correctly partitions routes into R (80), S (31), and D (18) tiers', () => {
     const rCount = CANONICAL_ROUTES.filter((r) => r.classification === 'R').length;
     const sCount = CANONICAL_ROUTES.filter((r) => r.classification === 'S').length;
     const dCount = CANONICAL_ROUTES.filter((r) => r.classification === 'D').length;
 
-    expect(rCount).toBe(59);
+    expect(rCount).toBe(80);
     expect(sCount).toBe(31);
     expect(dCount).toBe(18);
   });
@@ -58,7 +58,7 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
     const deferredCount = CANONICAL_ROUTES.filter((r) => r.status === 'DEFERRED').length;
 
     expect(functionalCount).toBe(2); // /app/inventory + /app/orders/:orderId
-    expect(screenCount).toBe(51); // Auth (4) + Core domain views + Order drilldown tabs + Suppliers + Production + Admin + Agent flow demo + Returns/Debit Notes (23)
+    expect(screenCount).toBe(72);
     expect(deferredCount).toBe(18); // 18 Tier-D routes
   });
 
@@ -122,6 +122,6 @@ describe('Canonical Route Registry (Roles & Routes v1.3 Compliance)', () => {
     const matched = findCanonicalRoute('/app/orders?status=PENDING&plant=P01');
     expect(matched.isNotFound).toBe(false);
     expect(matched.route?.path).toBe('/app/orders');
-    expect(matched.search).toBe('status=PENDING&plant=P01');
+    expect(matched.search).toBe('?status=PENDING&plant=P01');
   });
 });

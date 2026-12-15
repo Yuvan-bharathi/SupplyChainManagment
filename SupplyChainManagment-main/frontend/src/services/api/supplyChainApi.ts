@@ -197,6 +197,36 @@ export const procurementApi = {
   getRequisition: (prId: string) =>
     apiClient.get<PurchaseRequisitionDto>(`/procurement/requisitions/${encodeURIComponent(prId)}`),
 
+  listReplenishmentProposals: (params?: { plantId?: string; status?: string }) =>
+    apiClient.get<
+      Array<{
+        proposalId: string;
+        materialId: string;
+        materialCode: string;
+        materialName: string;
+        plantId: string;
+        qtyNeeded: number;
+        rationale: string;
+        status: string;
+        runId: string;
+        createdAt: string;
+      }>
+    >('/procurement/replenishment-proposals', {
+      plant_id: params?.plantId,
+      status: params?.status,
+    }),
+
+  convertProposalToPr: (
+    proposalId: string,
+    payload: { requiredDate?: string; justification?: string } = {},
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<{ proposalId: string; requisition: PurchaseRequisitionDto }>(
+      `/procurement/replenishment-proposals/${encodeURIComponent(proposalId)}/convert-to-pr`,
+      payload,
+      idempotencyKey || makeIdempotencyKey(),
+    ),
+
   createRequisition: (
     payload: {
       plantId?: string;
@@ -615,4 +645,15 @@ export const debitNotesApi = {
       payload || {},
       idempotencyKey || `dn-handoff-${debitNoteId}-${Date.now()}`,
     ),
+};
+
+export const agentTriggersApi = {
+  triggerShortageScan: (payload?: { plantId?: string; limit?: number }, idempotencyKey?: string) =>
+    apiClient.post<any>('/agent/workflows/shortage-scan', payload || {}, idempotencyKey || makeIdempotencyKey()),
+
+  recommendRfqAward: (rfqId: string, idempotencyKey?: string) =>
+    apiClient.post<any>('/agent/proposals/rfq-award', { rfqId }, idempotencyKey || makeIdempotencyKey()),
+
+  proposeRebalance: (payload?: { plantId?: string; materialId?: string }, idempotencyKey?: string) =>
+    apiClient.post<any>('/agent/proposals/rebalance', payload || {}, idempotencyKey || makeIdempotencyKey()),
 };

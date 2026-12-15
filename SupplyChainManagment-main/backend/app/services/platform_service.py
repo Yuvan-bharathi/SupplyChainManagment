@@ -464,7 +464,11 @@ class PlatformService:
         if ctx and ctx.tenant_id and hasattr(self.store, "ensure_order_detail_loaded"):
             self.store.ensure_order_detail_loaded(ctx.tenant_id, order_id)
         o = (
-            self.store.get_tenant_row("customer_orders", order_id, ctx.tenant_id)
+            (
+                self.store.get_tenant_row("customer_orders", order_id, ctx.tenant_id)
+                or self.store.orders_by_id.get(order_id)
+                or self.store.get_live_row("customer_orders", order_id)
+            )
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
             else self.store.orders_by_id.get(order_id)
         )
@@ -4518,7 +4522,11 @@ class PlatformService:
             row_locks=[("approval_requests", approval_id)],
         ):
             approval = (
-            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+            (
+                self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+                or self.store.approvals_by_id.get(approval_id)
+                or self.store.get_live_row("approval_requests", approval_id)
+            )
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
             else self.store.approvals_by_id.get(approval_id)
         )
@@ -4631,7 +4639,11 @@ class PlatformService:
         ctx: RequestContext,
     ) -> Dict[str, Any]:
         approval = (
-            self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+            (
+                self.store.get_tenant_row("approval_requests", approval_id, ctx.tenant_id)
+                or self.store.approvals_by_id.get(approval_id)
+                or self.store.get_live_row("approval_requests", approval_id)
+            )
             if ctx and ctx.tenant_id and hasattr(self.store, "get_tenant_row")
             else self.store.approvals_by_id.get(approval_id)
         )
@@ -10836,5 +10848,487 @@ class PlatformService:
                 return resp
 
             return self.store.run_transaction(self._actor(ctx), "FINANCE_HANDOFF_DEBIT_NOTE", _tx_fn)
+
+    # -----------------------------------------------------------------------
+    # Manual AI Triggers (Human-in-the-Loop Proposals)
+    # -----------------------------------------------------------------------
+
+    def trigger_shortage_scan(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        plant_id = str(body.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+        limit = int(body.get("limit") or 10)
+        if limit < 1 or limit > 50:
+            raise HttpError(400, "INVALID_LIMIT", "limit must be between 1 and 50.")
+
+        operation = "POST:/agent/workflows/shortage-scan"
+        request_hash = json.dumps({"plantId": plant_id, "limit": limit}, sort_keys=True)
+        with self._distributed_lock(
+            [f"agent-shortage-scan:{ctx.tenant_id}:{plant_id}"],
+            refresh_tables=["inventory_stock", "shortage_alerts", "replenishment_proposals", "material_policies"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, plant_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            inv_items = self.get_inventory_summary(plant_id, deduct_safety_stock=True, ctx=ctx)
+            shortages = self.get_shortages(plant_id, ctx=ctx)
+            shortage_by_mat: Dict[str, float] = {}
+            for sh in shortages:
+                m_id = str(sh.get("materialId") or "")
+                if m_id:
+                    shortage_by_mat[m_id] = shortage_by_mat.get(m_id, 0.0) + float(sh.get("deficitQuantity") or 0)
+
+            existing_pending_mats = {
+                str(r.get("material_id") or "")
+                for r in self.store.get_table("replenishment_proposals")
+                if r.get("tenant_id") == ctx.tenant_id
+                and r.get("plant_id") == plant_id
+                and str(r.get("status") or "").lower() in ("pending_approval", "pending", "open")
+            }
+
+            candidates: List[Dict[str, Any]] = []
+            for item in inv_items:
+                m_id = str(item.get("materialId") or "")
+                net_avail = float(item.get("currentNetAvailable") or 0)
+                reorder_pt = float(item.get("reorderPoint") or 0)
+                safety = float((item.get("buckets") or {}).get("safetyStock") or 0)
+                deficit = shortage_by_mat.get(m_id, 0.0)
+                if net_avail <= 0 or (reorder_pt > 0 and net_avail < reorder_pt) or deficit > 0:
+                    recommended_qty = max(
+                        deficit,
+                        max(1.0, (reorder_pt if reorder_pt > 0 else max(safety, 50.0)) - max(0.0, net_avail)),
+                    )
+                    candidates.append(
+                        {
+                            "materialId": m_id,
+                            "materialCode": item.get("materialCode") or m_id,
+                            "materialName": item.get("materialName") or m_id,
+                            "currentNetAvailable": net_avail,
+                            "reorderPoint": reorder_pt,
+                            "deficitQuantity": deficit,
+                            "recommendedQty": round(recommended_qty, 2),
+                        }
+                    )
+
+            candidates.sort(key=lambda c: (c["currentNetAvailable"], -c["deficitQuantity"]))
+            selected = candidates[:limit]
+            import uuid
+            now = self._now_str()
+            scan_id = f"SCAN-{uuid.uuid4().hex[:10].upper()}"
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_prop_num = self._next_seq_number("replenishment_proposals", "proposal_id", "PRP-")
+                created_proposals: List[Dict[str, Any]] = []
+                seq_offset = 0
+                for cand in selected:
+                    if cand["materialId"] in existing_pending_mats:
+                        continue
+                    prop_id = f"PRP-{next_prop_num + seq_offset:06d}"
+                    seq_offset += 1
+                    rationale = (
+                        f"Agent shortage scan ({scan_id}): netAvailable={cand['currentNetAvailable']}, "
+                        f"reorderPoint={cand['reorderPoint']}, deficit={cand['deficitQuantity']}."
+                    )
+                    row: CsvRow = {
+                        "proposal_id": prop_id,
+                        "material_id": cand["materialId"],
+                        "qty_needed": self._fmt_qty(cand["recommendedQty"]),
+                        "rationale": rationale,
+                        "status": "pending_approval",
+                        "run_id": scan_id,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    tx.upsert("replenishment_proposals", row, None)
+                    created_proposals.append(
+                        {
+                            "proposalId": prop_id,
+                            "materialId": cand["materialId"],
+                            "materialCode": cand["materialCode"],
+                            "materialName": cand["materialName"],
+                            "plantId": plant_id,
+                            "recommendedQty": cand["recommendedQty"],
+                            "currentNetAvailable": cand["currentNetAvailable"],
+                            "status": "pending_approval",
+                            "rationale": rationale,
+                        }
+                    )
+
+                resp = {
+                    "scanId": scan_id,
+                    "plantId": plant_id,
+                    "scannedMaterialsCount": len(inv_items),
+                    "shortagesDetected": len(candidates),
+                    "proposalsCreated": len(created_proposals),
+                    "proposals": created_proposals,
+                    "candidates": selected,
+                    "requiresHumanApproval": True,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=plant_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "AGENT_SHORTAGE_SCAN", _tx_fn)
+
+    def recommend_rfq_award(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        rfq_id = str(body.get("rfqId") or "").strip()
+        if not rfq_id:
+            raise HttpError(400, "INVALID_RFQ", "rfqId is required.")
+
+        rfq = self.store.rfqs_by_id.get(rfq_id)
+        if not rfq:
+            raise HttpError(404, "RFQ_NOT_FOUND", f"RFQ {rfq_id} not found.")
+        assert_entity_scope(ctx, rfq, f"RFQ {rfq_id}")
+
+        operation = "POST:/agent/proposals/rfq-award"
+        request_hash = json.dumps({"rfqId": rfq_id}, sort_keys=True)
+        with self._distributed_lock(
+            [f"agent-rfq-award:{ctx.tenant_id}:{rfq_id}"],
+            refresh_tables=["rfqs", "supplier_quotes", "supplier_quote_lines"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, rfq_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            quotes = self.get_rfq_quotes(rfq_id, ctx)
+            if not quotes:
+                raise HttpError(409, "NO_QUOTES_TO_RECOMMEND", f"RFQ {rfq_id} has no submitted supplier quotes.")
+
+            min_cost = min(max(0.01, float(q.get("landedCost") or q.get("unitPrice") or 0.01)) for q in quotes)
+            min_lead = min(max(1.0, float(q.get("leadTimeDays") or 1.0)) for q in quotes)
+
+            rankings: List[Dict[str, Any]] = []
+            for q in quotes:
+                sup = self.store.suppliers_by_id.get(str(q.get("supplierId") or "")) or {}
+                quality = float(sup.get("quality_rating") or 4.0)
+                cost = max(0.01, float(q.get("landedCost") or q.get("unitPrice") or 0.01))
+                lead = max(1.0, float(q.get("leadTimeDays") or 1.0))
+                cost_score = (min_cost / cost) * 60.0
+                lead_score = (min_lead / lead) * 25.0
+                qual_score = (min(5.0, max(0.0, quality)) / 5.0) * 15.0
+                total_score = round(cost_score + lead_score + qual_score, 2)
+                rankings.append(
+                    {
+                        "quoteId": q["quoteId"],
+                        "supplierId": q["supplierId"],
+                        "supplierName": q["supplierName"],
+                        "landedCost": q["landedCost"],
+                        "leadTimeDays": q["leadTimeDays"],
+                        "qualityRating": quality,
+                        "score": total_score,
+                    }
+                )
+
+            rankings.sort(key=lambda r: (-r["score"], r["landedCost"], r["leadTimeDays"]))
+            best = rankings[0]
+            now = self._now_str()
+            rationale = (
+                f"Recommended {best['supplierName']} ({best['quoteId']}) with composite score {best['score']}/100 "
+                f"(landedCost={best['landedCost']}, leadTime={best['leadTimeDays']}d, quality={best['qualityRating']}/5)."
+            )
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                for q_row in self.store.quotes_by_rfq_id.get(rfq_id, []):
+                    if q_row.get("tenant_id") and q_row.get("tenant_id") != ctx.tenant_id:
+                        continue
+                    is_rec = "true" if q_row.get("quote_id") == best["quoteId"] else "false"
+                    nxt = {**q_row, "is_recommended": is_rec, "updated_at": now}
+                    tx.upsert("supplier_quotes", nxt, q_row)
+
+                resp = {
+                    "rfqId": rfq_id,
+                    "recommendedQuoteId": best["quoteId"],
+                    "supplierId": best["supplierId"],
+                    "supplierName": best["supplierName"],
+                    "landedCost": best["landedCost"],
+                    "leadTimeDays": best["leadTimeDays"],
+                    "score": best["score"],
+                    "rationale": rationale,
+                    "rankings": rankings,
+                    "requiresHumanApproval": True,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=rfq_id,
+                        request_hash=request_hash,
+                        status_code=200,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "AGENT_RFQ_AWARD_RECOMMENDED", _tx_fn)
+
+    def propose_inventory_rebalance(
+        self,
+        body: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        target_plant = str(body.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, target_plant, f"Plant {target_plant}")
+        material_filter = str(body.get("materialId") or "").strip() or None
+
+        operation = "POST:/agent/proposals/rebalance"
+        request_hash = json.dumps({"plantId": target_plant, "materialId": material_filter}, sort_keys=True)
+        if idempotency_key:
+            replayed = self._lookup_idempotent_replay(ctx, operation, target_plant, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+        all_items = self.get_inventory_summary(None, deduct_safety_stock=True, ctx=ctx)
+        by_material: Dict[str, List[Dict[str, Any]]] = {}
+        for item in all_items:
+            m_id = str(item.get("materialId") or "")
+            if material_filter and m_id != material_filter:
+                continue
+            by_material.setdefault(m_id, []).append(item)
+
+        created_transfers: List[Dict[str, Any]] = []
+        recommendations: List[Dict[str, Any]] = []
+
+        for m_id, rows in by_material.items():
+            deficit_row = next(
+                (
+                    r
+                    for r in rows
+                    if r.get("plantId") == target_plant
+                    and (
+                        float(r.get("currentNetAvailable") or 0) <= 0
+                        or (float(r.get("reorderPoint") or 0) > 0 and float(r.get("currentNetAvailable") or 0) < float(r.get("reorderPoint") or 0))
+                    )
+                ),
+                None,
+            )
+            if not deficit_row:
+                continue
+
+            surplus_rows = [
+                r
+                for r in rows
+                if r.get("plantId") != target_plant
+                and float(r.get("currentNetAvailable") or 0) > max(10.0, float(r.get("reorderPoint") or 0) * 1.2)
+            ]
+            if not surplus_rows:
+                continue
+            surplus_rows.sort(key=lambda r: -float(r.get("currentNetAvailable") or 0))
+            donor = surplus_rows[0]
+            donor_plant = str(donor["plantId"])
+
+            # Only auto-create transfer proposal if caller has plant access to source plant
+            has_donor_access = ("*" in (ctx.allowed_plants or [])) or (donor_plant in (ctx.allowed_plants or []))
+            needed = max(
+                10.0,
+                float(deficit_row.get("reorderPoint") or 50.0) - max(0.0, float(deficit_row.get("currentNetAvailable") or 0)),
+            )
+            available_surplus = max(1.0, float(donor.get("currentNetAvailable") or 0) - float(donor.get("reorderPoint") or 0))
+            qty = round(min(needed, available_surplus), 2)
+            if qty <= 0:
+                continue
+
+            rec = {
+                "materialId": m_id,
+                "materialCode": deficit_row.get("materialCode") or m_id,
+                "materialName": deficit_row.get("materialName") or m_id,
+                "fromPlant": donor_plant,
+                "toPlant": target_plant,
+                "quantity": qty,
+                "donorNetAvailable": donor.get("currentNetAvailable"),
+                "targetNetAvailable": deficit_row.get("currentNetAvailable"),
+            }
+            recommendations.append(rec)
+
+            if has_donor_access and len(created_transfers) < 3:
+                trf_idem = f"{idempotency_key}:{m_id}:{donor_plant}" if idempotency_key else None
+                created = self.create_transfer_proposal(
+                    {
+                        "materialId": m_id,
+                        "fromPlant": donor_plant,
+                        "toPlant": target_plant,
+                        "quantity": qty,
+                    },
+                    ctx,
+                    idempotency_key=trf_idem,
+                )
+                created_transfers.append(created)
+
+        resp = {
+            "plantId": target_plant,
+            "proposalsCreated": len(created_transfers),
+            "transfers": created_transfers,
+            "recommendations": recommendations,
+            "requiresHumanApproval": True,
+        }
+        return resp
+
+    def get_replenishment_proposals(
+        self,
+        *,
+        plant_id: Optional[str] = None,
+        status: Optional[str] = "pending_approval",
+        ctx: Optional[RequestContext] = None,
+    ) -> List[Dict[str, Any]]:
+        rows = self._filter_scope(self.store.get_table("replenishment_proposals"), plant_id, ctx)
+        items: List[Dict[str, Any]] = []
+        for r in rows:
+            run_id = str(r.get("run_id") or "")
+            if run_id.startswith("PR-") or run_id.startswith("RFQ-"):
+                continue
+            r_status = str(r.get("status") or "").lower()
+            if status and status.lower() != "all" and r_status != status.lower():
+                continue
+            mat_id = str(r.get("material_id") or "")
+            mat = self.store.materials_by_id.get(mat_id) or {}
+            items.append(
+                {
+                    "proposalId": r.get("proposal_id", ""),
+                    "materialId": mat_id,
+                    "materialCode": mat.get("code") or mat_id,
+                    "materialName": mat.get("name") or mat_id,
+                    "plantId": r.get("plant_id", ""),
+                    "qtyNeeded": _num_out(r.get("qty_needed")),
+                    "rationale": r.get("rationale", ""),
+                    "status": r.get("status", "pending_approval"),
+                    "runId": run_id,
+                    "createdAt": r.get("created_at", ""),
+                }
+            )
+        items.sort(key=lambda x: str(x.get("createdAt") or ""), reverse=True)
+        return items
+
+    def convert_proposal_to_pr(
+        self,
+        proposal_id: str,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        prop_id = str(proposal_id or "").strip()
+        if not prop_id:
+            raise HttpError(400, "INVALID_PROPOSAL", "proposalId is required.")
+
+        operation = "POST:/procurement/replenishment-proposals/convert-to-pr"
+        request_hash = json.dumps(
+            {
+                "proposalId": prop_id,
+                "requiredDate": payload.get("requiredDate"),
+                "justification": payload.get("justification"),
+            },
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"prop-to-pr:{ctx.tenant_id}:{prop_id}"],
+            refresh_tables=["replenishment_proposals"],
+        ):
+            replayed = self._lookup_idempotent_replay(ctx, operation, prop_id, idempotency_key, request_hash)
+            if replayed is not None:
+                return replayed
+
+            prop_row = next(
+                (r for r in self.store.get_table("replenishment_proposals") if r.get("proposal_id") == prop_id),
+                None,
+            )
+            if not prop_row:
+                raise HttpError(404, "PROPOSAL_NOT_FOUND", f"Replenishment proposal {prop_id} not found.")
+            assert_entity_scope(ctx, prop_row, f"Replenishment proposal {prop_id}")
+
+            plant_id = str(prop_row.get("plant_id") or ctx.plant_id or "P01")
+            assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+
+            run_id = str(prop_row.get("run_id") or "")
+            if run_id.startswith("PR-") or run_id.startswith("RFQ-"):
+                raise HttpError(409, "PROPOSAL_NOT_CONVERTIBLE", f"Record {prop_id} is already a PR/RFQ line.")
+            if str(prop_row.get("status") or "").lower() not in ("pending_approval", "pending", "open"):
+                raise HttpError(
+                    409,
+                    "PROPOSAL_ALREADY_CONVERTED",
+                    f"Proposal {prop_id} is in status '{prop_row.get('status')}' and cannot be converted.",
+                )
+
+            mat_id = str(prop_row.get("material_id") or "")
+            qty = _num(prop_row.get("qty_needed"))
+            if not mat_id or qty <= 0:
+                raise HttpError(400, "INVALID_PROPOSAL", f"Proposal {prop_id} has invalid material or quantity.")
+
+            required_date = str(payload.get("requiredDate") or "2026-12-30").strip()
+            justification = str(payload.get("justification") or prop_row.get("rationale") or f"Converted from {prop_id}").strip()
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                next_pr_num = self._next_seq_number("replenishment_proposals", "run_id", "PR-")
+                pr_id = f"PR-{next_pr_num:06d}"
+                next_prop_num = self._next_seq_number("replenishment_proposals", "proposal_id", "PRP-")
+                pr_line_id = f"PRP-{next_prop_num:06d}"
+
+                meta_json = json.dumps(
+                    {
+                        "type": "purchase_requisition",
+                        "requester": ctx.user_id,
+                        "justification": justification,
+                        "requiredDate": required_date,
+                        "sourceProposalId": prop_id,
+                        "rfqId": None,
+                    },
+                    sort_keys=True,
+                )
+
+                pr_row: CsvRow = {
+                    "proposal_id": pr_line_id,
+                    "material_id": mat_id,
+                    "qty_needed": self._fmt_qty(qty),
+                    "rationale": meta_json,
+                    "status": "open",
+                    "run_id": pr_id,
+                    "tenant_id": ctx.tenant_id,
+                    "plant_id": plant_id,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                tx.upsert("replenishment_proposals", pr_row, None)
+
+                updated_prop: CsvRow = {
+                    **prop_row,
+                    "status": "converted_to_pr",
+                    "updated_at": now,
+                }
+                tx.upsert("replenishment_proposals", updated_prop, prop_row)
+
+                resp = {
+                    "proposalId": prop_id,
+                    "requisition": self._format_pr_record(pr_id, [pr_row]),
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=prop_id,
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "CONVERT_PROPOSAL_TO_PR", _tx_fn)
+
 
 

@@ -9,6 +9,7 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  Sparkles,
 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
@@ -17,7 +18,7 @@ import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
-import { procurementApi } from '@/services/api/supplyChainApi';
+import { agentTriggersApi, procurementApi } from '@/services/api/supplyChainApi';
 import type { RfqDto, SupplierQuoteDto } from '@/services/api/types';
 
 interface QuoteLineDraft {
@@ -203,6 +204,25 @@ export const SourcingRfqManagementView: React.FC = () => {
     }
   };
 
+  const handleRecommendAward = async () => {
+    if (!selectedRfq) return;
+    setBusyKey('ai-recommend-award');
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const rec = await agentTriggersApi.recommendRfqAward(selectedRfq.id);
+      setActionMsg(
+        `AI Recommendation (Human Approval Required): ${rec.rationale}`,
+      );
+      await loadQuotes(selectedRfq.id);
+      await loadRfqs();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to generate AI RFQ award recommendation.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleAward = async (quoteId: string) => {
     if (!selectedRfq) return;
     setBusyKey(`award-${quoteId}`);
@@ -249,6 +269,17 @@ export const SourcingRfqManagementView: React.FC = () => {
           <Button variant="outline" size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={() => void loadRfqs()} loading={loadingRfqs}>
             Refresh
           </Button>
+          {selectedRfq && quotes.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              onClick={() => void handleRecommendAward()}
+              loading={busyKey === 'ai-recommend-award'}
+            >
+              AI Recommend Award
+            </Button>
+          )}
           {canCreateRfq && (
             <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowNewRfq((v) => !v)}>
               New RFQ

@@ -234,6 +234,15 @@ async def convert_requisition_to_rfq(pr_id: str, request: Request, deps: ScopedD
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
+@router.post("/procurement/replenishment-proposals/{proposal_id}/convert-to-pr", status_code=201)
+async def convert_proposal_to_pr(proposal_id: str, request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "rfq.create")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.convert_proposal_to_pr(proposal_id, body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
 @router.post("/procurement/rfqs", status_code=201)
 async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.create")

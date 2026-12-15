@@ -386,6 +386,22 @@ def get_requisition_detail(pr_id: str, deps: ScopedDeps = Depends(get_scoped_dep
     return {"ok": True, "data": deps.service.get_requisition_detail(pr_id, deps.ctx)}
 
 
+@router.get("/procurement/replenishment-proposals")
+def get_replenishment_proposals(
+    status: Optional[str] = Query(default="pending_approval"),
+    deps: ScopedDeps = Depends(get_scoped_deps),
+):
+    assert_permission(deps.ctx, "rfq.view")
+    return {
+        "ok": True,
+        "data": deps.service.get_replenishment_proposals(
+            plant_id=deps.plant_id,
+            status=status,
+            ctx=deps.ctx,
+        ),
+    }
+
+
 @router.get("/procurement/rfqs")
 def get_rfqs(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.view")

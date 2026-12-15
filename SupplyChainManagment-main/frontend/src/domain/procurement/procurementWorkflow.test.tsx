@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AuthProvider } from '@/core/auth/AuthContext';
 import { RouterProvider } from '@/core/router/RouterContext';
 import { apiClient } from '@/services/api/client';
-import { procurementApi } from '@/services/api/supplyChainApi';
+import { agentTriggersApi, procurementApi } from '@/services/api/supplyChainApi';
 import { PurchaseRequisitionsView } from './PurchaseRequisitionsView';
 import { SourcingRfqManagementView } from './SourcingRfqManagementView';
 import { PurchaseOrderManagementView } from './PurchaseOrderManagementView';
@@ -155,5 +155,27 @@ describe('Procurement Stage 3 Workflow Integration (PR -> RFQ -> Quotes -> Award
 
     await procurementApi.approvePurchaseOrder('PO-100', 'idem-po-1');
     expect(postSpy).toHaveBeenCalledWith('/procurement/purchase-orders/PO-100/approve', {}, 'idem-po-1');
+
+    await agentTriggersApi.triggerShortageScan({ plantId: 'P01', limit: 10 }, 'idem-ai-scan-1');
+    expect(postSpy).toHaveBeenCalledWith('/agent/workflows/shortage-scan', { plantId: 'P01', limit: 10 }, 'idem-ai-scan-1');
+
+    await agentTriggersApi.recommendRfqAward('RFQ-100', 'idem-ai-award-1');
+    expect(postSpy).toHaveBeenCalledWith('/agent/proposals/rfq-award', { rfqId: 'RFQ-100' }, 'idem-ai-award-1');
+
+    await agentTriggersApi.proposeRebalance({ plantId: 'P01' }, 'idem-ai-reb-1');
+    expect(postSpy).toHaveBeenCalledWith('/agent/proposals/rebalance', { plantId: 'P01' }, 'idem-ai-reb-1');
+
+    await procurementApi.listReplenishmentProposals({ plantId: 'P01', status: 'pending_approval' });
+    expect(getSpy).toHaveBeenCalledWith('/procurement/replenishment-proposals', {
+      plant_id: 'P01',
+      status: 'pending_approval',
+    });
+
+    await procurementApi.convertProposalToPr('PRP-000001', { requiredDate: '2026-12-30' }, 'idem-conv-pr-1');
+    expect(postSpy).toHaveBeenCalledWith(
+      '/procurement/replenishment-proposals/PRP-000001/convert-to-pr',
+      { requiredDate: '2026-12-30' },
+      'idem-conv-pr-1',
+    );
   });
 });

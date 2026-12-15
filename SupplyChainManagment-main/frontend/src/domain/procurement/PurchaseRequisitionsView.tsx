@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
@@ -16,13 +17,27 @@ import { ApiErrorState } from '@/components/feedback/ApiErrorState';
 import { classifyApiError, type ClassifiedApiError } from '@/core/errors/apiErrorClassifier';
 import { useAuth } from '@/core/auth/AuthContext';
 import { useRouter } from '@/core/router/RouterContext';
-import { procurementApi } from '@/services/api/supplyChainApi';
+import { agentTriggersApi, procurementApi } from '@/services/api/supplyChainApi';
 import type { PurchaseRequisitionDto } from '@/services/api/types';
 
 export const PurchaseRequisitionsView: React.FC = () => {
   const { currentPlant, currentUser } = useAuth();
   const { navigate } = useRouter();
   const [items, setItems] = useState<PurchaseRequisitionDto[]>([]);
+  const [proposals, setProposals] = useState<
+    Array<{
+      proposalId: string;
+      materialId: string;
+      materialCode: string;
+      materialName: string;
+      plantId: string;
+      qtyNeeded: number;
+      rationale: string;
+      status: string;
+      runId: string;
+      createdAt: string;
+    }>
+  >([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<ClassifiedApiError | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -51,13 +66,20 @@ export const PurchaseRequisitionsView: React.FC = () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await procurementApi.listRequisitions({
-        plantId: currentPlant,
-        status: statusFilter === 'ALL' ? undefined : statusFilter,
-        page: 1,
-        limit: 50,
-      });
+      const [res, propRes] = await Promise.all([
+        procurementApi.listRequisitions({
+          plantId: currentPlant,
+          status: statusFilter === 'ALL' ? undefined : statusFilter,
+          page: 1,
+          limit: 50,
+        }),
+        procurementApi.listReplenishmentProposals({
+          plantId: currentPlant,
+          status: 'pending_approval',
+        }).catch(() => []),
+      ]);
       setItems(res.items || []);
+      setProposals(Array.isArray(propRes) ? propRes : []);
     } catch (err) {
       setItems([]);
       setLoadError(classifyApiError(err, 'Unable to load purchase requisitions.'));
@@ -144,6 +166,38 @@ export const PurchaseRequisitionsView: React.FC = () => {
     }
   };
 
+  const handleRunShortageScan = async () => {
+    setBusyId('ai-shortage-scan');
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const res = await agentTriggersApi.triggerShortageScan({ plantId: currentPlant, limit: 10 });
+      setActionMsg(
+        `AI Shortage Scan (${res.scanId}) scanned ${res.scannedMaterialsCount} materials: ${res.shortagesDetected} shortage(s) detected, ${res.proposalsCreated} replenishment proposal(s) queued for human review.`,
+      );
+      await loadRequisitions();
+    } catch (err: any) {
+      setActionError(err?.message || 'Unable to run AI shortage scan.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConvertProposalToPr = async (proposalId: string) => {
+    setBusyId(proposalId);
+    setActionMsg(null);
+    setActionError(null);
+    try {
+      const res = await procurementApi.convertProposalToPr(proposalId, { requiredDate });
+      setActionMsg(`Converted proposal ${proposalId} into Purchase Requisition ${res.requisition.id}.`);
+      await loadRequisitions();
+    } catch (err: any) {
+      setActionError(err?.message || `Unable to convert proposal ${proposalId}.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const statusBadgeVariant = (status: string): 'green' | 'purple' | 'orange' | 'red' | 'neutral' => {
     const u = status.toUpperCase();
     if (u === 'CONVERTED_TO_RFQ') return 'green';
@@ -185,6 +239,17 @@ export const PurchaseRequisitionsView: React.FC = () => {
             Refresh
           </Button>
           {canMutate && (
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Sparkles className="w-3.5 h-3.5" />}
+              onClick={() => void handleRunShortageScan()}
+              loading={busyId === 'ai-shortage-scan'}
+            >
+              AI Shortage Scan
+            </Button>
+          )}
+          {canMutate && (
             <Button variant="primary" size="sm" icon={<Plus className="w-3.5 h-3.5" />} onClick={() => setShowCreate((v) => !v)}>
               New Requisition
             </Button>
@@ -203,6 +268,53 @@ export const PurchaseRequisitionsView: React.FC = () => {
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{actionError}</span>
         </div>
+      )}
+
+      {proposals.length > 0 && (
+        <Card className="flex flex-col gap-3 border border-violet-200 bg-violet-50/30">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-violet-700" />
+              <h2 className="text-sm font-bold text-slate-900">AI Replenishment Proposals (Pending Human Review)</h2>
+            </div>
+            <Badge variant="purple">{proposals.length} pending</Badge>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-violet-200 text-[11px] text-slate-500">
+                  <th className="py-1.5 px-2">Proposal ID</th>
+                  <th className="py-1.5 px-2">Material</th>
+                  <th className="py-1.5 px-2">Qty Needed</th>
+                  <th className="py-1.5 px-2">Rationale</th>
+                  <th className="py-1.5 px-2">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-violet-100">
+                {proposals.map((p) => (
+                  <tr key={p.proposalId}>
+                    <td className="py-2 px-2 font-mono font-semibold text-violet-700">{p.proposalId}</td>
+                    <td className="py-2 px-2 font-medium">{p.materialCode} · {p.materialName}</td>
+                    <td className="py-2 px-2 font-semibold">{p.qtyNeeded}</td>
+                    <td className="py-2 px-2 text-slate-600">{p.rationale}</td>
+                    <td className="py-2 px-2">
+                      {canMutate && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          loading={busyId === p.proposalId}
+                          onClick={() => void handleConvertProposalToPr(p.proposalId)}
+                        >
+                          Convert to PR
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
 
       {showCreate && canMutate && (
