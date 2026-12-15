@@ -77,7 +77,9 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
     return () => clearInterval(timer);
   }, [loadDeptAlerts]);
 
-  const pendingDeptCount = currentUser.role === 'Order Manager' ? deptAlerts.filter((a) => a.status === 'Approved').length : deptAlerts.filter((a) => a.status === 'Pending').length;
+  const pendingDeptCount = currentUser.role === 'Order Manager'
+    ? deptAlerts.filter((a) => a.notificationType === 'PLANT_HEAD_APPROVED' || a.status === 'Approved').length
+    : deptAlerts.filter((a) => a.status === 'Pending').length;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

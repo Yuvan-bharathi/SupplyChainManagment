@@ -92,3 +92,14 @@ def upsert_redis_row(table_name: str, pk_field: str, row: Dict[str, Any]) -> Dic
         saved = row
     r.set(key, json.dumps(rows))
     return saved
+
+
+def delete_redis_rows(table_name: str, predicate) -> int:
+    r = get_redis_client()
+    key = f"{_prefix()}:table:{table_name}"
+    rows = read_redis_table(table_name)
+    kept = [row for row in rows if not predicate(row)]
+    removed = len(rows) - len(kept)
+    if removed:
+        r.set(key, json.dumps(kept))
+    return removed

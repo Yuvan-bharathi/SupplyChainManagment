@@ -348,6 +348,32 @@ export const warehouseApi = {
     idempotencyKey?: string,
   ) =>
     apiClient.post<any>('/warehouse/cycle-counts', payload, idempotencyKey || makeIdempotencyKey()),
+
+  receiveFinishedGoods: (
+    payload: {
+      materialId: string;
+      quantity: number;
+      qcResult?: 'pass' | 'conditional' | 'fail';
+      workOrderId?: string;
+      lotId?: string;
+      plantId?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>('/warehouse/finished-goods/receive', payload, idempotencyKey || makeIdempotencyKey()),
+
+  recordScrap: (
+    payload: {
+      materialId: string;
+      quantity: number;
+      sourceBucket?: 'on_hand' | 'qc_hold';
+      reason: string;
+      workOrderId?: string;
+      plantId?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>('/warehouse/scrap', payload, idempotencyKey || makeIdempotencyKey()),
 };
 
 export const approvalsApi = {

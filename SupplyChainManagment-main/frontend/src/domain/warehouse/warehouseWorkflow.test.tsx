@@ -140,6 +140,26 @@ describe('Warehouse Workflow 2 Integration (GRN -> QMS Release -> Inventory & Tr
       'idem-cc-1',
     );
 
+    await warehouseApi.receiveFinishedGoods(
+      { materialId: 'MAT-001', quantity: 12, qcResult: 'pass', workOrderId: 'WO-1', plantId: 'P01' },
+      'idem-fg-1',
+    );
+    expect(postSpy).toHaveBeenCalledWith(
+      '/warehouse/finished-goods/receive',
+      { materialId: 'MAT-001', quantity: 12, qcResult: 'pass', workOrderId: 'WO-1', plantId: 'P01' },
+      'idem-fg-1',
+    );
+
+    await warehouseApi.recordScrap(
+      { materialId: 'MAT-001', quantity: 2, sourceBucket: 'on_hand', reason: 'Line defect', plantId: 'P01' },
+      'idem-scrap-1',
+    );
+    expect(postSpy).toHaveBeenCalledWith(
+      '/warehouse/scrap',
+      { materialId: 'MAT-001', quantity: 2, sourceBucket: 'on_hand', reason: 'Line defect', plantId: 'P01' },
+      'idem-scrap-1',
+    );
+
     await procurementApi.listContracts('P01');
     expect(getSpy).toHaveBeenCalledWith('/procurement/contracts', { plant_id: 'P01' });
   });

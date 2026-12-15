@@ -972,6 +972,12 @@ export const StockAuditReconciliationView: React.FC = () => {
   const [countedQty, setCountedQty] = useState('');
   const [reason, setReason] = useState('Scheduled physical cycle count');
   const [submitting, setSubmitting] = useState(false);
+  const [scrapMaterialId, setScrapMaterialId] = useState('');
+  const [scrapQty, setScrapQty] = useState('');
+  const [scrapBucket, setScrapBucket] = useState<'on_hand' | 'qc_hold'>('on_hand');
+  const [scrapReason, setScrapReason] = useState('Damaged in handling / production defect');
+  const [scrapWorkOrderId, setScrapWorkOrderId] = useState('');
+  const [scrapSubmitting, setScrapSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -1006,6 +1012,39 @@ export const StockAuditReconciliationView: React.FC = () => {
       setActionError(formatMutationError(err, 'Unable to record cycle count adjustment.'));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRecordScrap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetMat = scrapMaterialId || items[0]?.materialId || '';
+    const qty = Number(scrapQty);
+    if (!targetMat || scrapQty.trim() === '' || !Number.isFinite(qty) || qty <= 0 || !scrapReason.trim()) {
+      setActionError('Valid material, positive scrap quantity, and scrap reason are required.');
+      return;
+    }
+    setScrapSubmitting(true);
+    setFeedback(null);
+    setActionError(null);
+    try {
+      const res = await warehouseApi.recordScrap({
+        materialId: targetMat,
+        quantity: qty,
+        sourceBucket: scrapBucket,
+        reason: scrapReason.trim(),
+        workOrderId: scrapWorkOrderId.trim() || undefined,
+        plantId: currentPlant,
+      });
+      setFeedback(
+        `Scrap ${res.movementId} recorded for ${res.materialId}: ${res.quantity} moved from ${res.sourceBucket} to damaged/rejected (total rejected: ${res.damagedRejected}).`,
+      );
+      setScrapQty('');
+      setScrapWorkOrderId('');
+      await reload();
+    } catch (err) {
+      setActionError(formatMutationError(err, 'Unable to record scrap write-off.'));
+    } finally {
+      setScrapSubmitting(false);
     }
   };
 
@@ -1056,6 +1095,52 @@ export const StockAuditReconciliationView: React.FC = () => {
           </form>
         </Card>
       )}
+      {canAdjust && items.length > 0 && (
+        <Card className="p-4 bg-white">
+          <div className="text-xs font-bold text-slate-900 mb-2">Record Scrap / Damaged Write-Off</div>
+          <form onSubmit={handleRecordScrap} className="grid grid-cols-1 sm:grid-cols-6 gap-3 items-end">
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Material</label>
+              <select
+                value={scrapMaterialId || items[0]?.materialId || ''}
+                onChange={(e) => setScrapMaterialId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white"
+              >
+                {items.map((i) => (
+                  <option key={i.materialId} value={i.materialId}>
+                    {i.materialCode} · {i.materialName} (On-hand: {i.buckets.grossPhysicalOnHand}, QC Hold: {i.buckets.qualityHeld})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Source Bucket</label>
+              <select
+                value={scrapBucket}
+                onChange={(e) => setScrapBucket(e.target.value as 'on_hand' | 'qc_hold')}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white"
+              >
+                <option value="on_hand">On-Hand</option>
+                <option value="qc_hold">QC Hold</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Scrap Qty</label>
+              <input type="number" min="0.0001" step="any" value={scrapQty} onChange={(e) => setScrapQty(e.target.value)} placeholder="Qty" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Reason / WO Ref</label>
+              <input type="text" value={scrapReason} onChange={(e) => setScrapReason(e.target.value)} placeholder="Defect reason" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div className="flex gap-2 items-end">
+              <input type="text" value={scrapWorkOrderId} onChange={(e) => setScrapWorkOrderId(e.target.value)} placeholder="WO ID (opt)" className="w-24 px-2 py-1.5 rounded border border-slate-200" />
+              <Button type="submit" variant="danger" size="sm" disabled={scrapSubmitting}>
+                {scrapSubmitting ? 'Saving...' : 'Record Scrap'}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      )}
       <Card className="p-4 bg-white overflow-x-auto">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-3">
           <ClipboardCheck className="w-4 h-4 text-violet-600" /> Live Stock Bucket Reconciliation
@@ -1103,6 +1188,12 @@ export const FinishedGoodsReadinessView: React.FC = () => {
   const displayItems = finishedGoods.length > 0 ? finishedGoods : items;
 
   const [showHandover, setShowHandover] = useState(false);
+  const [showReceiveFg, setShowReceiveFg] = useState(false);
+  const [fgMaterialId, setFgMaterialId] = useState('');
+  const [fgQty, setFgQty] = useState('1');
+  const [fgQcResult, setFgQcResult] = useState<'pass' | 'conditional' | 'fail'>('pass');
+  const [fgWorkOrderId, setFgWorkOrderId] = useState('');
+  const [fgSubmitting, setFgSubmitting] = useState(false);
   const [orderId, setOrderId] = useState('');
   const [orderItemId, setOrderItemId] = useState('');
   const [carrierId, setCarrierId] = useState('CAR-001');
@@ -1111,11 +1202,50 @@ export const FinishedGoodsReadinessView: React.FC = () => {
   const [handoverMsg, setHandoverMsg] = useState<string | null>(null);
   const [handoverErr, setHandoverErr] = useState<string | null>(null);
 
+  const canReceiveFg =
+    currentUser.permissions.includes('system.all') ||
+    currentUser.permissions.includes('grn.record') ||
+    currentUser.role === 'Warehouse / Receiving User' ||
+    currentUser.role === 'Supply Chain Manager';
+
   const canHandover =
     currentUser.permissions.includes('system.all') ||
     currentUser.permissions.includes('shipment.create') ||
     currentUser.role === 'Logistics Manager' ||
     currentUser.role === 'Supply Chain Manager';
+
+  const handleReceiveFg = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetMat = fgMaterialId || displayItems[0]?.materialId || '';
+    const qty = Number(fgQty);
+    if (!targetMat || !Number.isFinite(qty) || qty <= 0) {
+      setHandoverErr('Valid finished good/material and positive quantity are required.');
+      return;
+    }
+    setFgSubmitting(true);
+    setHandoverMsg(null);
+    setHandoverErr(null);
+    try {
+      const res = await warehouseApi.receiveFinishedGoods({
+        materialId: targetMat,
+        quantity: qty,
+        qcResult: fgQcResult,
+        workOrderId: fgWorkOrderId.trim() || undefined,
+        plantId: currentPlant,
+      });
+      setHandoverMsg(
+        `Finished goods receipt ${res.movementId} recorded for ${res.materialId} (${res.qcResult.toUpperCase()}): qty=${res.quantity}${res.workOrderId ? `, WO ${res.workOrderId} -> ${res.workOrderStatus}` : ''}.`,
+      );
+      setShowReceiveFg(false);
+      setFgQty('1');
+      setFgWorkOrderId('');
+      await reload();
+    } catch (err) {
+      setHandoverErr(formatMutationError(err, 'Unable to record finished goods receipt from production.'));
+    } finally {
+      setFgSubmitting(false);
+    }
+  };
 
   const handleLogisticsHandover = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1155,6 +1285,11 @@ export const FinishedGoodsReadinessView: React.FC = () => {
             <RefreshCw className={`w-3.5 h-3.5 mr-1 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
+          {canReceiveFg && (
+            <Button variant="secondary" size="sm" onClick={() => setShowReceiveFg((v) => !v)}>
+              Receive FG from Production
+            </Button>
+          )}
           {canHandover && (
             <Button variant="primary" size="sm" onClick={() => setShowHandover((v) => !v)}>
               Hand Over to Logistics Dispatch
@@ -1165,6 +1300,54 @@ export const FinishedGoodsReadinessView: React.FC = () => {
       {error && <ApiErrorState error={error} onRetry={reload} />}
       {handoverErr && <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800">{handoverErr}</div>}
       {handoverMsg && <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800">{handoverMsg}</div>}
+
+      {showReceiveFg && canReceiveFg && (
+        <Card className="p-4 bg-white">
+          <div className="text-xs font-bold text-slate-900 mb-2">Receive Finished Goods from Production Line</div>
+          <form onSubmit={handleReceiveFg} className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Finished Good / Material</label>
+              <select
+                value={fgMaterialId || displayItems[0]?.materialId || ''}
+                onChange={(e) => setFgMaterialId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white"
+              >
+                {displayItems.map((i) => (
+                  <option key={i.materialId} value={i.materialId}>
+                    {i.materialCode} · {i.materialName}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Quantity</label>
+              <input type="number" min="0.0001" step="any" value={fgQty} onChange={(e) => setFgQty(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">QC Disposition</label>
+              <select
+                value={fgQcResult}
+                onChange={(e) => setFgQcResult(e.target.value as 'pass' | 'conditional' | 'fail')}
+                className="w-full px-2.5 py-1.5 rounded border border-slate-200 bg-white"
+              >
+                <option value="pass">Pass (Available On-Hand)</option>
+                <option value="conditional">Conditional (QC Quarantine)</option>
+                <option value="fail">Fail (Scrap / Rejected)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">Work Order ID (optional)</label>
+              <input type="text" value={fgWorkOrderId} onChange={(e) => setFgWorkOrderId(e.target.value)} placeholder="WO-000001" className="w-full px-2.5 py-1.5 rounded border border-slate-200" />
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" variant="primary" size="sm" disabled={fgSubmitting}>
+                {fgSubmitting ? 'Receiving...' : 'Record FG Receipt'}
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setShowReceiveFg(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Card>
+      )}
 
       {showHandover && canHandover && (
         <Card className="p-4 bg-white">
