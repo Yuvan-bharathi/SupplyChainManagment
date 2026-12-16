@@ -7246,15 +7246,69 @@ class PlatformService:
                 return result
 
             res = self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+            grn_id_val = str(res.get("grnNumber") or res.get("id") or "")
             try:
                 from app.services.document_agent_service import generate_document as gen_doc
-                grn_doc = gen_doc(self.store, "goods_receipt_note", str(res.get("grnId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (GRN Auto-Draft)")
+                grn_doc = gen_doc(self.store, "goods_receipt_note", grn_id_val, tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (GRN Auto-Draft)")
                 res["documentId"] = grn_doc.get("documentId")
                 if float(res.get("failedQty") or 0) > 0:
-                    dn_doc = gen_doc(self.store, "debit_note", str(res.get("grnId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (Rejection Debit Note)")
+                    dn_doc = gen_doc(self.store, "debit_note", grn_id_val, tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (Rejection Debit Note)")
                     res["debitNoteDocumentId"] = dn_doc.get("documentId")
-            except Exception:
-                pass
+                    from app.services import manufacturing_plugin_service as mfg_svc
+                    res["ncrCapa"] = mfg_svc.generate_ncr_and_capa(
+                        self.store,
+                        ctx,
+                        plant_id,
+                        grn_id=grn_id_val,
+                        po_id=po_id_str,
+                        supplier_id=str((self.store.po_by_id.get(po_id_str) or {}).get("supplier_id") or ""),
+                        lot_id=lot_id,
+                        rejected_lines=[
+                            {
+                                "material_id": material_id,
+                                "lot_id": lot_id,
+                                "rejected_qty": self._qty_out(failed_qty),
+                            }
+                        ],
+                    )
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Post-receipt document/NCR generation failed for GRN %s", grn_id_val
+                )
+                now_exc = self._now_str()
+                try:
+                    def _record_exc(tx: StoreTransaction) -> str:
+                        exc_id = f"WFE-{self._next_seq_number('workflow_exceptions', 'exception_id', 'WFE-'):06d}"
+                        tx.upsert(
+                            "workflow_exceptions",
+                            {
+                                "exception_id": exc_id,
+                                "workflow_id": grn_id_val,
+                                "exception_type": "POST_RECEIPT_DOCUMENT_OR_NCR_FAILED",
+                                "severity": "high",
+                                "status": "open",
+                                "details": str(exc),
+                                "tenant_id": ctx.tenant_id,
+                                "plant_id": plant_id,
+                                "created_at": now_exc,
+                                "updated_at": now_exc,
+                            },
+                            None,
+                        )
+                        return exc_id
+
+                    exc_id = self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT_EXCEPTION", _record_exc)
+                except Exception:
+                    exc_id = "WFE-LOG-ONLY"
+                    logging.getLogger(__name__).exception("Failed to persist workflow_exceptions row for GRN %s", grn_id_val)
+                res.setdefault("postReceiptWarnings", []).append(
+                    {
+                        "exceptionId": exc_id,
+                        "code": "POST_RECEIPT_DOCUMENT_OR_NCR_FAILED",
+                        "message": str(exc),
+                    }
+                )
             return res
 
     @staticmethod
@@ -11037,6 +11091,23 @@ class PlatformService:
             if not quotes:
                 raise HttpError(409, "NO_QUOTES_TO_RECOMMEND", f"RFQ {rfq_id} has no submitted supplier quotes.")
 
+            import sys
+            from pathlib import Path
+
+            _agent_root = str(Path(__file__).resolve().parents[2] / "agent")
+            if _agent_root not in sys.path:
+                sys.path.insert(0, _agent_root)
+            from src.agent.mfg_guardrails import evaluate_rfq_bid_guardrails
+
+            expected_rev = body.get("expectedDrawingRevision") or rfq.get("drawing_revision")
+            guardrail_check = evaluate_rfq_bid_guardrails(quotes, expected_drawing_revision=expected_rev)
+            if guardrail_check["stopped"]:
+                raise HttpError(
+                    409,
+                    "DRAWING_REVISION_MISMATCH",
+                    f"RFQ {rfq_id} stopped due to drawing revision mismatch: {guardrail_check['mismatches']}",
+                )
+
             min_cost = min(max(0.01, float(q.get("landedCost") or q.get("unitPrice") or 0.01)) for q in quotes)
             min_lead = min(max(1.0, float(q.get("leadTimeDays") or 1.0)) for q in quotes)
 
@@ -11088,6 +11159,10 @@ class PlatformService:
                     "score": best["score"],
                     "rationale": rationale,
                     "rankings": rankings,
+                    "bidResponseFormat": guardrail_check["bidResponseFormat"],
+                    "formattedBids": guardrail_check["formattedBids"],
+                    "singleSourceFlag": guardrail_check["singleSourceFlag"],
+                    "recommendationOnly": guardrail_check["recommendationOnly"],
                     "requiresHumanApproval": True,
                 }
                 if idempotency_key:

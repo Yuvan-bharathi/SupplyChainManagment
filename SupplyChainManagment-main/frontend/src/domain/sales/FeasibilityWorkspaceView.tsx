@@ -6,6 +6,7 @@ import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
 import { apiClient } from '@/services/api/client';
+import { manufacturingPluginApi } from '@/services/api/supplyChainApi';
 import { INITIAL_ORDERS } from './salesService';
 
 type ExecStatus = 'Waiting' | 'Running' | 'Completed' | 'Failed';
@@ -49,6 +50,7 @@ export const FeasibilityWorkspaceView: React.FC = () => {
   const [execStatus, setExecStatus] = useState<ExecStatus>('Completed');
   const [agents, setAgents] = useState<AgentCardData[]>(AGENT_TEMPLATES);
   const [livePlan, setLivePlan] = useState<any | null>(null);
+  const [mtoQuote, setMtoQuote] = useState<any | null>(null);
   const [deptAlerts, setDeptAlerts] = useState<any[]>([]);
   const [generatingSo, setGeneratingSo] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
@@ -107,6 +109,15 @@ export const FeasibilityWorkspaceView: React.FC = () => {
         setExecStatus('Completed');
         await loadDeptGate(targetId);
         const isDirectFlow = res.plan.flowType === 'FG_DIRECT';
+        const mfgPluginEnabled = import.meta.env.VITE_ENABLE_MFG_PLUGIN_ENDPOINTS === 'true';
+        if (!isDirectFlow && mfgPluginEnabled) {
+          manufacturingPluginApi
+            .runQuoteBuildup({ orderId: targetId, quantity: order.quantity })
+            .then((q) => setMtoQuote(q))
+            .catch(() => setMtoQuote(null));
+        } else {
+          setMtoQuote(null);
+        }
         setBanner(
           isDirectFlow
             ? `Flow 1 completed for ${targetId}: FG available -> Transportation Agent calculated delivery date (${res.plan.proposedCommitment}). Alerts sent to Inventory & Transportation logins.`
@@ -373,6 +384,22 @@ export const FeasibilityWorkspaceView: React.FC = () => {
           );
         })}
       </div>
+      {mtoQuote && !isDirectFlow && (
+        <Card className="p-4 border border-purple-200 bg-purple-50/40 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-purple-900">MTO Quote Buildup (Recommendation Only)</h2>
+            <Badge variant="purple">{mtoQuote.bidRecommendation}</Badge>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div><span className="text-slate-500">Material:</span> <strong>INR {Number(mtoQuote.costBuildup?.materialCost || 0).toLocaleString()}</strong></div>
+            <div><span className="text-slate-500">Machining:</span> <strong>INR {Number(mtoQuote.costBuildup?.machiningAndSetupCost || 0).toLocaleString()}</strong></div>
+            <div><span className="text-slate-500">QC/Pack:</span> <strong>INR {Number(mtoQuote.costBuildup?.qcAndPackagingCost || 0).toLocaleString()}</strong></div>
+            <div><span className="text-slate-500">Margin:</span> <strong>{mtoQuote.costBuildup?.estimatedMargin != null ? `INR ${Number(mtoQuote.costBuildup.estimatedMargin).toLocaleString()}` : mtoQuote.costBuildup?.marginStatus}</strong></div>
+            <div><span className="text-purple-800">Total Quote:</span> <strong className="text-purple-900">{mtoQuote.costBuildup?.recommendedQuoteTotal != null ? `INR ${Number(mtoQuote.costBuildup.recommendedQuoteTotal).toLocaleString()}` : 'Blocked (unconfigured margin)'}</strong></div>
+          </div>
+        </Card>
+      )}
+
       {/* C. Multi-Department & Plant Head Approval Gate */}
       <Card className="p-4 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">

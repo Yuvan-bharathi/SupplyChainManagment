@@ -179,7 +179,7 @@ def test_connect_enables_tcp_keepalives() -> None:
     mock_conn.assert_called_once_with(
         "postgresql://example/db",
         autocommit=False,
-        connect_timeout=15,
+        connect_timeout=10,
         keepalives=1,
         keepalives_idle=30,
         keepalives_interval=10,

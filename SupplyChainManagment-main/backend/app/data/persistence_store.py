@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -119,6 +120,34 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def merge_ncr_lines(
+    existing_lines: List[Dict[str, Any]],
+    new_lines: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Deduplicate and append new rejected lines onto existing NCR draft lines."""
+    merged = list(existing_lines or [])
+    seen = {
+        (
+            str(l.get("grn_line_id") or ""),
+            str(l.get("material_id") or ""),
+            str(l.get("lot_id") or ""),
+            float(l.get("rejected_qty") or 0.0),
+        )
+        for l in merged
+    }
+    for nl in new_lines or []:
+        sig = (
+            str(nl.get("grn_line_id") or ""),
+            str(nl.get("material_id") or ""),
+            str(nl.get("lot_id") or ""),
+            float(nl.get("rejected_qty") or 0.0),
+        )
+        if sig not in seen:
+            merged.append(dict(nl))
+            seen.add(sig)
+    return merged
+
+
 class PersistenceStore:
     """
     Durable runtime persistence adapter backed by Python's built-in sqlite3 (WAL mode).
@@ -134,6 +163,7 @@ class PersistenceStore:
             Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
 
         # isolation_level=None disables sqlite3 implicit transactions so BEGIN IMMEDIATE / COMMIT / ROLLBACK are explicit.
+        self._db_lock = threading.RLock()
         self.db = sqlite3.connect(self.db_path, isolation_level=None, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self._configure_database()
@@ -195,6 +225,29 @@ class PersistenceStore:
               after_json TEXT NOT NULL,
               created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS ncr_drafts (
+              ncr_id TEXT PRIMARY KEY,
+              tenant_id TEXT NOT NULL,
+              grn_id TEXT NOT NULL,
+              revision INTEGER NOT NULL DEFAULT 1,
+              plant_id TEXT NOT NULL,
+              po_id TEXT NOT NULL DEFAULT '',
+              supplier_id TEXT NOT NULL DEFAULT '',
+              lot_id TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'DRAFT',
+              approved_by TEXT,
+              assigned_role TEXT NOT NULL DEFAULT 'Quality User',
+              supplier_notified INTEGER NOT NULL DEFAULT 0,
+              lines_json TEXT NOT NULL DEFAULT '[]',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              UNIQUE(tenant_id, grn_id, revision)
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_ncr_drafts_active_draft
+              ON ncr_drafts(tenant_id, grn_id)
+              WHERE status = 'DRAFT';
             """
         )
 
@@ -565,6 +618,134 @@ class PersistenceStore:
             "SELECT * FROM mutation_audit_log ORDER BY seq_id DESC LIMIT ?",
             (limit,),
         ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_ncr_draft(
+        self,
+        tenant_id: str,
+        grn_id: str,
+        plant_id: str,
+        po_id: str = "",
+        supplier_id: str = "",
+        lot_id: str = "",
+        rejected_lines: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Atomically create an NCR draft, append lines to an active DRAFT, or start a new revision if no longer DRAFT."""
+        now = _utc_now_iso()
+        new_lines = list(rejected_lines or [])
+        with self._db_lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute(
+                    "SELECT * FROM ncr_drafts WHERE tenant_id = ? AND grn_id = ? ORDER BY revision DESC LIMIT 1",
+                    (tenant_id, grn_id),
+                ).fetchone()
+                if row is not None and str(row["status"]) == "DRAFT":
+                    existing_lines = json.loads(row["lines_json"] or "[]")
+                    merged_lines = merge_ncr_lines(existing_lines, new_lines)
+                    next_lot = str(row["lot_id"] or lot_id or (merged_lines[0].get("lot_id") if merged_lines else "") or "")
+                    self.db.execute(
+                        "UPDATE ncr_drafts SET lines_json = ?, lot_id = ?, updated_at = ? WHERE ncr_id = ?",
+                        (json.dumps(merged_lines), next_lot, now, row["ncr_id"]),
+                    )
+                    self.db.execute("COMMIT")
+                    out = dict(row)
+                    out["lines_json"] = json.dumps(merged_lines)
+                    out["lot_id"] = next_lot
+                    out["updated_at"] = now
+                    return out
+
+                next_rev = (int(row["revision"]) + 1) if row is not None else 1
+                ncr_id = f"NCR-{grn_id}" if next_rev == 1 else f"NCR-{grn_id}-R{next_rev}"
+                primary_lot = str(lot_id or (new_lines[0].get("lot_id") if new_lines else "") or "")
+                self.db.execute(
+                    """
+                    INSERT INTO ncr_drafts (
+                        ncr_id, tenant_id, grn_id, revision, plant_id, po_id, supplier_id,
+                        lot_id, status, approved_by, assigned_role, supplier_notified,
+                        lines_json, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', NULL, 'Quality User', 0, ?, ?, ?)
+                    """,
+                    (
+                        ncr_id,
+                        tenant_id,
+                        grn_id,
+                        next_rev,
+                        plant_id,
+                        po_id,
+                        supplier_id,
+                        primary_lot,
+                        json.dumps(new_lines),
+                        now,
+                        now,
+                    ),
+                )
+                self.db.execute("COMMIT")
+                return {
+                    "ncr_id": ncr_id,
+                    "tenant_id": tenant_id,
+                    "grn_id": grn_id,
+                    "revision": next_rev,
+                    "plant_id": plant_id,
+                    "po_id": po_id,
+                    "supplier_id": supplier_id,
+                    "lot_id": primary_lot,
+                    "status": "DRAFT",
+                    "approved_by": None,
+                    "assigned_role": "Quality User",
+                    "supplier_notified": 0,
+                    "lines_json": json.dumps(new_lines),
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            except Exception:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def update_ncr_draft_status(
+        self,
+        tenant_id: str,
+        ncr_id: str,
+        status: str,
+        approved_by: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        now = _utc_now_iso()
+        with self._db_lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                self.db.execute(
+                    "UPDATE ncr_drafts SET status = ?, approved_by = ?, updated_at = ? WHERE tenant_id = ? AND ncr_id = ?",
+                    (status, approved_by, now, tenant_id, ncr_id),
+                )
+                row = self.db.execute(
+                    "SELECT * FROM ncr_drafts WHERE tenant_id = ? AND ncr_id = ?",
+                    (tenant_id, ncr_id),
+                ).fetchone()
+                self.db.execute("COMMIT")
+                return dict(row) if row is not None else None
+            except Exception:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+
+    def list_ncr_drafts(
+        self,
+        tenant_id: str,
+        plant_id: Optional[str] = None,
+        grn_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses = ["tenant_id = ?"]
+        params: List[Any] = [tenant_id]
+        if plant_id and plant_id.upper() != "ALL":
+            clauses.append("plant_id = ?")
+            params.append(plant_id)
+        if grn_id:
+            clauses.append("grn_id = ?")
+            params.append(grn_id)
+        sql = f"SELECT * FROM ncr_drafts WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, revision DESC"
+        with self._db_lock:
+            rows = self.db.execute(sql, tuple(params)).fetchall()
         return [dict(r) for r in rows]
 
     def close(self) -> None:

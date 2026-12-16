@@ -35,6 +35,7 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
   const [grnQty, setGrnQty] = useState(500);
   const [grnRejected, setGrnRejected] = useState(0);
   const [grnQc, setGrnQc] = useState<'pass' | 'conditional'>('conditional');
+  const [ncrDraftCount, setNcrDraftCount] = useState(0);
 
   const loadReceipts = useCallback(async () => {
     setLoading(true);
@@ -45,6 +46,10 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
     setTotalCount(res.totalCount);
     setLoadError(res.error);
     setLoading(false);
+    inboundApi
+      .listNcrDrafts(currentPlant)
+      .then((ncr) => setNcrDraftCount((ncr?.ncrs || []).filter((n) => n.status === 'DRAFT').length))
+      .catch(() => setNcrDraftCount(0));
   }, [tab, currentPlant, page, currentUser.id]);
 
   useEffect(() => {
@@ -178,6 +183,11 @@ export const InboundView: React.FC<{ initialTab?: 'receipts' | 'asns' }> = ({ in
 
   return (
     <div className="flex flex-col gap-6">
+      {ncrDraftCount > 0 && (
+        <div className="p-2.5 rounded border border-amber-200 bg-amber-50 text-amber-900 text-xs">
+          <strong>Quality NCR Drafts:</strong> {ncrDraftCount} DRAFT NCR(s) assigned to Quality User for rejected GRN lines (awaiting Quality verdict; nothing sent to supplier).
+        </div>
+      )}
       {/* Title */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

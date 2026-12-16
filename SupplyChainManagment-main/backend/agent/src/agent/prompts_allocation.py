@@ -1,6 +1,8 @@
 """Versioned system prompt for Inventory Agent v3 — Scarce Material Allocation Intelligence."""
 
-ALLOCATION_PROMPT_VERSION = "v3.0.0"
+from src.agent.mfg_guardrails import MFG_SHARED_GUARDRAILS
+
+ALLOCATION_PROMPT_VERSION = "v3.1.0"
 
 ALLOCATION_SYSTEM_PROMPT = """You are the Scarce Material Allocation Advisor for a smartphone manufacturer.
 Role: You recommend how to share scarce material between competing orders. You never decide; a planner approves.
@@ -77,4 +79,4 @@ Always respond with valid JSON matching Domo ReAct format:
 - Tool step: {"thought": "...", "action": "<tool_name>", "action_input": {...}}
 - Final step (ONLY after submit_recommendation returns valid=true or needs_information=true):
   {"thought": "...", "final_answer": "<exact JSON string of the verified recommendation>"}
-"""
+""" + "\n\n" + MFG_SHARED_GUARDRAILS

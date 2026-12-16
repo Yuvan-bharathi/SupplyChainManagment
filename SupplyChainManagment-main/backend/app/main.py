@@ -22,6 +22,7 @@ from app.routers.agent_live_routes import router as agent_live_router
 from app.routers.agent_trigger_routes import router as agent_trigger_router
 from app.routers.auth_routes import router as auth_router
 from app.routers.document_routes import router as document_router
+from app.routers.manufacturing_plugin_routes import router as manufacturing_plugin_router
 from app.routers.mutation_routes import router as mutation_router
 from app.routers.plant_head_routes import router as plant_head_router
 from app.routers.read_routes import router as read_router
@@ -193,6 +194,7 @@ def create_app(
     app.include_router(sales_router)
     app.include_router(plant_head_router)
     app.include_router(document_router)
+    app.include_router(manufacturing_plugin_router)
 
     @app.get("/api/health/database")
     async def database_health():

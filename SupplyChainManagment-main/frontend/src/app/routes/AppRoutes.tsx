@@ -87,6 +87,16 @@ import { DebitNotesView } from '@/domain/returns/DebitNotesView';
 import { AdminView } from '@/domain/admin/AdminView';
 import { WorkspaceProfileView } from '@/domain/workspaces/WorkspaceProfileView';
 
+const ENABLE_V14_ROUTES = (import.meta as any).env?.VITE_ENABLE_V14_ROUTES === 'true';
+
+const RedirectRoute: React.FC<{ to: string; fallback: React.ReactNode }> = ({ to, fallback }) => {
+  const { navigate } = useRouter();
+  React.useEffect(() => {
+    navigate(to);
+  }, [navigate, to]);
+  return <>{fallback}</>;
+};
+
 export const AppRoutes: React.FC = () => {
   const { matchedRoute, pathname, params, isNotFound, isDeferred, navigate } = useRouter();
   const { authLoading, currentUser } = useAuth();
@@ -177,7 +187,7 @@ export const AppRoutes: React.FC = () => {
     case '/app/warehouse':
       return <WarehouseCommandCenterView />;
     case '/app/warehouse/receiving':
-      return <MaterialReceivingGRNView />;
+      return <RedirectRoute to="/app/inbound/receipts" fallback={<InboundView initialTab="receipts" />} />;
     case '/app/warehouse/inventory':
       return <WarehouseInventoryView />;
     case '/app/warehouse/material-issue':
@@ -315,7 +325,26 @@ export const AppRoutes: React.FC = () => {
     case '/app/plant-head/logistics':
       return <PlantHeadLogisticsOverviewView />;
     case '/app/plant-head/dashboard':
-      return <PlantHeadDashboardView />;
+      return ENABLE_V14_ROUTES ? (
+        <PlantHeadDashboardView />
+      ) : (
+        <DeferredRouteView
+          route={{
+            path: '/app/plant-head/dashboard',
+            title: 'Plant Head Dashboard (Proposed v1.4)',
+            area: 'Plant Head',
+            domain: 'Approvals',
+            classification: 'D',
+            deferralCategory: 'ADVANCED_CAPABILITY_DEFERRED',
+            pageActionTier: 'view',
+            pageRequiredPermission: 'platform.dashboard.view',
+            actions: [],
+            permittedRoles: ['Level Approver (DoA)'],
+            status: 'DEFERRED',
+            notes: 'Behind VITE_ENABLE_V14_ROUTES feature flag pending Route Spec v1.4 approval.',
+          }}
+        />
+      );
     case '/app/plant-head/approvals':
       return <ApprovalQueueView />;
     case '/app/plant-head/feasibility-review':
@@ -345,7 +374,26 @@ export const AppRoutes: React.FC = () => {
     case '/app/sales/validation':
       return <OrderValidationView />;
     case '/app/sales/feasibility':
-      return <FeasibilityWorkspaceView />;
+      return ENABLE_V14_ROUTES ? (
+        <FeasibilityWorkspaceView />
+      ) : (
+        <DeferredRouteView
+          route={{
+            path: '/app/sales/feasibility',
+            title: 'Sales Feasibility Workspace (Proposed v1.4)',
+            area: 'Sales',
+            domain: 'Orders',
+            classification: 'D',
+            deferralCategory: 'ADVANCED_CAPABILITY_DEFERRED',
+            pageActionTier: 'view',
+            pageRequiredPermission: 'order.view',
+            actions: [],
+            permittedRoles: ['Order Manager'],
+            status: 'DEFERRED',
+            notes: 'Behind VITE_ENABLE_V14_ROUTES feature flag pending Route Spec v1.4 approval.',
+          }}
+        />
+      );
     case '/app/sales/orders/:orderId':
       return <SalesOrderDetailView />;
     case '/app/sales/communications':

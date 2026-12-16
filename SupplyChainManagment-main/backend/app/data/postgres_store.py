@@ -22,6 +22,8 @@ from app.data.persistence_store import (
     StoredRow,
     TableMetaRecord,
     TransactionBatch,
+    _utc_now_iso,
+    merge_ncr_lines,
 )
 
 
@@ -74,7 +76,7 @@ class PostgresPersistenceStore:
         conn = psycopg.connect(
             self.dsn,
             autocommit=False,
-            connect_timeout=4,
+            connect_timeout=10,
             keepalives=1,
             keepalives_idle=30,
             keepalives_interval=10,
@@ -253,6 +255,29 @@ class PostgresPersistenceStore:
                             requester_user_id TEXT NOT NULL,
                             created_at TEXT NOT NULL
                         );
+
+                        CREATE TABLE IF NOT EXISTS public.scm_ncr_drafts (
+                            ncr_id TEXT PRIMARY KEY,
+                            tenant_id TEXT NOT NULL,
+                            grn_id TEXT NOT NULL,
+                            revision INTEGER NOT NULL DEFAULT 1,
+                            plant_id TEXT NOT NULL,
+                            po_id TEXT NOT NULL DEFAULT '',
+                            supplier_id TEXT NOT NULL DEFAULT '',
+                            lot_id TEXT NOT NULL DEFAULT '',
+                            status TEXT NOT NULL DEFAULT 'DRAFT',
+                            approved_by TEXT,
+                            assigned_role TEXT NOT NULL DEFAULT 'Quality User',
+                            supplier_notified INTEGER NOT NULL DEFAULT 0,
+                            lines_json TEXT NOT NULL DEFAULT '[]',
+                            created_at TEXT NOT NULL,
+                            updated_at TEXT NOT NULL,
+                            UNIQUE(tenant_id, grn_id, revision)
+                        );
+
+                        CREATE UNIQUE INDEX IF NOT EXISTS idx_scm_ncr_drafts_active_draft
+                            ON public.scm_ncr_drafts(tenant_id, grn_id)
+                            WHERE status = 'DRAFT';
                         """
                     )
         except psycopg.errors.InsufficientPrivilege as exc:
@@ -1184,6 +1209,118 @@ class PostgresPersistenceStore:
                     )
                     rows = [dict(r) for r in cur.fetchall()]
                 return rows
+
+    def upsert_ncr_draft(
+        self,
+        tenant_id: str,
+        grn_id: str,
+        plant_id: str,
+        po_id: str = "",
+        supplier_id: str = "",
+        lot_id: str = "",
+        rejected_lines: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        if self._gov_db is not None:
+            raise RuntimeError(
+                "NCR_PERSISTENCE_UNAVAILABLE: PostgreSQL NCR persistence is unavailable (SQLite fallback disabled for NCR drafts)."
+            )
+        now = _utc_now_iso()
+        new_lines = list(rejected_lines or [])
+        with self._db_lock:
+            conn = self._get_conn()
+            with conn.transaction():
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s));", (f"ncr_draft:{tenant_id}:{grn_id}",))
+                    for attempt in range(3):
+                        cur.execute(
+                            "SELECT * FROM public.scm_ncr_drafts WHERE tenant_id = %s AND grn_id = %s ORDER BY revision DESC LIMIT 1 FOR UPDATE",
+                            (tenant_id, grn_id),
+                        )
+                        row = cur.fetchone()
+                        if row is not None and str(row["status"]) == "DRAFT":
+                            merged_lines = merge_ncr_lines(json.loads(row["lines_json"] or "[]"), new_lines)
+                            next_lot = str(row["lot_id"] or lot_id or (merged_lines[0].get("lot_id") if merged_lines else "") or "")
+                            cur.execute(
+                                "UPDATE public.scm_ncr_drafts SET lines_json = %s, lot_id = %s, updated_at = %s WHERE ncr_id = %s",
+                                (json.dumps(merged_lines), next_lot, now, row["ncr_id"]),
+                            )
+                            out = dict(row)
+                            out["lines_json"] = json.dumps(merged_lines)
+                            out["lot_id"] = next_lot
+                            out["updated_at"] = now
+                            return out
+                        next_rev = (int(row["revision"]) + 1) if row is not None else 1
+                        ncr_id = f"NCR-{grn_id}" if next_rev == 1 else f"NCR-{grn_id}-R{next_rev}"
+                        primary_lot = str(lot_id or (new_lines[0].get("lot_id") if new_lines else "") or "")
+                        try:
+                            with conn.transaction():
+                                cur.execute(
+                                    """
+                                    INSERT INTO public.scm_ncr_drafts (
+                                        ncr_id, tenant_id, grn_id, revision, plant_id, po_id, supplier_id,
+                                        lot_id, status, approved_by, assigned_role, supplier_notified,
+                                        lines_json, created_at, updated_at
+                                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'DRAFT', NULL, 'Quality User', 0, %s, %s, %s)
+                                    """,
+                                    (ncr_id, tenant_id, grn_id, next_rev, plant_id, po_id, supplier_id, primary_lot, json.dumps(new_lines), now, now),
+                                )
+                            return {
+                                "ncr_id": ncr_id, "tenant_id": tenant_id, "grn_id": grn_id, "revision": next_rev,
+                                "plant_id": plant_id, "po_id": po_id, "supplier_id": supplier_id, "lot_id": primary_lot,
+                                "status": "DRAFT", "approved_by": None, "assigned_role": "Quality User",
+                                "supplier_notified": 0, "lines_json": json.dumps(new_lines), "created_at": now, "updated_at": now,
+                            }
+                        except psycopg.errors.UniqueViolation:
+                            if attempt == 2:
+                                raise
+
+    def update_ncr_draft_status(
+        self,
+        tenant_id: str,
+        ncr_id: str,
+        status: str,
+        approved_by: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        if self._gov_db is not None:
+            raise RuntimeError(
+                "NCR_PERSISTENCE_UNAVAILABLE: PostgreSQL NCR persistence is unavailable (SQLite fallback disabled for NCR drafts)."
+            )
+        now = _utc_now_iso()
+        with self._db_lock:
+            conn = self._get_conn()
+            with conn.transaction():
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(
+                        "UPDATE public.scm_ncr_drafts SET status = %s, approved_by = %s, updated_at = %s WHERE tenant_id = %s AND ncr_id = %s RETURNING *",
+                        (status, approved_by, now, tenant_id, ncr_id),
+                    )
+                    row = cur.fetchone()
+                    return dict(row) if row is not None else None
+
+    def list_ncr_drafts(
+        self,
+        tenant_id: str,
+        plant_id: Optional[str] = None,
+        grn_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        if self._gov_db is not None:
+            raise RuntimeError(
+                "NCR_PERSISTENCE_UNAVAILABLE: PostgreSQL NCR persistence is unavailable (SQLite fallback disabled for NCR drafts)."
+            )
+        clauses = ["tenant_id = %s"]
+        params: List[Any] = [tenant_id]
+        if plant_id and plant_id.upper() != "ALL":
+            clauses.append("plant_id = %s")
+            params.append(plant_id)
+        if grn_id:
+            clauses.append("grn_id = %s")
+            params.append(grn_id)
+        sql = f"SELECT * FROM public.scm_ncr_drafts WHERE {' AND '.join(clauses)} ORDER BY updated_at DESC, revision DESC"
+        with self._db_lock:
+            with self._read_session() as conn:
+                with conn.cursor(row_factory=dict_row) as cur:
+                    cur.execute(sql, tuple(params))
+                    return [dict(r) for r in cur.fetchall()]
 
     def close(self) -> None:
         if self._gov_db is not None:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -512,6 +513,51 @@ def get_inbound_receipts(deps: ScopedDeps = Depends(get_scoped_deps)):
 def get_asns(deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "asn.view")
     return {"ok": True, "data": deps.service.get_asns(deps.plant_id, deps.ctx)}
+
+
+def _serialize_ncr_draft_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    lines = json.loads(row.get("lines_json") or "[]")
+    return {
+        "ncrId": str(row.get("ncr_id") or ""),
+        "grnId": str(row.get("grn_id") or ""),
+        "revision": int(row.get("revision") or 1),
+        "plantId": str(row.get("plant_id") or ""),
+        "poId": str(row.get("po_id") or ""),
+        "supplierId": str(row.get("supplier_id") or ""),
+        "lotId": str(row.get("lot_id") or ""),
+        "status": str(row.get("status") or "DRAFT"),
+        "approved_by": row.get("approved_by"),
+        "assignedRole": str(row.get("assigned_role") or "Quality User"),
+        "supplierNotified": bool(row.get("supplier_notified")),
+        "lines": lines,
+        "rejectedQty": sum(float(l.get("rejected_qty") or 0) for l in lines),
+        "createdAt": row.get("created_at"),
+        "updatedAt": row.get("updated_at"),
+    }
+
+
+@router.get("/inbound/ncr-drafts")
+def get_inbound_ncr_drafts(deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.view")
+    persistence = getattr(deps.service.store, "persistence", None)
+    if persistence is None or not hasattr(persistence, "list_ncr_drafts"):
+        return {"ok": True, "data": {"ncrs": []}}
+    rows = persistence.list_ncr_drafts(deps.ctx.tenant_id, plant_id=deps.plant_id)
+    return {"ok": True, "data": {"ncrs": [_serialize_ncr_draft_row(r) for r in rows]}}
+
+
+@router.get("/inbound/receipts/{receipt_id}/ncr-draft")
+def get_receipt_ncr_draft(receipt_id: str, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.view")
+    persistence = getattr(deps.service.store, "persistence", None)
+    rows = (
+        persistence.list_ncr_drafts(deps.ctx.tenant_id, grn_id=receipt_id)
+        if persistence is not None and hasattr(persistence, "list_ncr_drafts")
+        else []
+    )
+    if not rows:
+        raise HttpError(404, "NCR_DRAFT_NOT_FOUND", f"No NCR draft found for receipt {receipt_id}.")
+    return {"ok": True, "data": _serialize_ncr_draft_row(rows[0])}
 
 
 # Logistics

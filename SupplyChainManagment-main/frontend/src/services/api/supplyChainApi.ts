@@ -407,6 +407,11 @@ export const inboundApi = {
 
   listAsns: (plantId?: string) => apiClient.get<Array<Record<string, string>>>('/inbound/asns', { plant_id: plantId }),
 
+  listNcrDrafts: (plantId?: string) => apiClient.get<{ ncrs: any[] }>('/inbound/ncr-drafts', { plant_id: plantId }),
+
+  getReceiptNcrDraft: (receiptId: string) =>
+    apiClient.get<any>(`/inbound/receipts/${encodeURIComponent(receiptId)}/ncr-draft`),
+
   recordReceipt: (
     payload: {
       poId: string;
@@ -770,4 +775,13 @@ export const documentsApi = {
     const blobUrl = URL.createObjectURL(blob);
     return { blobUrl, fileName: `${documentId}.pdf` };
   },
+};
+
+export const manufacturingPluginApi = {
+  getSkills: () => apiClient.get<any>('/manufacturing/skills'),
+  runMorningPulse: (plantId?: string) => apiClient.post<any>('/manufacturing/morning-pulse', { plantId }),
+  runNcrCapa: (plantId?: string) => apiClient.post<any>('/manufacturing/ncr-capa', { plantId }),
+  runBreakdownDiagnosis: (plantId?: string) => apiClient.post<any>('/manufacturing/breakdown-diagnosis', { plantId }),
+  runQuoteBuildup: (payload?: { orderId?: string; quantity?: number }) =>
+    apiClient.post<any>('/manufacturing/quote-buildup', payload || {}),
 };

@@ -229,6 +229,7 @@ export const MaterialReceivingGRNView: React.FC = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [releasingId, setReleasingId] = useState<string | null>(null);
+  const [ncrSummary, setNcrSummary] = useState<{ failedQcCount: number; openCapaCount: number; ncrs: any[] } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -267,6 +268,13 @@ export const MaterialReceivingGRNView: React.FC = () => {
       })).filter((p: any) => p.poId);
       setPoOptions(pos);
       setPoId((prev) => prev || pos[0]?.poId || '');
+      inboundApi
+        .listNcrDrafts(currentPlant)
+        .then((res) => {
+          const drafts = (res?.ncrs || []).filter((n) => n.status === 'DRAFT');
+          setNcrSummary({ failedQcCount: 0, openCapaCount: 0, ncrs: drafts });
+        })
+        .catch(() => setNcrSummary(null));
     } catch (err) {
       setReceipts([]);
       setLoadError(classifyApiError(err, 'Unable to load inbound GRN receipts.'));
@@ -347,6 +355,14 @@ export const MaterialReceivingGRNView: React.FC = () => {
       {loadError && <ApiErrorState error={loadError} onRetry={loadData} />}
       {actionError && <div className="p-3 rounded-lg border border-rose-200 bg-rose-50 text-rose-800">{actionError}</div>}
       {feedback && <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800">{feedback}</div>}
+
+      {ncrSummary && ncrSummary.ncrs.length > 0 && (
+        <div className="p-3 rounded-lg border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-2 text-amber-900">
+          <div>
+            <strong>Quality NCR Drafts:</strong> {ncrSummary.ncrs.length} DRAFT NCR(s) assigned to Quality User for rejected GRN lines (awaiting Quality verdict; nothing sent to supplier).
+          </div>
+        </div>
+      )}
 
       {showCreateForm && (
         <Card className="p-4 bg-white space-y-3">

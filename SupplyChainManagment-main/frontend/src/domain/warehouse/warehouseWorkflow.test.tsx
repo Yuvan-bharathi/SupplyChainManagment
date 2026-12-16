@@ -66,6 +66,12 @@ describe('Warehouse Workflow 2 Integration (GRN -> QMS Release -> Inventory & Tr
     await inboundApi.listReceipts({ plantId: 'P01', page: 1, limit: 20 });
     expect(getSpy).toHaveBeenCalledWith('/inbound/receipts', { plant_id: 'P01', page: 1, limit: 20 });
 
+    await inboundApi.listNcrDrafts('P01');
+    expect(getSpy).toHaveBeenCalledWith('/inbound/ncr-drafts', { plant_id: 'P01' });
+
+    await inboundApi.getReceiptNcrDraft('GRN-000001');
+    expect(getSpy).toHaveBeenCalledWith('/inbound/receipts/GRN-000001/ncr-draft');
+
     await inboundApi.recordReceipt(
       {
         poId: 'PO-000001',

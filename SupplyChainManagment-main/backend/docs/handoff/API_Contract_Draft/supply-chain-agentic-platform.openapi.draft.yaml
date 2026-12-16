@@ -1913,6 +1913,64 @@ paths:
         required: true
         schema:
           type: string
+  /inbound/ncr-drafts:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: '[PROPOSED] List Quality NCR drafts created from rejected receipts'
+      operationId: get_inbound_ncr_drafts
+      description: 'PROPOSED addition (non-flagged). Required permission: `grn.view` (held by Warehouse / Receiving User and Quality User). Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: grn.view
+      x-status: PROPOSED
+      parameters:
+      - name: plant_id
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Successful response containing persisted NCR drafts for the scoped tenant/plant.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /inbound/receipts/{receipt_id}/ncr-draft:
+    get:
+      tags:
+      - Logistics & inbound
+      summary: '[PROPOSED] Read Quality NCR draft linked to a specific receipt'
+      operationId: get_receipt_ncr_draft
+      description: 'PROPOSED addition (non-flagged). Required permission: `grn.view` (held by Warehouse / Receiving User and Quality User). Backend authorization and ABAC scope checks are authoritative.'
+      x-required-permission: grn.view
+      x-status: PROPOSED
+      parameters:
+      - name: receipt_id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Successful response containing the persisted NCR draft for the receipt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenericResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /inbound/receipts/{receipt_id}/discrepancies:
     post:
       tags:

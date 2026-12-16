@@ -16,6 +16,7 @@ import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
+import { manufacturingPluginApi } from '@/services/api/supplyChainApi';
 import { fetchPlantHeadDashboard } from './plantHeadService';
 
 export const PlantHeadDashboardView: React.FC = () => {
@@ -33,12 +34,25 @@ export const PlantHeadDashboardView: React.FC = () => {
     onHoldOrders: number;
     materialShortages: number;
   } | null>(null);
+  const [pulseKpis, setPulseKpis] = useState<{
+    oeePct: number | null;
+    availabilityPct: number | null;
+    performancePct: number | null;
+    qualityPct: number | null;
+    delayedOrHoldWorkOrders: number;
+  } | null>(null);
 
   const loadDashboard = async (selectedPlant: 'ALL' | 'P01' | 'P02') => {
     setRefreshing(true);
     try {
-      const res = await fetchPlantHeadDashboard(selectedPlant);
+      const mfgPluginEnabled = import.meta.env.VITE_ENABLE_MFG_PLUGIN_ENDPOINTS === 'true';
+      const [res, pulseRes] = await Promise.all([
+        fetchPlantHeadDashboard(selectedPlant),
+        mfgPluginEnabled ? manufacturingPluginApi.runMorningPulse(selectedPlant).catch(() => null) : Promise.resolve(null),
+      ]);
       setLiveKpis(res.kpis);
+      if (pulseRes?.kpis) setPulseKpis(pulseRes.kpis);
+      else setPulseKpis(null);
       setLastUpdated(new Date().toTimeString().slice(0, 8));
     } catch {
       // Keep fallback computed KPIs if backend is unavailable
@@ -142,6 +156,28 @@ export const PlantHeadDashboardView: React.FC = () => {
           <span className="text-[11px] text-[var(--text-muted)]">Updated {lastUpdated}</span>
         </div>
       </div>
+
+      {/* Morning Plant Pulse (Claude for Manufacturing Plugin) */}
+      {pulseKpis && (
+        <Card className="p-3.5 border border-purple-200 bg-purple-50/50 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-1.5 font-bold text-purple-900">
+              <Factory className="w-4 h-4 text-purple-600" />
+              Morning Plant Pulse (OEE)
+            </div>
+            <span>OEE: <strong>{pulseKpis.oeePct !== null ? `${pulseKpis.oeePct}%` : 'Absent'}</strong></span>
+            <span>Availability: <strong>{pulseKpis.availabilityPct !== null ? `${pulseKpis.availabilityPct}%` : 'Absent'}</strong></span>
+            <span>Performance: <strong>{pulseKpis.performancePct !== null ? `${pulseKpis.performancePct}%` : 'Absent'}</strong></span>
+            <span>Quality Yield: <strong>{pulseKpis.qualityPct !== null ? `${pulseKpis.qualityPct}%` : 'Absent'}</strong></span>
+            <Badge variant={pulseKpis.delayedOrHoldWorkOrders > 0 ? 'orange' : 'green'}>
+              Held/Delayed WOs: {pulseKpis.delayedOrHoldWorkOrders}
+            </Badge>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => navigate('/app/manufacturing')}>
+            Open Manufacturing Plugin
+          </Button>
+        </Card>
+      )}
 
       {/* 8 KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">

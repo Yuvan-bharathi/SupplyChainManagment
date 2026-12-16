@@ -28,7 +28,9 @@ def test_ingests_all_94_csv_tables_without_modifying_source(tmp_path: Path) -> N
 
     try:
         store.load_all()
-        assert len(store.table_meta) == 94
+        # 94 baseline CSV tables + 4 Returns/Debit Note runtime tables
+        # (return_authorizations, return_items, debit_notes, debit_note_adjustments)
+        assert len(store.table_meta) == 98
         total_rows = sum(m.row_count for m in store.table_meta.values())
         assert total_rows > 180_000
         assert "SO-000001" in store.orders_by_id
@@ -94,7 +96,7 @@ def test_opens_existing_scm_runtime_sqlite_non_destructively(tmp_path: Path) -> 
     try:
         assert store.persistence.is_seeded() is True
         store.load_all()
-        assert len(store.table_meta) == 94
+        assert len(store.table_meta) == 98
         assert len(store.get_table("customer_orders")) == expected_orders_count
         assert len(store.persistence.get_audit_entries(limit=10_000)) == expected_audit_count
         assert store.get_user_plants("USR-001", "T001") == ["P01"]
