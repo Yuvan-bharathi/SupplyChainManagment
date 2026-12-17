@@ -71,10 +71,9 @@ def _normalize_date(raw: str) -> str:
     m = re.match(r"^(\d{2})/(\d{2})/(\d{4})$", raw)
     if m:
         return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
-    m2 = re.match(r"^(\d{1,2})-([A-Za-z]{3})-(\d{4})$", raw)
-    if m2:
+    for fmt in ("%d-%b-%Y", "%B %d, %Y", "%b %d, %Y"):
         try:
-            return datetime.strptime(raw, "%d-%b-%Y").strftime("%Y-%m-%d")
+            return datetime.strptime(raw, fmt).strftime("%Y-%m-%d")
         except ValueError:
             pass
     return raw
@@ -84,25 +83,34 @@ def _extract_po_fields(subject: str, body: str, pdf_text: str) -> dict:
     combined = f"{subject}\n{pdf_text}\n{body}"
 
     po_match = re.search(
-        r"(?:PO\s*Number|Purchase\s*Order(?:\s*#)?)\s*[:#-]?\s*([A-Z0-9][A-Z0-9/\-_]{3,})",
+        r"(?:PO[ \t]*Number|Purchase[ \t]*Order(?:[ \t]*#)?)[ \t]*[:#-]?[ \t]*([A-Z0-9/\-_]*\d[A-Z0-9/\-_]{2,})",
         combined,
         re.I,
     )
     cust_match = re.search(r"(?:Company|Customer(?:\s*/\s*Company)?)\s*:\s*([^\r\n]+)", combined, re.I)
     customer = cust_match.group(1).strip() if cust_match else ""
     if not customer and pdf_text.strip():
-        first_line = pdf_text.strip().splitlines()[0].strip()
-        if first_line and "purchase order" not in first_line.lower():
-            customer = first_line.title() if first_line.isupper() else first_line
+        for ln in pdf_text.strip().splitlines():
+            clean_ln = ln.strip()
+            if clean_ln and "purchase order" not in clean_ln.lower() and not clean_ln.startswith("Page "):
+                customer = clean_ln.title() if clean_ln.isupper() else clean_ln
+                break
 
     date_match = re.search(
-        r"(?:Required\s*By|Required\s*Delivery|Expected\s*Delivery\s*Date|Delivery\s*Date)\s*[:#-]?\s*(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4}|\d{1,2}-[A-Za-z]{3}-\d{4})",
+        r"(?:Required\s*By|Required\s*Delivery|Expected\s*Delivery\s*Date|Delivery\s*Date)\s*[:#-]?\s*(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4}|\d{1,2}-[A-Za-z]{3}-\d{4}|[A-Za-z]{3,9}\s+\d{1,2},\s+\d{4})",
         combined,
         re.I,
     )
     requested_date = _normalize_date(date_match.group(1)) if date_match else "2026-12-30"
 
-    # 1. Try PDF table rows with UOM: "... (Nos|Sets|PCS|KG|EA|Units) <Qty> <UnitPrice> <Amount>"
+    # 1. "<SNo> <SKU> <Desc> <Qty> <UOM> <$UnitPrice> <$LineTotal>" (e.g. Harborview PO)
+    sku_qty_uom_rows = re.findall(
+        r"^\s*\d+\s+([A-Z0-9][A-Z0-9\-]{2,})\s+(.+?)\s+([0-9,]+)\s+(EA|CASE|PACK|PCS|NOS|SETS?|KG|UNITS?|BOX(?:ES)?)\s+([$₹€£]?\s*[0-9,]+\.\d{2})\s+([$₹€£]?\s*[0-9,]+\.\d{2})",
+        pdf_text,
+        re.I | re.M,
+    )
+
+    # 2. "... (Nos|Sets|PCS|KG|EA|Units) <Qty> <UnitPrice> <Amount>" (e.g. Sri Amman PO)
     table_rows = re.findall(
         r"\b(Nos|Sets|PCS|KG|EA|Units?|Box(?:es)?)\s+([0-9,]+)\s+([0-9,]+\.\d{2})\s+([0-9,]+\.\d{2})",
         pdf_text,
@@ -110,14 +118,23 @@ def _extract_po_fields(subject: str, body: str, pdf_text: str) -> dict:
     )
     skus = re.findall(r"^\s*\d+\s+([A-Z0-9\-]{4,})\s+([^\r\n]+)", pdf_text, re.M)
 
-    # 2. Try PDF table rows without UOM: "<SNo> <Description> <PartNo> <Qty> <UnitPrice> <Amount>"
+    # 3. "<SNo> <Description> <PartNo> <Qty> <UnitPrice> <Amount>" (without UOM)
     no_uom_rows = re.findall(
         r"^\s*\d+\s+(.+?)\s+([A-Z0-9][A-Z0-9\-]{3,})\s+([0-9,]+)\s+([0-9,]+\.\d{2})\s+([0-9,]+\.\d{2})",
         pdf_text,
         re.M,
     )
 
-    if table_rows:
+    currency = "USD" if "$" in pdf_text else "INR"
+
+    if sku_qty_uom_rows:
+        total_qty = sum(int(r[2].replace(",", "")) for r in sku_qty_uom_rows)
+        uom = sku_qty_uom_rows[0][3].upper()
+        first_price = float(re.sub(r"[^0-9.]", "", sku_qty_uom_rows[0][4]))
+        material_code = sku_qty_uom_rows[0][0].strip()
+        first_desc = sku_qty_uom_rows[0][1].strip()
+        material = f"{first_desc} (+{len(sku_qty_uom_rows) - 1} more)" if len(sku_qty_uom_rows) > 1 else first_desc
+    elif table_rows:
         total_qty = sum(int(r[1].replace(",", "")) for r in table_rows)
         uom = table_rows[0][0].upper()
         first_price = float(table_rows[0][2].replace(",", ""))
@@ -154,6 +171,7 @@ def _extract_po_fields(subject: str, body: str, pdf_text: str) -> dict:
         "quantity": total_qty,
         "uom": uom,
         "unitPrice": first_price,
+        "currency": currency,
         "materialCode": material_code,
         "material": material,
         "requestedDate": requested_date,
