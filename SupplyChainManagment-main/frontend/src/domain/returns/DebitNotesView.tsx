@@ -1,5 +1,6 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card } from '@/components/primitives/Card';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { DataTable, type Column } from '@/components/data-grid/DataTable';
@@ -614,6 +615,13 @@ export const DebitNotesView: React.FC = () => {
           />
         )}
       </Card>
+
+      <DocumentCenterPanel
+        docType="debit_note"
+        entityId={selectedDn?.grnId || selectedDn?.debitNoteId || '*'}
+        title="Debit Note PDFs (Document Agent)"
+        allowGenerate={Boolean(selectedDn)}
+      />
     </div>
   );
 };

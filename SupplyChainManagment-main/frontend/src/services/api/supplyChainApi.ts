@@ -348,6 +348,32 @@ export const warehouseApi = {
     idempotencyKey?: string,
   ) =>
     apiClient.post<any>('/warehouse/cycle-counts', payload, idempotencyKey || makeIdempotencyKey()),
+
+  receiveFinishedGoods: (
+    payload: {
+      materialId: string;
+      quantity: number;
+      qcResult?: 'pass' | 'conditional' | 'fail';
+      workOrderId?: string;
+      lotId?: string;
+      plantId?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>('/warehouse/finished-goods/receive', payload, idempotencyKey || makeIdempotencyKey()),
+
+  recordScrap: (
+    payload: {
+      materialId: string;
+      quantity: number;
+      sourceBucket?: 'on_hand' | 'qc_hold';
+      reason: string;
+      workOrderId?: string;
+      plantId?: string;
+    },
+    idempotencyKey?: string,
+  ) =>
+    apiClient.post<any>('/warehouse/scrap', payload, idempotencyKey || makeIdempotencyKey()),
 };
 
 export const approvalsApi = {
@@ -676,4 +702,72 @@ export const agentTriggersApi = {
 
   proposeRebalance: (payload?: { plantId?: string; materialId?: string }, idempotencyKey?: string) =>
     apiClient.post<any>('/agent/proposals/rebalance', payload || {}, idempotencyKey || makeIdempotencyKey()),
+};
+
+export interface DocumentRecordDto {
+  documentId: string;
+  tenantId: string;
+  docType: string;
+  title: string;
+  documentNumber: string;
+  entityId: string;
+  orderId?: string | null;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string;
+  status: 'draft' | 'approved' | 'rejected' | 'issued' | 'superseded';
+  createdBy: string;
+  createdAt: string;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  issuedBy?: string | null;
+  issuedAt?: string | null;
+  reviewNote?: string | null;
+}
+
+export const documentsApi = {
+  list: (params?: { docType?: string; status?: string; entityId?: string; orderId?: string }) =>
+    apiClient.get<DocumentRecordDto[]>('/documents', {
+      doc_type: params?.docType,
+      status: params?.status,
+      entity_id: params?.entityId,
+      order_id: params?.orderId,
+    }),
+
+  generate: (
+    payload: { docType: string; entityId: string; orderId?: string; extraFacts?: Record<string, unknown> },
+    idempotencyKey?: string,
+  ) => apiClient.post<DocumentRecordDto>('/documents/generate', payload, idempotencyKey || makeIdempotencyKey()),
+
+  approve: (documentId: string, note?: string) =>
+    apiClient.post<DocumentRecordDto>(`/documents/${encodeURIComponent(documentId)}/approve`, { note: note || null }),
+
+  reject: (documentId: string, reason: string) =>
+    apiClient.post<DocumentRecordDto>(`/documents/${encodeURIComponent(documentId)}/reject`, { reason }),
+
+  issue: (documentId: string, note?: string) =>
+    apiClient.post<DocumentRecordDto>(`/documents/${encodeURIComponent(documentId)}/issue`, { note: note || null }),
+
+  fetchFileBlob: async (documentId: string, download = false): Promise<{ blobUrl: string; fileName: string }> => {
+    const ctx = apiClient.getContext();
+    const baseUrl = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1';
+    const headers: Record<string, string> = {
+      'X-Tenant-Id': ctx.tenantId,
+      'X-Plant-Id': ctx.plantId,
+    };
+    if ((import.meta as any).env?.DEV && ctx.devUserId && ctx.devRole) {
+      headers['X-Dev-User-Id'] = ctx.devUserId;
+      headers['X-Dev-Role'] = ctx.devRole;
+    }
+    const res = await fetch(`${baseUrl}/documents/${encodeURIComponent(documentId)}/file?download=${download}`, {
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      throw new Error(`Unable to load document PDF (${res.status}).`);
+    }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    return { blobUrl, fileName: `${documentId}.pdf` };
+  },
 };

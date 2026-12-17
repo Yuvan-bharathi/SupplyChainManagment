@@ -6915,6 +6915,13 @@ class PlatformService:
                     response=resp,
                 ),
             )
+        if str(resp.get("status") or "").lower() == "approved":
+            try:
+                from app.services.document_agent_service import generate_document as gen_doc
+                doc = gen_doc(self.store, "purchase_order", po_id, tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (PO Auto-Draft)")
+                resp["documentId"] = doc.get("documentId")
+            except Exception:
+                pass
         return resp
 
     def record_receipt(
@@ -7238,7 +7245,17 @@ class PlatformService:
                     )
                 return result
 
-            return self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+            res = self.store.run_transaction(self._actor(ctx), "RECORD_RECEIPT", _tx_fn)
+            try:
+                from app.services.document_agent_service import generate_document as gen_doc
+                grn_doc = gen_doc(self.store, "goods_receipt_note", str(res.get("grnId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (GRN Auto-Draft)")
+                res["documentId"] = grn_doc.get("documentId")
+                if float(res.get("failedQty") or 0) > 0:
+                    dn_doc = gen_doc(self.store, "debit_note", str(res.get("grnId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (Rejection Debit Note)")
+                    res["debitNoteDocumentId"] = dn_doc.get("documentId")
+            except Exception:
+                pass
+            return res
 
     @staticmethod
     def _parse_positive_num(raw_val: Any, label: str = "value") -> float:
@@ -7549,7 +7566,14 @@ class PlatformService:
                     )
                 return result
 
-            return self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+            res = self.store.run_transaction(self._actor(ctx), operation, _tx_fn)
+            try:
+                from app.services.document_agent_service import generate_document as gen_doc
+                pkl_doc = gen_doc(self.store, "packing_list", str(res.get("shipmentId") or ""), tenant_id=ctx.tenant_id, actor=f"{ctx.user_id} (Shipment Auto-Draft)", order_id=order_id)
+                res["documentId"] = pkl_doc.get("documentId")
+            except Exception:
+                pass
+            return res
 
     def approve_shipment_booking(self, shipment_id: str, ctx: RequestContext) -> Dict[str, Any]:
         shp = self.store.shipments_by_id.get(shipment_id)
@@ -11575,6 +11599,285 @@ class PlatformService:
                 }
             )
         return contracts
+
+    def receive_finished_goods_from_production(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or payload.get("productId") or "").strip()
+        qty_raw = payload.get("quantity")
+        if (
+            not material_id
+            or not isinstance(qty_raw, (int, float))
+            or isinstance(qty_raw, bool)
+            or float(qty_raw) <= 0
+        ):
+            raise HttpError(400, "INVALID_FG_RECEIPT", "materialId (or productId) and positive quantity are required.")
+        qty = float(qty_raw)
+        qc_result = str(payload.get("qcResult") or "pass").strip().lower()
+        if qc_result not in ("pass", "conditional", "fail"):
+            raise HttpError(400, "INVALID_QC_RESULT", "qcResult must be one of: pass, conditional, fail.")
+        work_order_id = str(payload.get("workOrderId") or "").strip()
+        lot_id = str(payload.get("lotId") or "").strip()
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+
+        operation = "POST:/warehouse/finished-goods/receive"
+        request_hash = json.dumps(
+            {
+                "materialId": material_id,
+                "quantity": qty,
+                "qcResult": qc_result,
+                "workOrderId": work_order_id,
+                "lotId": lot_id,
+                "plantId": plant_id,
+            },
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["inventory_stock", "inventory_movements", "production_work_orders"],
+        ):
+            replayed = self._lookup_idempotent_replay(
+                ctx, operation, f"{plant_id}:{material_id}:{work_order_id}", idempotency_key, request_hash
+            )
+            if replayed is not None:
+                return replayed
+
+            wo_row: Optional[CsvRow] = None
+            if work_order_id:
+                for row in self.store.get_table("production_work_orders"):
+                    if str(row.get("work_order_id") or row.get("id") or "") == work_order_id and (
+                        str(row.get("tenant_id") or ctx.tenant_id) == ctx.tenant_id
+                    ):
+                        wo_row = row
+                        break
+                if wo_row is None:
+                    raise HttpError(404, "WORK_ORDER_NOT_FOUND", f"Work order {work_order_id} not found.")
+                wo_plant = str(wo_row.get("plant_id") or plant_id)
+                if wo_plant != plant_id:
+                    assert_plant_access(ctx, wo_plant, f"Work order {work_order_id}")
+
+            now = self._now_str()
+            existing_stock = self._find_stock_row(ctx.tenant_id, plant_id, material_id, lot_id)
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                if existing_stock is None:
+                    stock_id = f"STK-{self._next_seq_number('inventory_stock', 'stock_id', 'STK-'):06d}"
+                    location_id = str(payload.get("locationId") or f"LOC-{plant_id}-FG")
+                    base_stock: CsvRow = {
+                        "stock_id": stock_id,
+                        "location_id": location_id,
+                        "material_id": material_id,
+                        "lot_id": lot_id,
+                        "on_hand": "0",
+                        "allocated": "0",
+                        "reserved": "0",
+                        "damaged_rejected": "0",
+                        "blocked": "0",
+                        "qc_hold": "0",
+                        "in_transit": "0",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    prev_stock = None
+                else:
+                    stock_id = str(existing_stock.get("stock_id") or "")
+                    location_id = str(existing_stock.get("location_id") or "")
+                    base_stock = existing_stock
+                    prev_stock = existing_stock
+
+                add_on_hand = qty if qc_result == "pass" else 0.0
+                add_qc_hold = qty if qc_result == "conditional" else 0.0
+                add_rejected = qty if qc_result == "fail" else 0.0
+                updated_stock: CsvRow = {
+                    **base_stock,
+                    "on_hand": self._fmt_qty(_num(base_stock.get("on_hand")) + add_on_hand),
+                    "qc_hold": self._fmt_qty(_num(base_stock.get("qc_hold")) + add_qc_hold),
+                    "damaged_rejected": self._fmt_qty(_num(base_stock.get("damaged_rejected")) + add_rejected),
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_stock", updated_stock, prev_stock)
+
+                mov_type = (
+                    "FG_RECEIPT_FROM_PRODUCTION"
+                    if qc_result == "pass"
+                    else ("FG_RECEIPT_QUARANTINE" if qc_result == "conditional" else "FG_RECEIPT_REJECTED")
+                )
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                tx.upsert(
+                    "inventory_movements",
+                    {
+                        "movement_id": mov_id,
+                        "material_id": material_id,
+                        "location_id": location_id,
+                        "lot_id": lot_id,
+                        "movement_type": mov_type,
+                        "quantity": self._fmt_qty(qty),
+                        "reference": work_order_id or f"FG-{qc_result.upper()}",
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+
+                wo_status: Optional[str] = None
+                if wo_row is not None:
+                    wo_status = "completed" if qc_result == "pass" else ("qc_hold" if qc_result == "conditional" else "rejected")
+                    tx.upsert(
+                        "production_work_orders",
+                        {**wo_row, "status": wo_status, "updated_at": now},
+                        wo_row,
+                    )
+
+                resp = {
+                    "movementId": mov_id,
+                    "stockId": stock_id,
+                    "materialId": material_id,
+                    "plantId": plant_id,
+                    "quantity": self._qty_out(qty),
+                    "qcResult": qc_result,
+                    "movementType": mov_type,
+                    "workOrderId": work_order_id or None,
+                    "workOrderStatus": wo_status,
+                    "stock": {
+                        "onHand": self._qty_out(_num(updated_stock.get("on_hand"))),
+                        "qcHold": self._qty_out(_num(updated_stock.get("qc_hold"))),
+                        "damagedRejected": self._qty_out(_num(updated_stock.get("damaged_rejected"))),
+                    },
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{plant_id}:{material_id}:{work_order_id}",
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "FG_RECEIPT_FROM_PRODUCTION", _tx_fn)
+
+    def record_scrap(
+        self,
+        payload: Dict[str, Any],
+        ctx: RequestContext,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        material_id = str(payload.get("materialId") or "").strip()
+        qty_raw = payload.get("quantity")
+        if (
+            not material_id
+            or not isinstance(qty_raw, (int, float))
+            or isinstance(qty_raw, bool)
+            or float(qty_raw) <= 0
+        ):
+            raise HttpError(400, "INVALID_SCRAP_REQUEST", "materialId and positive quantity are required.")
+        qty = float(qty_raw)
+        source_bucket = str(payload.get("sourceBucket") or "on_hand").strip().lower()
+        if source_bucket not in ("on_hand", "qc_hold"):
+            raise HttpError(400, "INVALID_SOURCE_BUCKET", "sourceBucket must be on_hand or qc_hold.")
+        reason = str(payload.get("reason") or "").strip()
+        if not reason:
+            raise HttpError(400, "SCRAP_REASON_REQUIRED", "Scrap reason is required.")
+        work_order_id = str(payload.get("workOrderId") or "").strip()
+        plant_id = str(payload.get("plantId") or ctx.plant_id or (ctx.allowed_plants[0] if ctx.allowed_plants else "P01")).strip()
+        assert_plant_access(ctx, plant_id, f"Plant {plant_id}")
+
+        operation = "POST:/warehouse/scrap"
+        request_hash = json.dumps(
+            {
+                "materialId": material_id,
+                "quantity": qty,
+                "sourceBucket": source_bucket,
+                "reason": reason,
+                "workOrderId": work_order_id,
+                "plantId": plant_id,
+            },
+            sort_keys=True,
+        )
+        with self._distributed_lock(
+            [f"stock-tenant:{ctx.tenant_id}"],
+            refresh_tables=["inventory_stock", "inventory_movements"],
+        ):
+            replayed = self._lookup_idempotent_replay(
+                ctx, operation, f"{plant_id}:{material_id}", idempotency_key, request_hash
+            )
+            if replayed is not None:
+                return replayed
+
+            stock_row = self._find_stock_row(ctx.tenant_id, plant_id, material_id, "")
+            if stock_row is None:
+                raise HttpError(404, "STOCK_NOT_FOUND", f"No stock record for {material_id} at plant {plant_id}.")
+            available_in_bucket = _num(stock_row.get(source_bucket))
+            if available_in_bucket < qty:
+                raise HttpError(
+                    409,
+                    "INSUFFICIENT_STOCK",
+                    f"Insufficient {source_bucket} stock for {material_id}: available {available_in_bucket}, requested {qty}.",
+                )
+            now = self._now_str()
+
+            def _tx_fn(tx: StoreTransaction) -> Dict[str, Any]:
+                new_source_qty = max(0.0, available_in_bucket - qty)
+                new_damaged_qty = _num(stock_row.get("damaged_rejected")) + qty
+                updated_stock: CsvRow = {
+                    **stock_row,
+                    source_bucket: self._fmt_qty(new_source_qty),
+                    "damaged_rejected": self._fmt_qty(new_damaged_qty),
+                    "updated_at": now,
+                }
+                tx.upsert("inventory_stock", updated_stock, stock_row)
+
+                mov_id = f"MOV-{self._next_seq_number('inventory_movements', 'movement_id', 'MOV-'):07d}"
+                ref_text = f"{work_order_id}: {reason}" if work_order_id else reason
+                tx.upsert(
+                    "inventory_movements",
+                    {
+                        "movement_id": mov_id,
+                        "material_id": material_id,
+                        "location_id": updated_stock.get("location_id", ""),
+                        "lot_id": updated_stock.get("lot_id", ""),
+                        "movement_type": "SCRAP_WRITE_OFF",
+                        "quantity": self._fmt_qty(qty),
+                        "reference": ref_text,
+                        "tenant_id": ctx.tenant_id,
+                        "plant_id": plant_id,
+                        "created_at": now,
+                        "updated_at": now,
+                    },
+                    None,
+                )
+                resp = {
+                    "movementId": mov_id,
+                    "materialId": material_id,
+                    "plantId": plant_id,
+                    "quantity": self._qty_out(qty),
+                    "sourceBucket": source_bucket,
+                    "remainingSourceQty": self._qty_out(new_source_qty),
+                    "damagedRejected": self._qty_out(new_damaged_qty),
+                    "reason": reason,
+                    "workOrderId": work_order_id or None,
+                }
+                if idempotency_key:
+                    tx.save_idempotency(
+                        raw_key=idempotency_key,
+                        operation=operation,
+                        target_id=f"{plant_id}:{material_id}",
+                        request_hash=request_hash,
+                        status_code=201,
+                        response=resp,
+                    )
+                return resp
+
+            return self.store.run_transaction(self._actor(ctx), "SCRAP_WRITE_OFF", _tx_fn)
 
 
 

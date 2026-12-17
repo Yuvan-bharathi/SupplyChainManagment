@@ -1,6 +1,7 @@
 import React from 'react';
 import { CheckCircle2, ClipboardList } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
@@ -97,6 +98,17 @@ export const SalesOrderDetailView: React.FC = () => {
               </Button>
             </div>
           </Card>
+
+          <DocumentCenterPanel
+            docType="order_confirmation"
+            entityId={order.id}
+            orderId={order.id}
+            title="Order Confirmation & Invoices (Document Agent)"
+            extraDocTypes={[
+              { docType: 'proforma_invoice', label: 'Generate Proforma Invoice' },
+              { docType: 'tax_invoice', label: 'Generate Tax Invoice' },
+            ]}
+          />
         </div>
 
         {/* Right Column (4 cols) */}

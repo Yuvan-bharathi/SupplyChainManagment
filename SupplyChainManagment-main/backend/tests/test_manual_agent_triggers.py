@@ -230,3 +230,92 @@ def test_warehouse_material_issue_cycle_count_bom_and_contracts(tmp_path: Path, 
         ctr_res = client.get("/api/v1/procurement/contracts?plant_id=P01", headers=buyer_headers)
         assert ctr_res.status_code == 200, ctr_res.text
         assert len(ctr_res.json()["data"]) > 0
+
+        # 5. Receive Finished Goods from Production (pass + conditional + fail + idempotent replay + WO status)
+        wo_list = wo_res.json()["data"]
+        wo_id = wo_list[0]["workOrderId"] if wo_list else ""
+        fg_headers = _headers(user_id="USR-006", role="Warehouse / Receiving User", idem_key="wh-fg-pass-1")
+        fg_pass = client.post(
+            "/api/v1/warehouse/finished-goods/receive",
+            json={
+                "materialId": mat_id,
+                "quantity": 10,
+                "qcResult": "pass",
+                "workOrderId": wo_id or None,
+                "plantId": "P01",
+            },
+            headers=fg_headers,
+        )
+        assert fg_pass.status_code == 201, fg_pass.text
+        fg_data = fg_pass.json()["data"]
+        assert fg_data["movementType"] == "FG_RECEIPT_FROM_PRODUCTION"
+        assert fg_data["qcResult"] == "pass"
+        if wo_id:
+            assert fg_data["workOrderStatus"] == "completed"
+
+        fg_replay = client.post(
+            "/api/v1/warehouse/finished-goods/receive",
+            json={
+                "materialId": mat_id,
+                "quantity": 10,
+                "qcResult": "pass",
+                "workOrderId": wo_id or None,
+                "plantId": "P01",
+            },
+            headers=fg_headers,
+        )
+        assert fg_replay.status_code == 201
+        assert fg_replay.json()["data"]["movementId"] == fg_data["movementId"]
+
+        fg_cond = client.post(
+            "/api/v1/warehouse/finished-goods/receive",
+            json={"materialId": mat_id, "quantity": 4, "qcResult": "conditional", "plantId": "P01"},
+            headers=_headers(user_id="USR-006", role="Warehouse / Receiving User", idem_key="wh-fg-cond-1"),
+        )
+        assert fg_cond.status_code == 201, fg_cond.text
+        assert fg_cond.json()["data"]["movementType"] == "FG_RECEIPT_QUARANTINE"
+
+        # 6. Record Scrap (on_hand -> damaged_rejected + idempotent replay + insufficient guard)
+        scrap_headers = _headers(user_id="USR-006", role="Warehouse / Receiving User", idem_key="wh-scrap-1")
+        scrap_res = client.post(
+            "/api/v1/warehouse/scrap",
+            json={
+                "materialId": mat_id,
+                "quantity": 3,
+                "sourceBucket": "on_hand",
+                "reason": "QA handling damage",
+                "plantId": "P01",
+            },
+            headers=scrap_headers,
+        )
+        assert scrap_res.status_code == 201, scrap_res.text
+        scrap_data = scrap_res.json()["data"]
+        assert scrap_data["quantity"] == 3
+        assert scrap_data["damagedRejected"] >= 3
+
+        scrap_replay = client.post(
+            "/api/v1/warehouse/scrap",
+            json={
+                "materialId": mat_id,
+                "quantity": 3,
+                "sourceBucket": "on_hand",
+                "reason": "QA handling damage",
+                "plantId": "P01",
+            },
+            headers=scrap_headers,
+        )
+        assert scrap_replay.status_code == 201
+        assert scrap_replay.json()["data"]["movementId"] == scrap_data["movementId"]
+
+        scrap_over = client.post(
+            "/api/v1/warehouse/scrap",
+            json={
+                "materialId": mat_id,
+                "quantity": 999999999,
+                "sourceBucket": "on_hand",
+                "reason": "Excessive scrap check",
+                "plantId": "P01",
+            },
+            headers=_headers(user_id="USR-006", role="Warehouse / Receiving User", idem_key="wh-scrap-over"),
+        )
+        assert scrap_over.status_code == 409

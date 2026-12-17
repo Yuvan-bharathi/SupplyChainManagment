@@ -261,6 +261,24 @@ async def record_cycle_count(request: Request, deps: ScopedDeps = Depends(get_sc
     return JSONResponse(status_code=201, content={"ok": True, "data": created})
 
 
+@router.post("/warehouse/finished-goods/receive", status_code=201)
+async def receive_finished_goods_from_production(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.record")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.receive_finished_goods_from_production(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
+@router.post("/warehouse/scrap", status_code=201)
+async def record_scrap(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
+    assert_permission(deps.ctx, "grn.record")
+    body = await _read_json_body(request)
+    idem_key = request.headers.get("idempotency-key")
+    created = deps.service.record_scrap(body, deps.ctx, idempotency_key=idem_key)
+    return JSONResponse(status_code=201, content={"ok": True, "data": created})
+
+
 @router.post("/procurement/rfqs", status_code=201)
 async def create_rfq(request: Request, deps: ScopedDeps = Depends(get_scoped_deps)):
     assert_permission(deps.ctx, "rfq.create")

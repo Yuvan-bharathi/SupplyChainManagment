@@ -167,14 +167,13 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
 
     is_approved = payload.decision in ("approved", "approve")
     new_approval_status = "Approved" if is_approved else "Rejected"
-    new_order_status = "CONFIRMED" if is_approved else "ON_HOLD"
     order_id = str(target.get("order_id") or "")
     now_iso = datetime.now(timezone.utc).isoformat()
 
     if is_approved:
         dept_alerts = [
             a for a in _read_table("department_alerts")
-            if a.get("orderId") == order_id and a.get("department") != "Plant Head"
+            if a.get("orderId") == order_id and a.get("department") not in ("Plant Head", "Sales Notification")
         ]
         pending_depts = [a.get("department") for a in dept_alerts if a.get("status") != "Approved"]
         if dept_alerts and pending_depts:
@@ -185,10 +184,9 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
 
     orders = _read_table("customer_orders")
     order = next((o for o in orders if o.get("order_id") == order_id), None)
-    sales_order_no = (
-        (order.get("salesOrderNumber") if order else None)
-        or (f"SO-2026-{514 + len(orders):04d}" if order_id.startswith("REQ-") else f"SO-CONF-{order_id.replace('SO-', '')}")
-    ) if is_approved else None
+    already_generated = bool(order.get("salesOrderGenerated")) if order else False
+    new_order_status = ("CONFIRMED" if already_generated else "PLANT_HEAD_APPROVED") if is_approved else "ON_HOLD"
+    sales_order_no = (order.get("salesOrderNumber") if order else None) if (is_approved and already_generated) else None
 
     updated_approval = upsert_redis_row(
         "approval_requests",
@@ -211,21 +209,41 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
                 **order,
                 "status": new_order_status,
                 "isDraftProposal": False if is_approved else order.get("isDraftProposal", False),
-                "salesOrderGenerated": is_approved,
-                "salesOrderNumber": sales_order_no if is_approved else None,
-                "committedDate": payload.approvedDate or order.get("requestedDate"),
+                "salesOrderGenerated": already_generated if is_approved else False,
+                "salesOrderNumber": sales_order_no,
+                "committedDate": payload.approvedDate or order.get("promisedDate") or order.get("requestedDate"),
                 "updatedAt": now_iso,
             },
         )
-        if is_approved and order.get("sourceEmailId"):
-            inbox = _read_table("sales_po_inbox")
-            po = next((p for p in inbox if p.get("emailId") == order["sourceEmailId"]), None)
-            if po:
-                upsert_redis_row(
-                    "sales_po_inbox",
-                    "emailId",
-                    {**po, "extractionStatus": "Order Created", "convertedOrderId": sales_order_no},
-                )
+        if is_approved:
+            po_num = str(order.get("poNumber") or order_id)
+            cust_name = str(order.get("customerName") or "Customer")
+            upsert_redis_row(
+                "department_alerts",
+                "alertId",
+                {
+                    "alertId": f"ALT-{order_id}-SALES",
+                    "orderId": order_id,
+                    "poNumber": po_num,
+                    "customer": cust_name,
+                    "material": str(order.get("material") or order.get("materialCode") or "Component Assembly"),
+                    "quantity": f"{order.get('totalQty') or ''} {order.get('uom') or 'PCS'}".strip(),
+                    "requestedDate": str(order.get("requestedDate") or ""),
+                    "proposedDate": str(payload.approvedDate or order.get("promisedDate") or order.get("requestedDate") or ""),
+                    "plant": str(order.get("plant_id") or "P01"),
+                    "department": "Sales Notification",
+                    "notificationType": "PLANT_HEAD_APPROVED",
+                    "targetUsers": ["USR-02"],
+                    "targetRoles": ["Order Manager", "Sales"],
+                    "title": f"Plant Head Approved PO {po_num}",
+                    "summary": f"Plant Head approved PO {po_num} ({order_id}) for {cust_name}. Ready for Sales Order creation.",
+                    "status": "Approved",
+                    "decidedBy": "Plant Head",
+                    "decidedAt": now_iso,
+                    "comments": payload.comments or f"Approved for PO {po_num}",
+                    "createdAt": now_iso,
+                },
+            )
     ph_alert = next((a for a in _read_table("department_alerts") if a.get("alertId") == f"ALT-{order_id}-PH"), None)
     if ph_alert:
         upsert_redis_row(

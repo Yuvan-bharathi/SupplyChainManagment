@@ -21,6 +21,7 @@ from app.middleware.context import HttpError, IdentityVerifier
 from app.routers.agent_live_routes import router as agent_live_router
 from app.routers.agent_trigger_routes import router as agent_trigger_router
 from app.routers.auth_routes import router as auth_router
+from app.routers.document_routes import router as document_router
 from app.routers.mutation_routes import router as mutation_router
 from app.routers.plant_head_routes import router as plant_head_router
 from app.routers.read_routes import router as read_router
@@ -56,8 +57,9 @@ def create_app(
         except Exception as exc:
             if is_prod:
                 raise
-            print(f"[startup] PostgreSQL unavailable in dev mode ({exc}); starting with Redis/empty store.")
+            print(f"[startup] PostgreSQL unavailable in dev mode ({exc}); starting with local CSV/SQLite store.")
             active_store = RelationalDataStore(database_url="")
+            active_store.load_all()
         app.state.store = active_store
         app.state.service = PlatformService(active_store)
         external_store: Optional[PostgresExternalIdentityStore] = None
@@ -190,6 +192,7 @@ def create_app(
     app.include_router(agent_trigger_router)
     app.include_router(sales_router)
     app.include_router(plant_head_router)
+    app.include_router(document_router)
 
     @app.get("/api/health/database")
     async def database_health():

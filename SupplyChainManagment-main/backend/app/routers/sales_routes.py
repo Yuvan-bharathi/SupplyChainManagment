@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.data.redis_store import read_redis_table, upsert_redis_row
+from app.data.redis_store import delete_redis_rows, read_redis_table, upsert_redis_row
 
 load_dotenv(Path(__file__).resolve().parents[2] / "agent" / ".env", override=False)
 
@@ -574,98 +574,177 @@ async def run_order_feasibility(order_id: str):
 
     fg_available = min(qty, 250 if qty > 300 else qty)
     shortfall = max(0, qty - fg_available)
-    needs_delay = bool(low_mats) or shortfall > 0
+    has_fg_stock = shortfall == 0
+    needs_delay = (not has_fg_stock) and (bool(low_mats) or shortfall > 0)
 
     try:
         req_dt = datetime.strptime(req_date, "%Y-%m-%d").date()
     except ValueError:
         req_dt = datetime.now(timezone.utc).date() + timedelta(days=7)
 
-    delay_days = 4 if low_mats else (2 if shortfall > 0 else 0)
-    proposed_dt = req_dt + timedelta(days=delay_days)
-    proposed_str = proposed_dt.strftime("%Y-%m-%d")
-    risk = "High" if (low_mats or shortfall >= 500) else ("Medium" if shortfall > 0 else "Low")
-    confidence = 78 if risk == "High" else (86 if risk == "Medium" else 95)
-
-    delay_reason = (
-        f"PostgreSQL inventory watch: {len(low_mats)} material(s) below reorder point ({low_mats[0]['material_id']})."
-        if low_mats
-        else (
-            f"FG covers {fg_available} {uom}; remaining {shortfall} {uom} scheduled via production (+{delay_days}d)."
-            if shortfall > 0
-            else f"Full {qty} {uom} available in Finished Goods at {plant}; on-time commitment feasible."
-        )
-    )
-
     now_ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    agents = [
-        {
-            "name": "Inventory Agent",
-            "status": "Completed",
-            "timestamp": now_ts,
-            "duration": "0.6s",
-            "inputs": "supply_chain.inventory_level, customer_order_items",
-            "summary": f"FG Available: {fg_available} {uom} • Shortfall: {shortfall} {uom}",
-            "detail": f"Checked {mat_label} at {plant}. Reserved {fg_available} {uom}; {shortfall} {uom} routed to production." if shortfall else f"Full {qty} {uom} available in Finished Goods.",
-            "confidence": f"{confidence}%",
-            "warning": delay_reason if needs_delay else "",
-        },
-        {
-            "name": "Allocation Agent",
-            "status": "Completed",
-            "timestamp": now_ts,
-            "duration": "0.4s",
-            "inputs": "allocation_proposals, fg_reservations",
-            "summary": f"Lot A ({fg_available} FG)" + (f" + Lot B ({shortfall} Prod)" if shortfall else " — Complete"),
-            "detail": "Soft-allocated FG stock with zero donor preemption.",
-            "confidence": "92%",
-            "warning": "",
-        },
-        {
-            "name": "RFQ Agent",
-            "status": "Completed",
-            "timestamp": now_ts,
-            "duration": "0.5s",
-            "inputs": "supplier_lead_time_stats, purchase_orders",
-            "summary": "Recommended: Bharat Forge (96% OTIF)" if needs_delay else "No external RFQ required",
-            "detail": f"P80 supplier lead time 4 days for {mat_label}." if needs_delay else "Raw materials stocked above reorder point.",
-            "confidence": "90%",
-            "warning": "Supplier arrival tight against requested date" if low_mats else "",
-        },
-        {
-            "name": "Planning Agent",
-            "status": "Completed",
-            "timestamp": now_ts,
-            "duration": "0.7s",
-            "inputs": "work_centers, production_orders",
-            "summary": f"{'CNC-02' if plant == 'P02' else 'ASM-01'} • Completion: {(proposed_dt - timedelta(days=1)).strftime('%Y-%m-%d')}",
-            "detail": f"Scheduled {shortfall or qty} {uom} on primary line at {plant}.",
-            "confidence": "88%",
-            "warning": "",
-        },
-        {
-            "name": "Transportation Agent",
-            "status": "Completed",
-            "timestamp": now_ts,
-            "duration": "0.3s",
-            "inputs": "carriers, transport_lanes",
-            "summary": "BlueDart Surface • P50: 1d, P80: 2d",
-            "detail": f"Estimated delivery {proposed_str} to {ship_to}.",
-            "confidence": "91%",
-            "warning": "",
-        },
-        {
-            "name": "Date Validator",
-            "status": "Completed",
-            "timestamp": now_ts,
-            "duration": "0.2s",
-            "inputs": "plant_calendar, chronology_rules",
-            "summary": f"Proposed: {proposed_str} (Validated)",
-            "detail": "Passed deterministic chronology & working-day rules.",
-            "confidence": "96%",
-            "warning": f"+{delay_days} days variance vs customer requested date" if delay_days > 0 else "",
-        },
-    ]
+    if has_fg_stock:
+        flow_type = "FG_DIRECT"
+        transit_days = 2
+        proposed_dt = max(req_dt, datetime.now(timezone.utc).date() + timedelta(days=transit_days))
+        proposed_str = proposed_dt.strftime("%Y-%m-%d")
+        delay_days = max(0, (proposed_dt - req_dt).days)
+        risk = "Low"
+        confidence = 95
+        delay_reason = (
+            f"Flow 1 (FG Available): Full {qty} {uom} available in Finished Goods at {plant}. "
+            f"Inventory Agent routed directly to Transportation Agent for delivery to {ship_to} on {proposed_str}."
+        )
+        agents = [
+            {
+                "name": "Inventory Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.4s",
+                "inputs": "supply_chain.inventory_level, customer_order_items",
+                "summary": f"FG Available: {fg_available} {uom} (100% Covered) -> Direct to Transportation",
+                "detail": f"Checked Finished Goods for {mat_label} at {plant}. Full {qty} {uom} in stock; bypassing RFQ & Production Planning.",
+                "confidence": f"{confidence}%",
+                "warning": "",
+            },
+            {
+                "name": "Transportation Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.3s",
+                "inputs": "carriers, transport_lanes, customer_address",
+                "summary": f"BlueDart Surface • Feasible Delivery: {proposed_str} to {ship_to}",
+                "detail": f"Calculated P50: 1d / P80: 2d transit from {plant} to customer address ({ship_to}).",
+                "confidence": "94%",
+                "warning": f"+{delay_days}d transit lead vs requested date" if delay_days > 0 else "",
+            },
+        ]
+        dept_specs = [
+            {
+                "dept": "Inventory & Warehouse",
+                "targetUsers": ["USR-04", "USR-06"],
+                "targetRoles": ["Inventory Manager", "Warehouse / Receiving User"],
+                "title": f"FG Stock Reservation — {order_id} ({order.get('poNumber')})",
+                "summary": f"Flow 1: Full {fg_available} {uom} FG available at {plant}. Approve stock allocation for direct dispatch.",
+            },
+            {
+                "dept": "Logistics",
+                "targetUsers": ["USR-07", "USR-08"],
+                "targetRoles": ["Logistics Manager", "Logistics Lead"],
+                "title": f"Transportation Delivery Date — {order_id} ({order.get('poNumber')})",
+                "summary": f"Flow 1: Carrier BlueDart Surface • {plant} -> {ship_to} • Feasible Delivery {proposed_str}.",
+            },
+        ]
+    else:
+        flow_type = "REPLENISHMENT_PLAN"
+        delay_days = 4 if low_mats else 2
+        proposed_dt = req_dt + timedelta(days=delay_days)
+        proposed_str = proposed_dt.strftime("%Y-%m-%d")
+        risk = "High" if (low_mats or shortfall >= 500) else "Medium"
+        confidence = 78 if risk == "High" else 86
+        delay_reason = (
+            f"Flow 2 (FG Shortfall): PostgreSQL inventory watch: {len(low_mats)} material(s) below reorder point ({low_mats[0]['material_id']})."
+            if low_mats
+            else f"Flow 2 (FG Shortfall): FG covers {fg_available} {uom}; remaining {shortfall} {uom} planned via procurement & production (+{delay_days}d)."
+        )
+        agents = [
+            {
+                "name": "Inventory Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.6s",
+                "inputs": "supply_chain.inventory_level, customer_order_items",
+                "summary": f"FG Available: {fg_available} {uom} • Shortfall: {shortfall} {uom}",
+                "detail": f"Checked {mat_label} at {plant}. FG insufficient; generating replenishment & production plan for {shortfall} {uom}.",
+                "confidence": f"{confidence}%",
+                "warning": delay_reason,
+            },
+            {
+                "name": "Allocation Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.4s",
+                "inputs": "allocation_proposals, fg_reservations",
+                "summary": f"Lot A ({fg_available} FG) + Lot B ({shortfall} Prod)",
+                "detail": "Soft-allocated partial FG stock with zero donor preemption.",
+                "confidence": "92%",
+                "warning": "",
+            },
+            {
+                "name": "RFQ Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.5s",
+                "inputs": "supplier_lead_time_stats, purchase_orders",
+                "summary": "Recommended: Bharat Forge (96% OTIF)" if needs_delay else "No external RFQ required",
+                "detail": f"P80 supplier lead time 4 days for {mat_label}." if needs_delay else "Raw materials stocked above reorder point.",
+                "confidence": "90%",
+                "warning": "Supplier arrival tight against requested date" if low_mats else "",
+            },
+            {
+                "name": "Planning Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.7s",
+                "inputs": "work_centers, production_orders",
+                "summary": f"{'CNC-02' if plant == 'P02' else 'ASM-01'} • Completion: {(proposed_dt - timedelta(days=1)).strftime('%Y-%m-%d')}",
+                "detail": f"Scheduled {shortfall or qty} {uom} on primary line at {plant}.",
+                "confidence": "88%",
+                "warning": "",
+            },
+            {
+                "name": "Transportation Agent",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.3s",
+                "inputs": "carriers, transport_lanes",
+                "summary": "BlueDart Surface • P50: 1d, P80: 2d",
+                "detail": f"Estimated delivery {proposed_str} to {ship_to}.",
+                "confidence": "91%",
+                "warning": "",
+            },
+            {
+                "name": "Date Validator",
+                "status": "Completed",
+                "timestamp": now_ts,
+                "duration": "0.2s",
+                "inputs": "plant_calendar, chronology_rules",
+                "summary": f"Proposed: {proposed_str} (Validated)",
+                "detail": "Passed deterministic chronology & working-day rules.",
+                "confidence": "96%",
+                "warning": f"+{delay_days} days variance vs customer requested date" if delay_days > 0 else "",
+            },
+        ]
+        dept_specs = [
+            {
+                "dept": "Inventory & Warehouse",
+                "targetUsers": ["USR-04", "USR-06"],
+                "targetRoles": ["Inventory Manager", "Warehouse / Receiving User"],
+                "title": f"Inventory & Stock Check — {order_id} ({order.get('poNumber')})",
+                "summary": f"Flow 2: FG Available: {fg_available} {uom} • Shortfall: {shortfall} {uom} • Lot Allocation ready at {plant}.",
+            },
+            {
+                "dept": "Procurement",
+                "targetUsers": ["USR-05", "USR-12"],
+                "targetRoles": ["Buyer / Procurement User", "Supplier Manager"],
+                "title": f"Procurement / Supplier Clearance — {order_id} ({order.get('poNumber')})",
+                "summary": f"Flow 2: {'Recommended Supplier: Bharat Forge (96% OTIF, 4d lead time)' if needs_delay else 'Raw material stocked'} for {mat_label}.",
+            },
+            {
+                "dept": "Production",
+                "targetUsers": ["USR-11", "USR-01"],
+                "targetRoles": ["Production Planner / Viewer", "Supply Chain Manager"],
+                "title": f"Production Capacity Approval — {order_id} ({order.get('poNumber')})",
+                "summary": f"Flow 2: Line {'CNC-02' if plant == 'P02' else 'ASM-01'} at {plant} • {shortfall or qty} {uom} • Completion {(proposed_dt - timedelta(days=1)).strftime('%Y-%m-%d')}.",
+            },
+            {
+                "dept": "Logistics",
+                "targetUsers": ["USR-07", "USR-08"],
+                "targetRoles": ["Logistics Manager", "Logistics Lead"],
+                "title": f"Logistics & Dispatch Clearance — {order_id} ({order.get('poNumber')})",
+                "summary": f"Flow 2: Carrier BlueDart Surface • {plant} -> {ship_to} • Est. Delivery {proposed_str}.",
+            },
+        ]
 
     plan = {
         "plan_id": f"FP-{order_id}",
@@ -674,6 +753,7 @@ async def run_order_feasibility(order_id: str):
         "customer": order.get("customerName"),
         "material": mat_label,
         "quantity": f"{qty} {uom}",
+        "flowType": flow_type,
         "fgAvailable": fg_available,
         "shortfall": shortfall,
         "requestedDate": req_date,
@@ -681,7 +761,7 @@ async def run_order_feasibility(order_id: str):
         "proposedCommitment": proposed_str,
         "dateVarianceDays": delay_days,
         "plant": plant,
-        "status": "Awaiting Department Approvals",
+        "status": "Awaiting Inventory & Transportation Approvals" if has_fg_stock else "Awaiting Department Approvals",
         "risk": risk,
         "confidence": confidence,
         "delayReason": delay_reason,
@@ -701,37 +781,7 @@ async def run_order_feasibility(order_id: str):
         },
     )
 
-    # Create department-specific alerts routed to each respective role/login
-    dept_specs = [
-        {
-            "dept": "Inventory & Warehouse",
-            "targetUsers": ["USR-04", "USR-06"],
-            "targetRoles": ["Inventory Manager", "Warehouse / Receiving User"],
-            "title": f"Inventory & Stock Check — {order_id} ({order.get('poNumber')})",
-            "summary": f"FG Available: {fg_available} {uom} • Shortfall: {shortfall} {uom} • Lot Allocation ready at {plant}.",
-        },
-        {
-            "dept": "Procurement",
-            "targetUsers": ["USR-05", "USR-12"],
-            "targetRoles": ["Buyer / Procurement User", "Supplier Manager"],
-            "title": f"Procurement / Supplier Clearance — {order_id} ({order.get('poNumber')})",
-            "summary": f"{'Recommended Supplier: Bharat Forge (96% OTIF, 4d lead time)' if needs_delay else 'No external RFQ required; raw material stocked'} for {mat_label}.",
-        },
-        {
-            "dept": "Production",
-            "targetUsers": ["USR-11", "USR-01"],
-            "targetRoles": ["Production Planner / Viewer", "Supply Chain Manager"],
-            "title": f"Production Capacity Approval — {order_id} ({order.get('poNumber')})",
-            "summary": f"Line {'CNC-02' if plant == 'P02' else 'ASM-01'} at {plant} • {shortfall or qty} {uom} • Completion {(proposed_dt - timedelta(days=1)).strftime('%Y-%m-%d')}.",
-        },
-        {
-            "dept": "Logistics",
-            "targetUsers": ["USR-07", "USR-08"],
-            "targetRoles": ["Logistics Manager", "Logistics Lead"],
-            "title": f"Logistics & Dispatch Clearance — {order_id} ({order.get('poNumber')})",
-            "summary": f"Carrier: BlueDart Surface • {plant} → {ship_to} • Est. Delivery {proposed_str}.",
-        },
-    ]
+    delete_redis_rows("department_alerts", lambda a: a.get("orderId") == order_id)
     created_alerts = []
     for idx, spec in enumerate(dept_specs, start=1):
         alert_id = f"ALT-{order_id}-D{idx}"
@@ -784,9 +834,14 @@ async def list_department_alerts(userId: str = "", role: str = "", orderId: str 
 
     uid = userId.strip()
     rl = role.strip().lower()
-    if uid == "USR-02" or rl == "order manager":
-        # Order Manager only receives notifications AFTER departments/Plant Head have approved
-        alerts = [a for a in alerts if a.get("status") == "Approved"]
+    if uid == "USR-02" or rl in ("order manager", "sales"):
+        # Sales / Order Manager receives Plant Head approval notifications for the PO number
+        alerts = [
+            a for a in alerts
+            if a.get("notificationType") == "PLANT_HEAD_APPROVED"
+            or a.get("department") == "Sales Notification"
+            or (a.get("department") == "Plant Head" and a.get("status") == "Approved")
+        ]
         return {"items": alerts, "pendingCount": len(alerts), "source": "redis"}
 
     if uid or rl:
@@ -824,7 +879,7 @@ async def decide_department_alert(alert_id: str, payload: DeptAlertDecisionReque
     order_id = str(target.get("orderId") or "")
     all_order_alerts = [
         a for a in _read_table("department_alerts")
-        if a.get("orderId") == order_id and a.get("department") != "Plant Head"
+        if a.get("orderId") == order_id and a.get("department") not in ("Plant Head", "Sales Notification")
     ]
     any_rejected = any(a.get("status") == "Rejected" for a in all_order_alerts)
     all_depts_approved = len(all_order_alerts) > 0 and all(a.get("status") == "Approved" for a in all_order_alerts)
@@ -838,6 +893,11 @@ async def decide_department_alert(alert_id: str, payload: DeptAlertDecisionReque
     elif all_depts_approved and order:
         forwarded_to_plant_head = True
         upsert_redis_row("customer_orders", "order_id", {**order, "status": "APPROVAL_PENDING", "salesOrderGenerated": False})
+        dept_summary_label = (
+            "Inventory & Transportation approved"
+            if len(all_order_alerts) <= 2
+            else f"All {len(all_order_alerts)} departments approved"
+        )
         upsert_redis_row(
             "approval_requests",
             "order_id",
@@ -848,8 +908,8 @@ async def decide_department_alert(alert_id: str, payload: DeptAlertDecisionReque
                 "plant_id": order.get("plant_id") or "P01",
                 "entity_type": "order_commitment",
                 "status": "pending",
-                "requested_by": "All 4 Departments Approved",
-                "comments": "All department clearances completed. Ready for Plant Head final approval.",
+                "requested_by": dept_summary_label,
+                "comments": f"{dept_summary_label}. Ready for Plant Head final approval.",
                 "submitted_at": now_ts,
             },
         )
@@ -870,7 +930,7 @@ async def decide_department_alert(alert_id: str, payload: DeptAlertDecisionReque
                 "targetUsers": ["USR-03"],
                 "targetRoles": ["Order Commitment Approver", "Plant Head"],
                 "title": f"Final Plant Head Review — {order_id} ({order.get('poNumber')})",
-                "summary": "All 4 departments (Inventory/Warehouse, Procurement, Production, Logistics) approved. Ready for final commitment approval.",
+                "summary": f"{dept_summary_label}. Ready for final commitment approval.",
                 "status": "Pending",
                 "decidedBy": None,
                 "decidedAt": None,
@@ -898,7 +958,7 @@ async def generate_final_sales_order(order_id: str):
 
     dept_alerts = [
         a for a in _read_table("department_alerts")
-        if a.get("orderId") == order_id and a.get("department") != "Plant Head"
+        if a.get("orderId") == order_id and a.get("department") not in ("Plant Head", "Sales Notification")
     ]
     pending_depts = [a.get("department") for a in dept_alerts if a.get("status") != "Approved"]
     if not dept_alerts or pending_depts:
@@ -933,7 +993,21 @@ async def generate_final_sales_order(order_id: str):
         po = next((p for p in inbox if p.get("emailId") == order["sourceEmailId"]), None)
         if po:
             upsert_redis_row("sales_po_inbox", "emailId", {**po, "extractionStatus": "Order Created", "convertedOrderId": sales_order_no})
-    return {"ok": True, "salesOrderNumber": sales_order_no, "order": updated, "source": "redis"}
+    doc_record = None
+    try:
+        from app.services.document_agent_service import generate_document as gen_doc
+        doc_record = gen_doc(
+            store=None,
+            doc_type="order_confirmation",
+            entity_id=order_id,
+            tenant_id=str(order.get("tenant_id") or "T001"),
+            actor="Document Agent (SO Auto-Draft)",
+            order_id=order_id,
+            extra_facts={"salesOrderNumber": sales_order_no, **updated},
+        )
+    except Exception:
+        pass
+    return {"ok": True, "salesOrderNumber": sales_order_no, "order": updated, "document": doc_record, "source": "redis"}
 
 
 # ----------------------------------------------------------------------------

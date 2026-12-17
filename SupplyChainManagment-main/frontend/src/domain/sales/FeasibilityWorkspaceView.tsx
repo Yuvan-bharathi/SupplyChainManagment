@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, CheckCircle2, Clock, Loader2, Play, Send, ShieldAlert } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
+import { DocumentCenterPanel } from '@/components/documents/DocumentCenterPanel';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
 import { useRouter } from '@/core/router/RouterContext';
@@ -95,9 +96,9 @@ export const FeasibilityWorkspaceView: React.FC = () => {
             finalAgents.map((fa, idx) => {
               if (idx <= i) return fa;
               if (idx === i + 1) {
-                return { ...AGENT_TEMPLATES[idx], status: 'Running' };
+                return { ...fa, status: 'Running', summary: 'Executing step...' };
               }
-              return AGENT_TEMPLATES[idx];
+              return { ...fa, status: 'Waiting', summary: 'Waiting...' };
             }),
           );
           await new Promise((r) => setTimeout(r, 160));
@@ -105,8 +106,11 @@ export const FeasibilityWorkspaceView: React.FC = () => {
         if (runTokenRef.current !== token) return;
         setExecStatus('Completed');
         await loadDeptGate(targetId);
+        const isDirectFlow = res.plan.flowType === 'FG_DIRECT';
         setBanner(
-          `Feasibility completed for ${targetId}. Department alerts sent to Inventory/Warehouse, Procurement, Production, and Logistics logins.`,
+          isDirectFlow
+            ? `Flow 1 completed for ${targetId}: FG available -> Transportation Agent calculated delivery date (${res.plan.proposedCommitment}). Alerts sent to Inventory & Transportation logins.`
+            : `Flow 2 completed for ${targetId}: FG shortfall detected -> Replenishment plan created and alerts sent to appropriate departments.`,
         );
       }
     } catch (err) {
@@ -169,11 +173,19 @@ export const FeasibilityWorkspaceView: React.FC = () => {
     : Math.round(order.confidence * 100);
   const delayReason = livePlan?.delayReason ?? 'Evaluating inventory, production, and logistics...';
   const completedAgents = agents.filter((a) => a.status === 'Completed').length;
-  const deptOnlyAlerts = deptAlerts.filter((a) => a.department !== 'Plant Head');
+  const deptOnlyAlerts = deptAlerts.filter(
+    (a) => a.department !== 'Plant Head' && a.department !== 'Sales Notification',
+  );
   const phAlert = deptAlerts.find((a) => a.department === 'Plant Head');
-  const allDeptsApproved = deptOnlyAlerts.length >= 4 && deptOnlyAlerts.every((a) => a.status === 'Approved');
-  const plantHeadApproved = phAlert?.status === 'Approved' || order.status === 'CONFIRMED';
+  const salesNotif = deptAlerts.find((a) => a.department === 'Sales Notification');
+  const allDeptsApproved = deptOnlyAlerts.length > 0 && deptOnlyAlerts.every((a) => a.status === 'Approved');
+  const plantHeadApproved =
+    phAlert?.status === 'Approved' ||
+    salesNotif?.status === 'Approved' ||
+    order.status === 'PLANT_HEAD_APPROVED' ||
+    order.status === 'CONFIRMED';
   const canGenerateSalesOrder = allDeptsApproved && plantHeadApproved;
+  const isDirectFlow = livePlan?.flowType === 'FG_DIRECT';
 
   return (
     <div className="space-y-5">
@@ -182,6 +194,11 @@ export const FeasibilityWorkspaceView: React.FC = () => {
         <div className="flex items-center gap-2.5">
           <Bot className="w-5 h-5 text-purple-600" />
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Feasibility Workspace</h1>
+          {livePlan?.flowType && (
+            <Badge variant={isDirectFlow ? 'green' : 'blue'}>
+              {isDirectFlow ? 'Flow 1: FG Available -> Direct Transportation' : 'Flow 2: FG Shortfall -> Replenishment Plan'}
+            </Badge>
+          )}
           <select
             className="px-2.5 py-1 text-xs rounded-lg border border-[var(--border-subtle)] font-mono"
             value={orderId}
@@ -364,7 +381,9 @@ export const FeasibilityWorkspaceView: React.FC = () => {
               Department &amp; Plant Head Approval Gate (Required Before Sales Order Generation)
             </h2>
             <p className="text-[11px] text-[var(--text-muted)]">
-              Alerts have been routed to each department&apos;s login. All 4 departments must approve before Plant Head review; Plant Head approval unlocks Sales Order generation.
+              {isDirectFlow
+                ? 'Flow 1: Alerts routed to Inventory & Transportation logins. Once both approve, it moves to Plant Head; Plant Head approval notifies Sales to create the Sales Order.'
+                : 'Flow 2: Alerts routed to appropriate departments. Once all departments approve, it moves to Plant Head; Plant Head approval notifies Sales to create the Sales Order.'}
             </p>
           </div>
           <Button size="sm" variant="secondary" onClick={() => void loadDeptGate(order.id)}>
@@ -392,14 +411,25 @@ export const FeasibilityWorkspaceView: React.FC = () => {
             </div>
             <div className="text-[11px] text-purple-800">
               {plantHeadApproved
-                ? 'Sales Order unlocked'
+                ? 'Sales notified · SO unlocked'
                 : allDeptsApproved
-                  ? 'Ready for Marcus Vance'
-                  : 'Awaiting 4 depts'}
+                  ? 'Ready for Plant Head'
+                  : `Awaiting ${deptOnlyAlerts.filter((a) => a.status !== 'Approved').length || deptOnlyAlerts.length} approval(s)`}
             </div>
           </div>
         </div>
       </Card>
+
+      <DocumentCenterPanel
+        docType="order_confirmation"
+        entityId={order.id}
+        orderId={order.id}
+        title="Sales Order & Invoice Documents (Document Agent)"
+        extraDocTypes={[
+          { docType: 'proforma_invoice', label: 'Generate Proforma Invoice' },
+          { docType: 'tax_invoice', label: 'Generate Tax Invoice' },
+        ]}
+      />
     </div>
   );
 };
