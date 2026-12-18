@@ -29,6 +29,10 @@ import {
   Building2,
   Layers,
   Factory,
+  Bot,
+  ClipboardList,
+  Gauge,
+  Inbox,
   Users2,
   BarChart3,
   Settings,
@@ -59,6 +63,55 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
   const [alertBusyId, setAlertBusyId] = useState<string | null>(null);
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
   const [notifError, setNotifError] = useState<ClassifiedApiError | null>(null);
+  const [seenAlertKeys, setSeenAlertKeys] = useState<Set<string>>(() => {
+    try {
+      const raw = window.localStorage.getItem(`m360_seen_alerts_${currentUser.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  const getAlertSeenKey = useCallback((a: any) => `${a.alertId || a.id}:${a.status || ''}`, []);
+
+  const markAlertsSeen = useCallback(
+    (alertsToMark: Array<any>) => {
+      if (alertsToMark.length === 0) return;
+      setSeenAlertKeys((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const a of alertsToMark) {
+          const key = getAlertSeenKey(a);
+          if (!next.has(key)) {
+            next.add(key);
+            changed = true;
+          }
+        }
+        if (!changed) return prev;
+        try {
+          window.localStorage.setItem(
+            `m360_seen_alerts_${currentUser.id}`,
+            JSON.stringify(Array.from(next)),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+        return next;
+      });
+    },
+    [currentUser.id, getAlertSeenKey],
+  );
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(`m360_seen_alerts_${currentUser.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setSeenAlertKeys(Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set());
+    } catch {
+      setSeenAlertKeys(new Set());
+    }
+  }, [currentUser.id]);
 
   const loadDeptAlerts = useCallback(async () => {
     try {
@@ -73,13 +126,21 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
 
   useEffect(() => {
     void loadDeptAlerts();
-    const timer = setInterval(() => void loadDeptAlerts(), 15000);
+    const timer = setInterval(() => { if (!document.hidden) void loadDeptAlerts(); }, 30000);
     return () => clearInterval(timer);
   }, [loadDeptAlerts]);
 
-  const pendingDeptCount = currentUser.role === 'Order Manager'
-    ? deptAlerts.filter((a) => a.notificationType === 'PLANT_HEAD_APPROVED' || a.status === 'Approved').length
-    : deptAlerts.filter((a) => a.status === 'Pending').length;
+  const actionableAlerts = currentUser.role === 'Order Manager'
+    ? deptAlerts.filter((a) => a.notificationType === 'PLANT_HEAD_APPROVED' || a.status === 'Approved')
+    : deptAlerts.filter((a) => a.status === 'Pending');
+
+  const pendingDeptCount = actionableAlerts.filter((a) => !seenAlertKeys.has(getAlertSeenKey(a))).length;
+
+  useEffect(() => {
+    if (notifOpen && actionableAlerts.length > 0) {
+      markAlertsSeen(actionableAlerts);
+    }
+  }, [notifOpen, actionableAlerts, markAlertsSeen]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -98,6 +159,7 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
     setNotifOpen(true);
     setNotifError(null);
     setAlertBanner(null);
+    markAlertsSeen(actionableAlerts);
     void loadDeptAlerts();
     try {
       const list = await systemApi.getNotifications();
@@ -146,6 +208,23 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
         { label: 'Finished Goods & Dispatch', route: '/app/warehouse/finished-goods', icon: <Factory className="w-4 h-4" />, permission: 'inventory.view' },
         { label: 'Inventory Exceptions', route: '/app/warehouse/exceptions', icon: <AlertTriangle className="w-4 h-4" />, permission: 'inventory.view' },
         { label: 'Warehouse Analytics', route: '/app/warehouse/analytics', icon: <BarChart3 className="w-4 h-4" />, permission: 'inventory.view' },
+      ],
+    },
+    {
+      title: 'PRODUCTION PLANNING (PPC)',
+      label: 'PRODUCTION PLANNING (PPC)',
+      items: [
+        { label: 'PPC Dashboard', route: '/app/production/dashboard', icon: <LayoutDashboard className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Production Requirements', route: '/app/production/requirements', icon: <Inbox className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Planning Workspace', route: '/app/production/planning', icon: <Bot className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Production Schedule', route: '/app/production/schedule', icon: <FileText className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Capacity Management', route: '/app/production/capacity', icon: <Gauge className="w-4 h-4" />, permission: 'capacity.view' },
+        { label: 'Material Readiness', route: '/app/production/material-readiness', icon: <Boxes className="w-4 h-4" />, permission: 'production_readiness.view' },
+        { label: 'Production Orders', route: '/app/production/orders', icon: <ClipboardList className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Production Monitoring', route: '/app/production/monitoring', icon: <Activity className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Exceptions & Rescheduling', route: '/app/production/exceptions', icon: <AlertTriangle className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Reports & Analytics', route: '/app/production/reports', icon: <BarChart3 className="w-4 h-4" />, permission: 'production_plan.view' },
+        { label: 'Notifications', route: '/app/production/notifications', icon: <Bell className="w-4 h-4" />, permission: 'production_plan.view' },
       ],
     },
     {
@@ -287,6 +366,12 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
           label: 'Warehouse Overview',
           route: '/app/plant-head/warehouse',
           icon: <Factory className="w-4 h-4" />,
+          permission: 'platform.dashboard.view',
+        },
+        {
+          label: 'Mail Watcher Admin',
+          route: '/app/plant-head/mail-watcher',
+          icon: <Inbox className="w-4 h-4" />,
           permission: 'platform.dashboard.view',
         },
       ],
@@ -617,13 +702,16 @@ export const ShellLayout: React.FC<ShellLayoutProps> = ({ children }) => {
                   ? navGroups.filter((g) => g.title === 'LOGISTICS MANAGER')
                   : currentUser.role === 'Warehouse / Receiving User'
                     ? navGroups.filter((g) => g.title === 'STORE / WAREHOUSE')
+                    : currentUser.role === 'Production Planner / Viewer'
+                      ? navGroups.filter((g) => g.title === 'PRODUCTION PLANNING (PPC)')
                   : navGroups.filter(
                       (g) =>
                         g.title !== 'CUSTOMER / SALES' &&
                         g.title !== 'PLANT HEAD' &&
                         g.title !== 'PROCUREMENT' &&
                         g.title !== 'LOGISTICS MANAGER' &&
-                        g.title !== 'STORE / WAREHOUSE'
+                        g.title !== 'STORE / WAREHOUSE' &&
+                        g.title !== 'PRODUCTION PLANNING (PPC)'
                     )
           ).map((group) => (
               <div key={group.label} className="flex flex-col gap-1">

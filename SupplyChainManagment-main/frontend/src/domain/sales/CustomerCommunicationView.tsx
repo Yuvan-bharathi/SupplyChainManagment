@@ -240,6 +240,31 @@ export const CustomerCommunicationView: React.FC = () => {
               const next = !historyOnly;
               setHistoryOnly(next);
               setViewMode('list');
+              apiClient
+                .get<{ items?: any[] }>('/sales/communications')
+                .then((res) => {
+                  const remoteItems: CommItem[] = (res.items ?? []).map((r: any) => ({
+                    id: r.commId || r.id,
+                    orderNumber: r.orderNumber || r.poNumber || '',
+                    poNumber: r.poNumber || r.orderNumber || '',
+                    customer: r.customer || 'Customer',
+                    type: (r.type as CommCategory) || 'Missing Information Request',
+                    createdBy: r.createdBy || 'Agent',
+                    status: (r.status as 'Draft' | 'Approved' | 'Sent') || 'Draft',
+                    plantHeadApproved: r.plantHeadApproved ?? r.type !== 'Delivery Promise Confirmation',
+                    createdDate: r.createdDate || '',
+                    to: r.recipient || r.to || '',
+                    subject: r.subject || '',
+                    body: r.body || '',
+                    deliveryDate: r.poDetails?.deliveryDate || r.deliveryDate || 'N/A',
+                    attachments: r.attachments || [],
+                  }));
+                  if (remoteItems.length > 0) {
+                    const remoteIds = new Set(remoteItems.map((x) => x.id));
+                    setItems([...remoteItems.reverse(), ...INITIAL_ITEMS.filter((x) => !remoteIds.has(x.id))]);
+                  }
+                })
+                .catch(() => {});
               setMsg(next ? 'Showing sent & approved communication history.' : 'Showing all customer communications.');
             }}
           >
@@ -559,11 +584,28 @@ export const CustomerCommunicationView: React.FC = () => {
           />
         </div>
 
+        {selected.attachments.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[var(--text-muted)]">Attached Document(s):</span>
+            {selected.attachments.map((att) => (
+              <span
+                key={att}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-50 border border-purple-200 text-purple-800 font-mono text-[11px]"
+              >
+                📎 {att}
+              </span>
+            ))}
+          </div>
+        )}
+
         {preview ? (
           <div className="p-4 rounded border border-[var(--border-subtle)] bg-slate-50 whitespace-pre-wrap leading-relaxed font-sans text-xs">
             <div className="pb-2 mb-3 border-b border-slate-200 text-[11px] text-slate-600 space-y-0.5">
               <div><strong>To:</strong> {selected.to}</div>
               <div><strong>Subject:</strong> {selected.subject}</div>
+              {selected.attachments.length > 0 && (
+                <div><strong>Attachments:</strong> {selected.attachments.join(', ')}</div>
+              )}
             </div>
             {selected.body}
           </div>

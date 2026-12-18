@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Download, Eye, FileText, RefreshCw, Send, Sparkles, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Eye, FileText, Mail, RefreshCw, Send, Sparkles, XCircle } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
+import { useRouter } from '@/core/router/RouterContext';
+import { apiClient } from '@/services/api/client';
 import { documentsApi, type DocumentRecordDto } from '@/services/api/supplyChainApi';
 
 interface DocumentCenterPanelProps {
@@ -29,6 +31,7 @@ export const DocumentCenterPanel: React.FC<DocumentCenterPanelProps> = ({
   allowGenerate = true,
   extraDocTypes = [],
 }) => {
+  const { navigate } = useRouter();
   const [docs, setDocs] = useState<DocumentRecordDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -140,6 +143,28 @@ export const DocumentCenterPanel: React.FC<DocumentCenterPanelProps> = ({
     }
   };
 
+  const handleSendMail = async (doc: DocumentRecordDto) => {
+    setBusyId(doc.documentId);
+    setErrorMsg(null);
+    try {
+      const res = await apiClient.post<{ ok: boolean; item?: { commId: string } }>('/sales/communications/draft', {
+        orderNumber: orderId || doc.entityId,
+        type: doc.title.toLowerCase().includes('confirmation') ? 'Delivery Promise Confirmation' : 'Order Acknowledgement',
+        docTitle: doc.title,
+        attachmentDocId: doc.documentId,
+        attachmentFileName: `${doc.documentNumber || doc.documentId}.pdf`,
+      });
+      if (res?.item?.commId) {
+        sessionStorage.setItem('m360_selected_comm_id', res.item.commId);
+      }
+      navigate('/app/sales/communications');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to draft email for document.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const docButtons = [{ docType, label: `Generate ${docType.replace(/_/g, ' ').toUpperCase()}` }, ...extraDocTypes];
 
   return (
@@ -218,6 +243,10 @@ export const DocumentCenterPanel: React.FC<DocumentCenterPanelProps> = ({
                       <Button size="sm" variant="secondary" disabled={busyId === doc.documentId} onClick={() => void handleDownload(doc)}>
                         <Download className="w-3 h-3 mr-1" />
                         PDF
+                      </Button>
+                      <Button size="sm" variant="secondary" disabled={busyId === doc.documentId} onClick={() => void handleSendMail(doc)}>
+                        <Mail className="w-3 h-3 mr-1" />
+                        Send Mail
                       </Button>
                       {doc.status === 'draft' && (
                         <>

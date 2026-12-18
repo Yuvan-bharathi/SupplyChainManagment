@@ -23,7 +23,7 @@ export const LoginView: React.FC = () => {
   const [filter, setFilter] = useState('');
   const isDev = import.meta.env.DEV;
 
-  const allowedPersonaIds = new Set(['USR-02', 'USR-03', 'USR-05', 'USR-06', 'USR-07']);
+  const allowedPersonaIds = new Set(['USR-02', 'USR-03', 'USR-05', 'USR-06', 'USR-07', 'USR-11']);
 
   const filteredPersonas = isDev
     ? DEV_PLATFORM_PERSONAS.filter((p) => {

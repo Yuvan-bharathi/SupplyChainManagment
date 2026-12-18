@@ -8,84 +8,97 @@ import { DeferredRouteView } from '@/app/views/DeferredRouteView';
 import { AccessDeniedView } from '@/app/views/AccessDeniedView';
 import { ParamRouteView } from '@/app/views/ParamRouteView';
 
-// Domain views
-import { CommandCentreView } from '@/domain/command-centre/CommandCentreView';
-import { CustomerOrderManagementModule } from '@/domain/customer-orders/CustomerOrderManagementModule';
-import { LiveOrdersView } from '@/domain/live-orders/LiveOrdersView';
-import { SalesDashboardView } from '@/domain/sales/SalesDashboardView';
-import { CustomersView } from '@/domain/sales/CustomersView';
-import { IncomingPoInboxView } from '@/domain/sales/IncomingPoInboxView';
-import { CreateOrderView } from '@/domain/sales/CreateOrderView';
-import { OrderBookView } from '@/domain/sales/OrderBookView';
-import { OrderValidationView } from '@/domain/sales/OrderValidationView';
-import { FeasibilityWorkspaceView } from '@/domain/sales/FeasibilityWorkspaceView';
-import { SalesOrderDetailView } from '@/domain/sales/SalesOrderDetailView';
-import { CustomerCommunicationView } from '@/domain/sales/CustomerCommunicationView';
-import { PlantHeadDashboardView } from '@/domain/plant-head/PlantHeadDashboardView';
-import { ApprovalQueueView } from '@/domain/plant-head/ApprovalQueueView';
-import { FeasibilityReviewView } from '@/domain/plant-head/FeasibilityReviewView';
-import { OrderRiskMonitorView } from '@/domain/plant-head/OrderRiskMonitorView';
-import { PlantOperationsView } from '@/domain/plant-head/PlantOperationsView';
-import { ProductionCapacityView } from '@/domain/plant-head/ProductionCapacityView';
-import { SupplyChainOverviewView } from '@/domain/plant-head/SupplyChainOverviewView';
-import { ApprovalHistoryView } from '@/domain/plant-head/ApprovalHistoryView';
-import { OperationalAlertsView } from '@/domain/plant-head/OperationalAlertsView';
-import { PlantHeadOrderOverviewView } from '@/domain/plant-head/PlantHeadOrderOverviewView';
-import { PlantHeadSupplierOverviewView } from '@/domain/plant-head/PlantHeadSupplierOverviewView';
-import { PlantHeadLogisticsOverviewView } from '@/domain/plant-head/PlantHeadLogisticsOverviewView';
-import { PlantHeadWarehouseOverviewView } from '@/domain/plant-head/PlantHeadWarehouseOverviewView';
-import { OrderDetailView } from '@/domain/orders/OrderDetailView';
-import {
-  WarehouseCommandCenterView,
-  MaterialReceivingGRNView,
-  WarehouseInventoryView,
-  MaterialIssueRequestsView,
-  WarehouseTransfersView,
-  StockAuditReconciliationView,
-  FinishedGoodsReadinessView,
-  InventoryExceptionsAlertsView,
-  WarehousePerformanceAnalyticsView,
-  WarehouseProductionOrdersView,
-} from '@/domain/warehouse/WarehouseWorkspaceViews';
-import { InventoryView } from '@/domain/inventory/InventoryView';
-import { InventorySubViews } from '@/domain/inventory/InventorySubViews';
-import { ProcurementDashboardView } from '@/domain/procurement/ProcurementDashboardView';
-import { PurchaseRequisitionsView } from '@/domain/procurement/PurchaseRequisitionsView';
-import { SourcingRfqManagementView } from '@/domain/procurement/SourcingRfqManagementView';
-import { PurchaseOrderManagementView } from '@/domain/procurement/PurchaseOrderManagementView';
-import { SupplierManagementView } from '@/domain/procurement/SupplierManagementView';
-import { PurchaseOrderDeliveryExpeditingView } from '@/domain/procurement/PurchaseOrderDeliveryExpeditingView';
-import { GoodsReceiptInvoiceMatchingView } from '@/domain/procurement/GoodsReceiptInvoiceMatchingView';
-import { ContractsAgreementsView } from '@/domain/procurement/ContractsAgreementsView';
-import { ProcurementAnalyticsSpendView } from '@/domain/procurement/ProcurementAnalyticsSpendView';
-import { ApprovalsView } from '@/domain/approvals/ApprovalsView';
-import { ExceptionsView } from '@/domain/exceptions/ExceptionsView';
-import { InboundView } from '@/domain/inbound/InboundView';
-import { LogisticsView } from '@/domain/logistics/LogisticsView';
-import {
-  LogisticsCommandCenterView,
-  ShipmentDispatchPlanningView,
-  TransportationManagementView,
-  ShipmentTrackingView,
-  ShippingDocumentationView,
-  DeliveryRiskExceptionsView,
-  LogisticsPerformanceAnalyticsView,
-} from '@/domain/logistics/LogisticsWorkspaceViews';
-import { AgentOpsView } from '@/domain/agent-ops/AgentOpsView';
+const lazyNamed = <T extends React.ComponentType<any>>(
+  loader: () => Promise<Record<string, any>>,
+  exportName: string,
+) =>
+  React.lazy(async () => {
+    const mod = await loader();
+    return { default: mod[exportName] as T };
+  });
 
-// The agent flow demo is self-contained and fairly large, so it loads as its own chunk.
-const AgentFlowView = React.lazy(() =>
-  import('@/domain/agent-flow/AgentFlowView').then((m) => ({ default: m.AgentFlowView })),
-);
-import { AnalyticsView } from '@/domain/analytics/AnalyticsView';
-import { AuditView } from '@/domain/audit/AuditView';
-import { SuppliersView } from '@/domain/suppliers/SuppliersView';
-import { ProductionView } from '@/domain/production/ProductionView';
-import { ReturnsView } from '@/domain/returns/ReturnsView';
-import { ReturnDetailView } from '@/domain/returns/ReturnDetailView';
-import { DebitNotesView } from '@/domain/returns/DebitNotesView';
-import { AdminView } from '@/domain/admin/AdminView';
-import { WorkspaceProfileView } from '@/domain/workspaces/WorkspaceProfileView';
+// Domain views (code-split per view for fast initial load)
+const CommandCentreView = lazyNamed(() => import('@/domain/command-centre/CommandCentreView'), 'CommandCentreView');
+const CustomerOrderManagementModule = lazyNamed(() => import('@/domain/customer-orders/CustomerOrderManagementModule'), 'CustomerOrderManagementModule');
+const LiveOrdersView = lazyNamed(() => import('@/domain/live-orders/LiveOrdersView'), 'LiveOrdersView');
+const SalesDashboardView = lazyNamed(() => import('@/domain/sales/SalesDashboardView'), 'SalesDashboardView');
+const CustomersView = lazyNamed(() => import('@/domain/sales/CustomersView'), 'CustomersView');
+const IncomingPoInboxView = lazyNamed(() => import('@/domain/sales/IncomingPoInboxView'), 'IncomingPoInboxView');
+const CreateOrderView = lazyNamed(() => import('@/domain/sales/CreateOrderView'), 'CreateOrderView');
+const OrderBookView = lazyNamed(() => import('@/domain/sales/OrderBookView'), 'OrderBookView');
+const OrderValidationView = lazyNamed(() => import('@/domain/sales/OrderValidationView'), 'OrderValidationView');
+const FeasibilityWorkspaceView = lazyNamed(() => import('@/domain/sales/FeasibilityWorkspaceView'), 'FeasibilityWorkspaceView');
+const SalesOrderDetailView = lazyNamed(() => import('@/domain/sales/SalesOrderDetailView'), 'SalesOrderDetailView');
+const CustomerCommunicationView = lazyNamed(() => import('@/domain/sales/CustomerCommunicationView'), 'CustomerCommunicationView');
+const PlantHeadDashboardView = lazyNamed(() => import('@/domain/plant-head/PlantHeadDashboardView'), 'PlantHeadDashboardView');
+const ApprovalQueueView = lazyNamed(() => import('@/domain/plant-head/ApprovalQueueView'), 'ApprovalQueueView');
+const FeasibilityReviewView = lazyNamed(() => import('@/domain/plant-head/FeasibilityReviewView'), 'FeasibilityReviewView');
+const OrderRiskMonitorView = lazyNamed(() => import('@/domain/plant-head/OrderRiskMonitorView'), 'OrderRiskMonitorView');
+const PlantOperationsView = lazyNamed(() => import('@/domain/plant-head/PlantOperationsView'), 'PlantOperationsView');
+const ProductionCapacityView = lazyNamed(() => import('@/domain/plant-head/ProductionCapacityView'), 'ProductionCapacityView');
+const SupplyChainOverviewView = lazyNamed(() => import('@/domain/plant-head/SupplyChainOverviewView'), 'SupplyChainOverviewView');
+const ApprovalHistoryView = lazyNamed(() => import('@/domain/plant-head/ApprovalHistoryView'), 'ApprovalHistoryView');
+const OperationalAlertsView = lazyNamed(() => import('@/domain/plant-head/OperationalAlertsView'), 'OperationalAlertsView');
+const PlantHeadOrderOverviewView = lazyNamed(() => import('@/domain/plant-head/PlantHeadOrderOverviewView'), 'PlantHeadOrderOverviewView');
+const PlantHeadSupplierOverviewView = lazyNamed(() => import('@/domain/plant-head/PlantHeadSupplierOverviewView'), 'PlantHeadSupplierOverviewView');
+const PlantHeadLogisticsOverviewView = lazyNamed(() => import('@/domain/plant-head/PlantHeadLogisticsOverviewView'), 'PlantHeadLogisticsOverviewView');
+const PlantHeadWarehouseOverviewView = lazyNamed(() => import('@/domain/plant-head/PlantHeadWarehouseOverviewView'), 'PlantHeadWarehouseOverviewView');
+const MailWatcherAdminView = lazyNamed(() => import('@/domain/plant-head/MailWatcherAdminView'), 'MailWatcherAdminView');
+const OrderDetailView = lazyNamed(() => import('@/domain/orders/OrderDetailView'), 'OrderDetailView');
+const WarehouseCommandCenterView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'WarehouseCommandCenterView');
+const MaterialReceivingGRNView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'MaterialReceivingGRNView');
+const WarehouseInventoryView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'WarehouseInventoryView');
+const MaterialIssueRequestsView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'MaterialIssueRequestsView');
+const WarehouseTransfersView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'WarehouseTransfersView');
+const StockAuditReconciliationView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'StockAuditReconciliationView');
+const FinishedGoodsReadinessView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'FinishedGoodsReadinessView');
+const InventoryExceptionsAlertsView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'InventoryExceptionsAlertsView');
+const WarehousePerformanceAnalyticsView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'WarehousePerformanceAnalyticsView');
+const WarehouseProductionOrdersView = lazyNamed(() => import('@/domain/warehouse/WarehouseWorkspaceViews'), 'WarehouseProductionOrdersView');
+const InventoryView = lazyNamed(() => import('@/domain/inventory/InventoryView'), 'InventoryView');
+const InventorySubViews = lazyNamed(() => import('@/domain/inventory/InventorySubViews'), 'InventorySubViews');
+const ProcurementDashboardView = lazyNamed(() => import('@/domain/procurement/ProcurementDashboardView'), 'ProcurementDashboardView');
+const PurchaseRequisitionsView = lazyNamed(() => import('@/domain/procurement/PurchaseRequisitionsView'), 'PurchaseRequisitionsView');
+const SourcingRfqManagementView = lazyNamed(() => import('@/domain/procurement/SourcingRfqManagementView'), 'SourcingRfqManagementView');
+const PurchaseOrderManagementView = lazyNamed(() => import('@/domain/procurement/PurchaseOrderManagementView'), 'PurchaseOrderManagementView');
+const SupplierManagementView = lazyNamed(() => import('@/domain/procurement/SupplierManagementView'), 'SupplierManagementView');
+const PurchaseOrderDeliveryExpeditingView = lazyNamed(() => import('@/domain/procurement/PurchaseOrderDeliveryExpeditingView'), 'PurchaseOrderDeliveryExpeditingView');
+const GoodsReceiptInvoiceMatchingView = lazyNamed(() => import('@/domain/procurement/GoodsReceiptInvoiceMatchingView'), 'GoodsReceiptInvoiceMatchingView');
+const ContractsAgreementsView = lazyNamed(() => import('@/domain/procurement/ContractsAgreementsView'), 'ContractsAgreementsView');
+const ProcurementAnalyticsSpendView = lazyNamed(() => import('@/domain/procurement/ProcurementAnalyticsSpendView'), 'ProcurementAnalyticsSpendView');
+const ApprovalsView = lazyNamed(() => import('@/domain/approvals/ApprovalsView'), 'ApprovalsView');
+const ExceptionsView = lazyNamed(() => import('@/domain/exceptions/ExceptionsView'), 'ExceptionsView');
+const InboundView = lazyNamed(() => import('@/domain/inbound/InboundView'), 'InboundView');
+const LogisticsView = lazyNamed(() => import('@/domain/logistics/LogisticsView'), 'LogisticsView');
+const LogisticsCommandCenterView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'LogisticsCommandCenterView');
+const ShipmentDispatchPlanningView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'ShipmentDispatchPlanningView');
+const TransportationManagementView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'TransportationManagementView');
+const ShipmentTrackingView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'ShipmentTrackingView');
+const ShippingDocumentationView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'ShippingDocumentationView');
+const DeliveryRiskExceptionsView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'DeliveryRiskExceptionsView');
+const LogisticsPerformanceAnalyticsView = lazyNamed(() => import('@/domain/logistics/LogisticsWorkspaceViews'), 'LogisticsPerformanceAnalyticsView');
+const AgentOpsView = lazyNamed(() => import('@/domain/agent-ops/AgentOpsView'), 'AgentOpsView');
+const AgentFlowView = lazyNamed(() => import('@/domain/agent-flow/AgentFlowView'), 'AgentFlowView');
+const AnalyticsView = lazyNamed(() => import('@/domain/analytics/AnalyticsView'), 'AnalyticsView');
+const AuditView = lazyNamed(() => import('@/domain/audit/AuditView'), 'AuditView');
+const SuppliersView = lazyNamed(() => import('@/domain/suppliers/SuppliersView'), 'SuppliersView');
+const ProductionView = lazyNamed(() => import('@/domain/production/ProductionView'), 'ProductionView');
+const PpcDashboardView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcDashboardView');
+const PpcRequirementsView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcRequirementsView');
+const PpcPlanningWorkspaceView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcPlanningWorkspaceView');
+const PpcScheduleBoardView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcScheduleBoardView');
+const PpcCapacityView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcCapacityView');
+const PpcMaterialReadinessView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcMaterialReadinessView');
+const PpcOrdersView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcOrdersView');
+const PpcMonitoringView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcMonitoringView');
+const PpcExceptionsView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcExceptionsView');
+const PpcReportsView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcReportsView');
+const PpcNotificationsView = lazyNamed(() => import('@/domain/ppc/PpcWorkspaceViews'), 'PpcNotificationsView');
+const ReturnsView = lazyNamed(() => import('@/domain/returns/ReturnsView'), 'ReturnsView');
+const ReturnDetailView = lazyNamed(() => import('@/domain/returns/ReturnDetailView'), 'ReturnDetailView');
+const DebitNotesView = lazyNamed(() => import('@/domain/returns/DebitNotesView'), 'DebitNotesView');
+const AdminView = lazyNamed(() => import('@/domain/admin/AdminView'), 'AdminView');
+const WorkspaceProfileView = lazyNamed(() => import('@/domain/workspaces/WorkspaceProfileView'), 'WorkspaceProfileView');
 
 export const AppRoutes: React.FC = () => {
   const { matchedRoute, pathname, params, isNotFound, isDeferred, navigate } = useRouter();
@@ -137,7 +150,8 @@ export const AppRoutes: React.FC = () => {
   }
 
   // 6. Matched Canonical Views
-  switch (matchedRoute?.path) {
+  const renderCanonicalView = () => {
+    switch (matchedRoute?.path) {
     case '/app/dashboard':
       return currentUser.role === 'Order Manager' ? (
         <SalesDashboardView />
@@ -149,6 +163,8 @@ export const AppRoutes: React.FC = () => {
         <ProcurementDashboardView onNavigate={navigate} />
       ) : currentUser.role === 'Warehouse / Receiving User' ? (
         <WarehouseCommandCenterView />
+      ) : currentUser.role === 'Production Planner / Viewer' ? (
+        <PpcDashboardView />
       ) : (
         <CommandCentreView onNavigate={navigate} />
       );
@@ -332,6 +348,8 @@ export const AppRoutes: React.FC = () => {
       return <ApprovalHistoryView />;
     case '/app/plant-head/alerts':
       return <OperationalAlertsView />;
+    case '/app/plant-head/mail-watcher':
+      return <MailWatcherAdminView />;
     case '/app/sales/dashboard':
       return <SalesDashboardView />;
     case '/app/sales/customers':
@@ -378,6 +396,28 @@ export const AppRoutes: React.FC = () => {
     case '/app/production':
     case '/app/production/readiness':
       return <ProductionView />;
+    case '/app/production/dashboard':
+      return <PpcDashboardView />;
+    case '/app/production/requirements':
+      return <PpcRequirementsView />;
+    case '/app/production/planning':
+      return <PpcPlanningWorkspaceView />;
+    case '/app/production/schedule':
+      return <PpcScheduleBoardView />;
+    case '/app/production/capacity':
+      return <PpcCapacityView />;
+    case '/app/production/material-readiness':
+      return <PpcMaterialReadinessView />;
+    case '/app/production/orders':
+      return <PpcOrdersView />;
+    case '/app/production/monitoring':
+      return <PpcMonitoringView />;
+    case '/app/production/exceptions':
+      return <PpcExceptionsView />;
+    case '/app/production/reports':
+      return <PpcReportsView />;
+    case '/app/production/notifications':
+      return <PpcNotificationsView />;
 
     case '/app/returns':
       return <ReturnsView />;
@@ -406,5 +446,12 @@ export const AppRoutes: React.FC = () => {
         return <ParamRouteView route={matchedRoute} params={params} />;
       }
       return <NotFoundView />;
-  }
+    }
+  };
+
+  return (
+    <React.Suspense fallback={<GearLoader label="Loading workspace..." />}>
+      {renderCanonicalView()}
+    </React.Suspense>
+  );
 };

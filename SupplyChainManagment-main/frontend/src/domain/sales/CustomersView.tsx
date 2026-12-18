@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Building2, Edit3, Mail, MapPin, PackageCheck, Phone, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Building2, Edit3, Mail, MapPin, PackageCheck, Phone, Plus, Search, Trash2 } from 'lucide-react';
 import { Card } from '@/components/primitives/Card';
 import { Badge } from '@/components/primitives/Badge';
 import { Button } from '@/components/primitives/Button';
@@ -195,33 +195,82 @@ export const CustomersView: React.FC = () => {
     });
   }, [customers, search, typeFilter, statusFilter]);
 
-  const handleSaveCustomer = (e: React.FormEvent) => {
+  const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
-    if (editingId) {
-      setCustomers((prev) =>
-        prev.map((c) =>
-          c.id === editingId
-            ? { ...c, name: formName.trim(), customerType: formType, gstin: formGstin || c.gstin, paymentTerms: formTerms }
-            : c,
-        ),
-      );
-    } else {
-      const created: ExtendedCustomer = {
-        ...SEED_CUSTOMERS[0],
-        id: `CUST-${1000 + customers.length + 1}`,
-        name: formName.trim(),
-        customerType: formType,
-        gstin: formGstin.trim() || '33AABCU0000A1Z1',
-        paymentTerms: formTerms,
-        status: 'Active',
-      };
-      setCustomers((prev) => [created, ...prev]);
+    const payload = {
+      name: formName.trim(),
+      type: formType,
+      gstin: formGstin.trim() || '33AABCU0000A1Z1',
+      contact: 'Sales Contact',
+      email: 'orders@customer.com',
+      phone: '+91 44 0000 0000',
+      paymentTerms: formTerms,
+      deliveryLocation: 'Chennai, TN',
+    };
+    try {
+      if (editingId) {
+        const current = customers.find((c) => c.id === editingId);
+        const res = await apiClient.patch<{ ok: boolean; customer: any }>(
+          `/sales/customers/${encodeURIComponent(editingId)}`,
+          {
+            ...payload,
+            contact: current?.contactPerson || payload.contact,
+            email: current?.email || payload.email,
+            phone: current?.phone || payload.phone,
+            deliveryLocation: current?.deliveryLocation || payload.deliveryLocation,
+          },
+        );
+        const saved = res?.customer;
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.id === editingId
+              ? {
+                  ...c,
+                  name: saved?.name ?? payload.name,
+                  customerType: (saved?.type as any) ?? formType,
+                  gstin: saved?.gstin ?? payload.gstin,
+                  paymentTerms: saved?.paymentTerms ?? formTerms,
+                }
+              : c,
+          ),
+        );
+      } else {
+        const res = await apiClient.post<{ ok: boolean; customer: any }>('/sales/customers', payload);
+        const saved = res?.customer;
+        const created: ExtendedCustomer = {
+          ...SEED_CUSTOMERS[0],
+          id: saved?.customer_id || saved?.id || `CUST-${1000 + customers.length + 1}`,
+          name: saved?.name || payload.name,
+          customerType: (saved?.type as any) || formType,
+          gstin: saved?.gstin || payload.gstin,
+          contactPerson: saved?.contact || payload.contact,
+          email: saved?.email || payload.email,
+          phone: saved?.phone || payload.phone,
+          paymentTerms: saved?.paymentTerms || formTerms,
+          deliveryLocation: saved?.deliveryLocation || payload.deliveryLocation,
+          status: 'Active',
+        };
+        setCustomers((prev) => [created, ...prev]);
+      }
+      setShowForm(false);
+      setEditingId(null);
+      setFormName('');
+      setFormGstin('');
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Failed to save customer.');
     }
-    setShowForm(false);
-    setEditingId(null);
-    setFormName('');
-    setFormGstin('');
+  };
+
+  const handleDeleteCustomer = async (c: ExtendedCustomer) => {
+    if (!window.confirm(`Delete customer ${c.name} (${c.id})?`)) return;
+    try {
+      await apiClient.delete(`/sales/customers/${encodeURIComponent(c.id)}`);
+      setCustomers((prev) => prev.filter((item) => item.id !== c.id));
+      if (selectedId === c.id) setSelectedId(null);
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Failed to delete customer.');
+    }
   };
 
   if (selected) {
@@ -670,6 +719,14 @@ export const CustomersView: React.FC = () => {
                       }}
                     >
                       <Edit3 className="w-3.5 h-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Delete customer"
+                      onClick={() => void handleDeleteCustomer(c)}
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
                     </Button>
                   </td>
                 </tr>

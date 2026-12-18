@@ -31,14 +31,23 @@ def _read_table(table_name: str) -> List[Dict[str, Any]]:
         ) from exc
 
 
+_PG_REACHABLE_CACHE: tuple[float, bool] = (0.0, False)
+
+
 def _pg_host_reachable(dsn: str) -> bool:
+    global _PG_REACHABLE_CACHE
+    now = datetime.now(timezone.utc).timestamp()
+    if not _PG_REACHABLE_CACHE[1] and (now - _PG_REACHABLE_CACHE[0]) < 30.0:
+        return False
     try:
         parsed = urlparse(dsn.replace("postgresql+psycopg://", "postgresql://"))
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or 5432
-        with socket.create_connection((host, port), timeout=0.8):
+        with socket.create_connection((host, port), timeout=0.4):
+            _PG_REACHABLE_CACHE = (now, True)
             return True
     except Exception:
+        _PG_REACHABLE_CACHE = (now, False)
         return False
 
 
@@ -215,6 +224,20 @@ async def decide_plant_head_approval(approval_id: str, payload: ApprovalDecision
                 "updatedAt": now_iso,
             },
         )
+        email_id = str(order.get("sourceEmailId") or "").strip()
+        if email_id:
+            inbox = _read_table("sales_po_inbox")
+            po = next((r for r in inbox if r.get("emailId") == email_id or r.get("id") == email_id), None)
+            if po:
+                upsert_redis_row(
+                    "sales_po_inbox",
+                    "emailId",
+                    {
+                        **po,
+                        "workflowStage": "PLANT_HEAD_APPROVED" if is_approved else "PLANT_HEAD_REJECTED",
+                        "workflowUpdatedAt": now_iso,
+                    },
+                )
         if is_approved:
             po_num = str(order.get("poNumber") or order_id)
             cust_name = str(order.get("customerName") or "Customer")
@@ -424,3 +447,81 @@ async def get_warehouse_overview_readonly():
         },
         "source": "redis+postgres" if pg_wh is not None else "redis",
     }
+
+
+# ----------------------------------------------------------------------------
+# MAIL WATCHER ADMIN CONFIGURATION (Plant Head Admin)
+# ----------------------------------------------------------------------------
+class MailWatcherConfigPayload(BaseModel):
+    enabled: bool = True
+    imapHost: str = "imap.gmail.com"
+    imapPort: int = 993
+    imapUser: str = ""
+    imapPassword: str = ""
+    keywords: List[str] = ["po", "purchase order"]
+    allowedExtensions: List[str] = [".pdf"]
+    matchMode: str = "keyword_or_attachment"
+    pollIntervalSeconds: int = 30
+    lookbackDays: int = 30
+    sinceDate: str = ""
+    includeSpam: bool = True
+    maxEmailsPerFolder: int = 15
+
+
+def _get_redis_raw():
+    import os
+    import redis
+    url = os.getenv("REDIS_URL", "redis://localhost:6379/0").strip()
+    return redis.from_url(url, decode_responses=True, protocol=2, socket_connect_timeout=2)
+
+
+@router.get("/mail-watcher-config")
+async def get_mail_watcher_config():
+    import json
+    import os
+    from scripts.mail_watcher_redis import load_watcher_config
+
+    r = _get_redis_raw()
+    cfg = load_watcher_config(r)
+    prefix = (os.getenv("REDIS_KEY_PREFIX") or "scm").strip()
+    status_raw = r.get(f"{prefix}:mail_watcher:status")
+    status_obj = json.loads(status_raw) if status_raw else {}
+
+    safe_cfg = {k: v for k, v in cfg.items() if k != "imapPassword"}
+    safe_cfg["hasPassword"] = bool(cfg.get("imapPassword"))
+    return {"config": safe_cfg, "status": status_obj}
+
+
+@router.post("/mail-watcher-config")
+async def update_mail_watcher_config(payload: MailWatcherConfigPayload):
+    import json
+    import os
+    from scripts.mail_watcher_redis import _config_file, load_watcher_config
+
+    r = _get_redis_raw()
+    current = load_watcher_config(r)
+    data = payload.model_dump()
+    if not data.get("imapPassword"):
+        data["imapPassword"] = current.get("imapPassword") or ""
+
+    _config_file().write_text(json.dumps(data, indent=2), encoding="utf-8")
+    prefix = (os.getenv("REDIS_KEY_PREFIX") or "scm").strip()
+    r.set(f"{prefix}:mail_watcher:config", json.dumps(data))
+
+    safe_cfg = {k: v for k, v in data.items() if k != "imapPassword"}
+    safe_cfg["hasPassword"] = bool(data.get("imapPassword"))
+    return {"ok": True, "config": safe_cfg}
+
+
+@router.post("/mail-watcher-config/poll-now")
+async def poll_mail_watcher_now():
+    import json
+    import os
+    from scripts.mail_watcher_redis import poll_once
+
+    r = _get_redis_raw()
+    ingested = poll_once(r)
+    prefix = (os.getenv("REDIS_KEY_PREFIX") or "scm").strip()
+    status_raw = r.get(f"{prefix}:mail_watcher:status")
+    status_obj = json.loads(status_raw) if status_raw else {}
+    return {"ok": True, "ingested": ingested, "status": status_obj}

@@ -25,6 +25,9 @@ class HttpApiClient {
     tenantId: 'T001',
     plantId: 'P01',
   };
+  private inFlightGets = new Map<string, Promise<unknown>>();
+  private getCache = new Map<string, { ts: number; data: unknown }>();
+  private readonly GET_CACHE_TTL_MS = 2000;
 
   public setContext(next: Partial<ApiContextHeaders>): void {
     this.context = { ...this.context, ...next };
@@ -69,31 +72,72 @@ class HttpApiClient {
       }
     }
 
+    const urlStr = url.toString();
+
+    if (method === 'GET') {
+      const cached = this.getCache.get(urlStr);
+      if (cached && Date.now() - cached.ts < this.GET_CACHE_TTL_MS) {
+        return cached.data as T;
+      }
+      const existing = this.inFlightGets.get(urlStr);
+      if (existing) {
+        return existing as Promise<T>;
+      }
+    } else {
+      this.getCache.clear();
+    }
+
     const extraHeaders: Record<string, string> = {};
     if (options?.idempotencyKey) {
       extraHeaders['Idempotency-Key'] = options.idempotencyKey;
     }
 
-    const response = await fetch(url.toString(), {
-      method,
-      credentials: 'include',
-      headers: this.buildHeaders(extraHeaders),
-      body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
-    });
+    const run = async (): Promise<T> => {
+      const response = await fetch(urlStr, {
+        method,
+        credentials: 'include',
+        headers: this.buildHeaders(extraHeaders),
+        body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
 
-    const json = await response.json().catch(() => null);
+      const contentType = response.headers.get('content-type') || '';
+      const payload = contentType.includes('application/json')
+        ? await response.json()
+        : await response.text();
 
-    if (!response.ok || (json && json.ok === false)) {
-      const errObj = json?.error;
-      throw new ApiError(
-        response.status,
-        errObj?.code || 'HTTP_ERROR',
-        errObj?.message || `API request failed with status ${response.status}`,
-        errObj?.details
-      );
+      if (!response.ok) {
+        const message =
+          (typeof payload === 'object' && payload !== null && (payload as any)?.error?.message) ||
+          (typeof payload === 'object' && payload !== null && (payload as any)?.detail) ||
+          `API request failed with status ${response.status}`;
+        const code =
+          (typeof payload === 'object' && payload !== null && (payload as any)?.error?.code) ||
+          `HTTP_${response.status}`;
+        const details =
+          typeof payload === 'object' && payload !== null ? (payload as any)?.error?.details : undefined;
+
+        throw new ApiError(response.status, code, message, details);
+      }
+
+      const unwrapped =
+        typeof payload === 'object' && payload !== null && 'data' in payload && (payload as any).data !== undefined
+          ? (payload as any).data
+          : payload;
+      if (method === 'GET') {
+        this.getCache.set(urlStr, { ts: Date.now(), data: unwrapped });
+      }
+      return unwrapped as T;
+    };
+
+    if (method === 'GET') {
+      const promise = run().finally(() => {
+        this.inFlightGets.delete(urlStr);
+      });
+      this.inFlightGets.set(urlStr, promise);
+      return promise;
     }
 
-    return (json?.data ?? json) as T;
+    return run();
   }
 
   /**

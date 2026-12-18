@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 import redis
+
+
+_POOL: Optional[redis.ConnectionPool] = None
+_POOL_URL: Optional[str] = None
+_TABLE_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+_CACHE_TTL_SEC = 1.5
 
 
 def _prefix() -> str:
@@ -12,8 +19,18 @@ def _prefix() -> str:
 
 
 def get_redis_client() -> redis.Redis:
+    global _POOL, _POOL_URL
     url = (os.getenv("REDIS_URL") or "redis://localhost:6379/0").strip()
-    return redis.from_url(url, decode_responses=True, socket_connect_timeout=2.0)
+    if _POOL is None or _POOL_URL != url:
+        _POOL = redis.ConnectionPool.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=2.0,
+            max_connections=32,
+            protocol=2,
+        )
+        _POOL_URL = url
+    return redis.Redis(connection_pool=_POOL)
 
 
 _INITIAL_OPERATIONAL_TABLES: Dict[str, List[Dict[str, Any]]] = {
@@ -69,18 +86,26 @@ def seed_redis_tables(client: Optional[redis.Redis] = None) -> Dict[str, int]:
 
 
 def read_redis_table(table_name: str) -> List[Dict[str, Any]]:
+    now = time.monotonic()
+    if table_name != "sales_po_inbox":
+        cached = _TABLE_CACHE.get(table_name)
+        if cached and (now - cached[0]) < _CACHE_TTL_SEC:
+            return [dict(item) for item in cached[1]]
     r = get_redis_client()
     key = f"{_prefix()}:table:{table_name}"
     raw = r.get(key)
     if raw is None:
         seed_redis_tables(r)
         raw = r.get(key) or "[]"
-    return json.loads(raw)
+    parsed = json.loads(raw)
+    _TABLE_CACHE[table_name] = (now, parsed)
+    return [dict(item) for item in parsed]
 
 
 def upsert_redis_row(table_name: str, pk_field: str, row: Dict[str, Any]) -> Dict[str, Any]:
     r = get_redis_client()
     key = f"{_prefix()}:table:{table_name}"
+    _TABLE_CACHE.pop(table_name, None)
     rows = read_redis_table(table_name)
     pk_val = row.get(pk_field)
     idx = next((i for i, item in enumerate(rows) if item.get(pk_field) == pk_val), None)
@@ -91,6 +116,7 @@ def upsert_redis_row(table_name: str, pk_field: str, row: Dict[str, Any]) -> Dic
         rows.append(row)
         saved = row
     r.set(key, json.dumps(rows))
+    _TABLE_CACHE[table_name] = (time.monotonic(), rows)
     return saved
 
 

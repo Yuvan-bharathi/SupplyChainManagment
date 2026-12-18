@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -24,6 +25,7 @@ from app.routers.auth_routes import router as auth_router
 from app.routers.document_routes import router as document_router
 from app.routers.mutation_routes import router as mutation_router
 from app.routers.plant_head_routes import router as plant_head_router
+from app.routers.ppc_routes import router as ppc_router
 from app.routers.read_routes import router as read_router
 from app.routers.sales_routes import router as sales_router
 from app.services.platform_service import PlatformService
@@ -125,6 +127,7 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=allow_headers,
     )
+    app.add_middleware(GZipMiddleware, minimum_size=500)
 
     @app.exception_handler(HttpError)
     async def handle_http_error(_request: Request, exc: HttpError) -> JSONResponse:
@@ -192,6 +195,7 @@ def create_app(
     app.include_router(agent_trigger_router)
     app.include_router(sales_router)
     app.include_router(plant_head_router)
+    app.include_router(ppc_router)
     app.include_router(document_router)
 
     @app.get("/api/health/database")

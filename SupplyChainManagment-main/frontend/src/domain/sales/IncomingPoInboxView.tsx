@@ -47,6 +47,37 @@ interface PoRecord {
   confidence: number;
   missingFields: string[];
   humanVerified: boolean;
+  isRead?: boolean;
+  workflowStage?: string;
+  salesOrderNumber?: string | null;
+}
+
+const READ_STORAGE_KEY = 'm360_po_inbox_read_ids';
+
+function getLocalReadIds(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(READ_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function getPoFingerprint(r: { poNumber: string; receivedDate: string; attachment: string }): string {
+  return `fp:${r.poNumber}__${r.receivedDate}__${r.attachment}`;
+}
+
+function addLocalReadId(emailId: string, fingerprint?: string): void {
+  try {
+    const ids = getLocalReadIds();
+    ids.add(emailId);
+    if (fingerprint) ids.add(fingerprint);
+    window.localStorage.setItem(READ_STORAGE_KEY, JSON.stringify(Array.from(ids)));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 const INITIAL_RECORDS: PoRecord[] = [
@@ -125,62 +156,91 @@ export const IncomingPoInboxView: React.FC = () => {
   const [missingInfoText, setMissingInfoText] = useState('');
   const [draftingComm, setDraftingComm] = useState(false);
 
+  const openPoItem = (record: PoRecord) => {
+    if (!record.isRead) {
+      addLocalReadId(record.emailId, getPoFingerprint(record));
+      setRecords((prev) =>
+        prev.map((item) => (item.emailId === record.emailId ? { ...item, isRead: true } : item)),
+      );
+      void apiClient.post(`/sales/po-inbox/${encodeURIComponent(record.emailId)}/read`, {}).catch(() => {});
+    }
+    setSelectedId(record.emailId);
+    setEditing(false);
+    setViewMode('detail');
+  };
+
+  const mapRawPo = (r: any): PoRecord => {
+    const localReadIds = getLocalReadIds();
+    const reviewStatus: 'Pending Review' | 'Approved' | 'Rejected' =
+      r.reviewStatus === 'Approved' || r.humanVerified === true
+        ? 'Approved'
+        : r.reviewStatus === 'Rejected' || r.extractionStatus === 'Rejected'
+          ? 'Rejected'
+          : 'Pending Review';
+    const extractionStatus: PoRecord['extractionStatus'] =
+      r.extractionStatus === 'Rejected'
+        ? 'Rejected'
+        : r.extractionStatus === 'Failed'
+          ? 'Failed'
+          : r.extractionStatus === 'Pending'
+            ? 'Pending'
+            : 'Completed';
+    const conf = Number(r.confidence ?? 0.94);
+    const derivedSection: Exclude<InboxSection, 'All Incoming POs'> =
+      reviewStatus === 'Approved'
+        ? 'Approved'
+        : reviewStatus === 'Rejected'
+          ? 'Rejected'
+          : extractionStatus === 'Failed'
+            ? 'Failed Processing'
+            : conf < 0.75 || extractionStatus === 'Pending'
+              ? 'Needs Review'
+              : 'Extraction Completed';
+    const emailId = r.emailId ?? r.id ?? 'EML-NEW';
+    return {
+      emailId,
+      sender: r.sender ?? 'unknown@sender.com',
+      subject: r.subject ?? 'Purchase Order',
+      attachment: r.attachment ?? 'PO.pdf',
+      fileUrl: r.attachmentFile ? `/api/v1/sales/po-inbox/${encodeURIComponent(emailId)}/attachment` : undefined,
+      receivedDate: r.receivedDate ?? '',
+      customerId: r.customerId ?? 'CUST-1001',
+      customerName: r.customer ?? r.customerName ?? 'Customer',
+      poNumber: r.poNumber ?? 'PO-NEW',
+      materialCode: r.materialCode ?? 'MAT-PCB-001',
+      productDescription: r.material ?? r.productDescription ?? 'Component Assembly',
+      quantity: Number(r.quantity ?? 100),
+      uom: r.uom ?? 'PCS',
+      requestedDate: r.requestedDate ?? '2026-12-30',
+      shipTo: r.shipTo ?? 'Chennai Plant (P01)',
+      unitPrice: Number(r.unitPrice ?? 420),
+      currency: r.currency ?? 'INR',
+      paymentTerms: r.paymentTerms ?? 'Net 30',
+      extractionStatus,
+      reviewStatus,
+      section: derivedSection,
+      confidence: conf,
+      missingFields: [],
+      humanVerified: reviewStatus === 'Approved',
+      isRead:
+        Boolean(r.isRead) ||
+        localReadIds.has(String(emailId)) ||
+        localReadIds.has(
+          getPoFingerprint({
+            poNumber: r.poNumber ?? 'PO-NEW',
+            receivedDate: r.receivedDate ?? '',
+            attachment: r.attachment ?? 'PO.pdf',
+          }),
+        ),
+      workflowStage: r.workflowStage ?? undefined,
+      salesOrderNumber: r.salesOrderNumber ?? null,
+    };
+  };
+
   const loadInbox = async () => {
     try {
-      const res = await apiClient.get<{ items?: any[] }>('/sales/po-inbox');
-      const mapped: PoRecord[] = (res.items ?? []).map((r) => {
-        const reviewStatus: 'Pending Review' | 'Approved' | 'Rejected' =
-          r.reviewStatus === 'Approved' || r.humanVerified === true
-            ? 'Approved'
-            : r.reviewStatus === 'Rejected' || r.extractionStatus === 'Rejected'
-              ? 'Rejected'
-              : 'Pending Review';
-        const extractionStatus: PoRecord['extractionStatus'] =
-          r.extractionStatus === 'Rejected'
-            ? 'Rejected'
-            : r.extractionStatus === 'Failed'
-              ? 'Failed'
-              : r.extractionStatus === 'Pending'
-                ? 'Pending'
-                : 'Completed';
-        const conf = Number(r.confidence ?? 0.94);
-        const derivedSection: Exclude<InboxSection, 'All Incoming POs'> =
-          reviewStatus === 'Approved'
-            ? 'Approved'
-            : reviewStatus === 'Rejected'
-              ? 'Rejected'
-              : extractionStatus === 'Failed'
-                ? 'Failed Processing'
-                : conf < 0.75 || extractionStatus === 'Pending'
-                  ? 'Needs Review'
-                  : 'Extraction Completed';
-        return {
-          emailId: r.emailId ?? r.id ?? 'EML-NEW',
-          sender: r.sender ?? 'unknown@sender.com',
-          subject: r.subject ?? 'Purchase Order',
-          attachment: r.attachment ?? 'PO.pdf',
-          fileUrl: r.attachmentFile ? `/api/v1/sales/po-inbox/${encodeURIComponent(r.emailId ?? r.id ?? '')}/attachment` : undefined,
-          receivedDate: r.receivedDate ?? '',
-          customerId: r.customerId ?? 'CUST-1001',
-          customerName: r.customer ?? r.customerName ?? 'Customer',
-          poNumber: r.poNumber ?? 'PO-NEW',
-          materialCode: r.materialCode ?? 'MAT-PCB-001',
-          productDescription: r.material ?? r.productDescription ?? 'Component Assembly',
-          quantity: Number(r.quantity ?? 100),
-          uom: r.uom ?? 'PCS',
-          requestedDate: r.requestedDate ?? '2026-12-30',
-          shipTo: r.shipTo ?? 'Chennai Plant (P01)',
-          unitPrice: Number(r.unitPrice ?? 420),
-          currency: r.currency ?? 'INR',
-          paymentTerms: r.paymentTerms ?? 'Net 30',
-          extractionStatus,
-          reviewStatus,
-          section: derivedSection,
-          confidence: conf,
-          missingFields: [],
-          humanVerified: reviewStatus === 'Approved',
-        };
-      });
+      const res = await apiClient.get<{ items?: any[] }>(`/sales/po-inbox?_t=${Date.now()}`);
+      const mapped: PoRecord[] = (res.items ?? []).map(mapRawPo);
       setRecords(mapped);
       setBanner((prev) => (prev && prev.includes('API request failed') ? null : prev));
       if (mapped.length > 0) setSelectedId((prev) => prev || mapped[0].emailId);
@@ -191,8 +251,34 @@ export const IncomingPoInboxView: React.FC = () => {
 
   useEffect(() => {
     void loadInbox();
-    const timer = setInterval(() => void loadInbox(), 15000);
-    return () => clearInterval(timer);
+    // Real-time SSE stream pushes newly ingested PO emails within milliseconds
+    const es = new EventSource('/api/v1/sales/po-inbox/stream');
+    es.addEventListener('po', (evt: MessageEvent) => {
+      try {
+        const raw = JSON.parse(evt.data);
+        const rec = mapRawPo(raw);
+        setRecords((prev) => {
+          const rest = prev.filter((item) => item.emailId !== rec.emailId);
+          return [rec, ...rest];
+        });
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+    const timer = setInterval(() => {
+      if (!document.hidden) void loadInbox();
+    }, 10000);
+    const onFocus = () => {
+      if (!document.hidden) void loadInbox();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      es.close();
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
   }, []);
   const [viewMode, setViewMode] = useState<'list' | 'detail'>('list');
   const [editing, setEditing] = useState(false);
@@ -276,32 +362,37 @@ export const IncomingPoInboxView: React.FC = () => {
           Upload Customer PO
           <input
             type="file"
-            accept=".pdf,.docx,.xlsx,.txt"
+            accept=".pdf,application/pdf"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (!file) return;
-              const url = URL.createObjectURL(file);
-              const id = `EML-2026-${900 + records.length + 1}`;
-              const created: PoRecord = {
-                ...INITIAL_RECORDS[0],
-                emailId: id,
-                sender: 'Manual Upload',
-                subject: `Uploaded PO: ${file.name}`,
-                attachment: file.name,
-                fileUrl: url,
-                receivedDate: '2026-12-09 16:25',
-                poNumber: `UPL/2026/${900 + records.length + 1}`,
-                extractionStatus: 'Pending',
-                reviewStatus: 'Pending Review',
-                section: 'Needs Review',
-                confidence: 0.92,
-                missingFields: [],
-                humanVerified: false,
+              if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+                setBanner('Please upload a valid PDF Purchase Order file (.pdf).');
+                return;
+              }
+              setBanner(`Uploading & extracting PDF ${file.name}...`);
+              const reader = new FileReader();
+              reader.onload = async () => {
+                try {
+                  const contentBase64 = typeof reader.result === 'string' ? reader.result : '';
+                  const res = await apiClient.post<{ ok: boolean; item: { emailId: string; poNumber: string } }>(
+                    '/sales/po-inbox/upload',
+                    { fileName: file.name, contentBase64 },
+                  );
+                  await loadInbox();
+                  if (res?.item?.emailId) {
+                    setSelectedId(res.item.emailId);
+                    setEditing(false);
+                    setViewMode('detail');
+                    setBanner(`Uploaded PDF ${file.name} and extracted PO ${res.item.poNumber}.`);
+                  }
+                } catch (err) {
+                  setBanner(err instanceof Error ? err.message : 'PDF upload failed.');
+                }
               };
-              setRecords((prev) => [created, ...prev]);
-              setSelectedId(id);
-              setBanner(`Uploaded ${file.name}. Click "Retry extraction" to run Intake Agent.`);
+              reader.readAsDataURL(file);
+              e.target.value = '';
             }}
           />
         </label>
@@ -411,23 +502,31 @@ export const IncomingPoInboxView: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                filtered.map((r) => (
+                filtered.map((r) => {
+                  const isUnread = !r.isRead;
+                  return (
                   <tr
                     key={r.emailId}
-                    onClick={() => {
-                      setSelectedId(r.emailId);
-                      setEditing(false);
-                      setViewMode('detail');
-                    }}
-                    className={`cursor-pointer hover:bg-[var(--bg-surface-hover)] ${
-                      selected?.emailId === r.emailId ? 'bg-purple-50/50' : ''
+                    onClick={() => openPoItem(r)}
+                    className={`cursor-pointer transition-colors ${
+                      isUnread
+                        ? 'bg-purple-50/80 hover:bg-purple-100/70 border-l-4 border-l-[var(--brand-purple)]'
+                        : 'hover:bg-[var(--bg-surface-hover)]'
                     }`}
                   >
                     <td className="py-2.5 pr-3 font-mono font-semibold text-[var(--text-primary)] whitespace-nowrap">
+                      {isUnread && (
+                        <span
+                          className="inline-block w-2 h-2 rounded-full bg-[var(--brand-purple)] mr-2 align-middle"
+                          title="Unread PO"
+                        />
+                      )}
                       {r.poNumber}
                     </td>
-                    <td className="py-2.5 pr-3 max-w-[200px] truncate">{r.customerName}</td>
-                    <td className="py-2.5 pr-3 font-mono max-w-[200px] truncate text-[var(--text-secondary)]">
+                    <td className={`py-2.5 pr-3 max-w-[200px] truncate ${isUnread ? 'font-semibold text-[var(--text-primary)]' : ''}`}>
+                      {r.customerName}
+                    </td>
+                    <td className={`py-2.5 pr-3 font-mono max-w-[200px] truncate ${isUnread ? 'font-medium text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
                       {r.attachment}
                     </td>
                     <td className="py-2.5 pr-3 whitespace-nowrap text-[var(--text-secondary)]">
@@ -460,19 +559,18 @@ export const IncomingPoInboxView: React.FC = () => {
                     <td className="py-2.5 text-right whitespace-nowrap">
                       <Button
                         size="sm"
-                        variant="secondary"
+                        variant={isUnread ? 'primary' : 'secondary'}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedId(r.emailId);
-                          setEditing(false);
-                          setViewMode('detail');
+                          openPoItem(r);
                         }}
                       >
                         Review
                       </Button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -604,6 +702,21 @@ export const IncomingPoInboxView: React.FC = () => {
                 <div className="text-[var(--text-muted)]">Ship-to Address</div>
                 <div className="font-medium">{selected.shipTo}</div>
               </div>
+              {selected.workflowStage && (
+                <div className="col-span-2">
+                  <div className="text-[var(--text-muted)]">PO Workflow &amp; Approval Status</div>
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <Badge variant={selected.workflowStage === 'SALES_ORDER_CREATED' || selected.workflowStage === 'PLANT_HEAD_APPROVED' ? 'green' : selected.workflowStage.includes('REJECTED') ? 'red' : 'orange'}>
+                      {selected.workflowStage.replace(/_/g, ' ')}
+                    </Badge>
+                    {selected.salesOrderNumber && (
+                      <span className="font-mono font-semibold text-emerald-700">
+                        Sales Order: {selected.salesOrderNumber}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* E. Actions */}
@@ -637,13 +750,13 @@ export const IncomingPoInboxView: React.FC = () => {
                     }
                     navigate('/app/sales/validation');
                   } catch (err) {
-                    setBanner(err instanceof Error ? err.message : 'Failed to convert PO to Sales Order.');
+                    setBanner(err instanceof Error ? err.message : 'Failed to open Order Validation.');
                   } finally {
                     setDeciding(false);
                   }
                 }}
               >
-                {deciding ? 'Converting...' : 'Convert to Sales Order'}
+                {deciding ? 'Opening Validation...' : 'Order Validation'}
               </Button>
               <Button
                 size="sm"

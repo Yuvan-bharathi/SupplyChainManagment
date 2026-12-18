@@ -228,6 +228,8 @@ export const DEV_PLATFORM_PERSONAS: UserIdentity[] = [
       'production_plan.view',
       'production_readiness.view',
       'capacity.view',
+      'approval.assigned.view',
+      'approval.decide',
     ],
   },
   {

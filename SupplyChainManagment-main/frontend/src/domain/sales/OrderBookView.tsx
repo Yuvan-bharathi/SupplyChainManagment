@@ -7,7 +7,9 @@ import { Button } from '@/components/primitives/Button';
 import { GearLoader } from '@/components/feedback/GearLoader';
 import { useRouter } from '@/core/router/RouterContext';
 import { ordersApi } from '@/services/api/supplyChainApi';
-type OrderListItem = Awaited<ReturnType<typeof ordersApi.list>>['items'][number];
+type OrderListItem = Awaited<ReturnType<typeof ordersApi.list>>['items'][number] & {
+  salesOrderNumber?: string;
+};
 
 export const OrderBookView: React.FC = () => {
   const { navigate } = useRouter();
@@ -18,34 +20,33 @@ export const OrderBookView: React.FC = () => {
   const [plantFilter, setPlantFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
+  const loadOrders = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiClient.get<{ items?: any[] }>(`/sales/orders?_t=${Date.now()}`);
+      const mapped = (res.items ?? []).map((o) => ({
+        id: o.order_id ?? o.id,
+        salesOrderNumber: o.salesOrderNumber || o.order_id || o.id,
+        customerPoNo: o.poNumber ?? o.customerPoNo,
+        customerName: o.customerName ?? o.customer_name,
+        plantId: o.plant_id ?? o.plantId ?? 'PLT-HOS-001',
+        requestedDate: o.requestedDate ?? o.requestedDeliveryDate,
+        promisedDate: o.promisedDate ?? o.promisedDeliveryDate ?? 'Pending',
+        requestedDeliveryDate: o.requestedDate ?? o.requestedDeliveryDate,
+        promisedDeliveryDate: o.promisedDate ?? o.promisedDeliveryDate ?? '-',
+        status: o.status,
+      }));
+      setOrders(mapped as any);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load orders from backend.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    apiClient
-      .get<{ items?: any[] }>('/sales/orders')
-      .then((res) => {
-        if (!active) return;
-        const mapped = (res.items ?? []).map((o) => ({
-          id: o.order_id ?? o.id,
-          salesOrderNumber: o.order_id ?? o.salesOrderNumber,
-          customerPoNo: o.poNumber ?? o.customerPoNo,
-          customerName: o.customerName ?? o.customer_name,
-          plantId: o.plant_id ?? o.plantId ?? 'PLT-HOS-001',
-          requestedDeliveryDate: o.requestedDate ?? o.requestedDeliveryDate,
-          promisedDeliveryDate: o.promisedDate ?? o.promisedDeliveryDate ?? '-',
-          status: o.status,
-        }));
-        setOrders(mapped as any);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : 'Failed to load orders from backend.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+    void loadOrders();
   }, []);
 
   const filtered = useMemo(() => {
@@ -53,6 +54,7 @@ export const OrderBookView: React.FC = () => {
       const mSearch =
         !search ||
         o.id.toLowerCase().includes(search.toLowerCase()) ||
+        (o.salesOrderNumber ?? '').toLowerCase().includes(search.toLowerCase()) ||
         (o.customerPoNo ?? '').toLowerCase().includes(search.toLowerCase()) ||
         (o.customerName ?? '').toLowerCase().includes(search.toLowerCase());
       const mPlant = plantFilter === 'ALL' || o.plantId === plantFilter;
@@ -69,10 +71,15 @@ export const OrderBookView: React.FC = () => {
           <h1 className="text-xl font-bold text-[var(--text-primary)]">Order Book</h1>
           <Badge variant="neutral">{filtered.length} Orders (Live DB)</Badge>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => {
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" onClick={() => void loadOrders()}>
+            <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+            Refresh
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
             const csv = [
               'OrderID,PONumber,Customer,Plant,RequestedDate,Status',
               ...filtered.map(
@@ -87,9 +94,10 @@ export const OrderBookView: React.FC = () => {
             a.click();
           }}
         >
-          <Download className="w-3.5 h-3.5 mr-1.5" />
-          Export CSV
-        </Button>
+            <Download className="w-3.5 h-3.5 mr-1.5" />
+            Export CSV
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -177,7 +185,7 @@ export const OrderBookView: React.FC = () => {
                     className="hover:bg-[var(--bg-surface-hover)] cursor-pointer"
                   >
                     <td className="py-2.5 pr-3 font-mono font-medium text-purple-700">
-                      {o.id}
+                      {o.salesOrderNumber || o.id}
                     </td>
                     <td className="py-2.5 pr-3 font-mono">{o.customerPoNo ?? '—'}</td>
                     <td className="py-2.5 pr-3">{o.customerName ?? o.customerId}</td>

@@ -236,7 +236,7 @@ export const OrderValidationView: React.FC = () => {
               >
                 {orders.map((o) => (
                   <option key={o.id} value={o.id}>
-                    {o.id} ({o.poNumber})
+                    {o.poNumber} ({o.id})
                   </option>
                 ))}
               </select>
