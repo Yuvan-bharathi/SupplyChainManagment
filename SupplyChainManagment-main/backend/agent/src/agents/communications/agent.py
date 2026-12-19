@@ -243,11 +243,11 @@ def create_draft(
         created = cur.fetchone()
         if not created:
             cur.execute("SELECT * FROM scm.communication_drafts WHERE dedupe_key = %s;", (dedupe_key,))
-            return to_jsonable(dict(cur.fetchone()))
+            return to_jsonable(dict(cur.fetchone() or {}))
         emit_event(cur, event_type="draft.created", entity_type="draft", entity_id=draft_id, order_id=order_id,
                    payload={"kind": kind, "audience": audience, "generator": generator}, actor=actor)
         cur.execute("SELECT * FROM scm.communication_drafts WHERE draft_id = %s;", (draft_id,))
-        draft = to_jsonable(dict(cur.fetchone()))
+        draft = to_jsonable(dict(cur.fetchone() or {}))
     if get_settings().comms_auto_send and not get_settings().is_production_like:
         return send_draft(draft_id=draft_id, actor="auto-send(local)", subject=None, body=None)
     return draft
@@ -419,7 +419,7 @@ def send_draft(*, draft_id: str, actor: str, subject: str | None, body: str | No
             "sent_at = CASE WHEN %s = 'sent' THEN now() ELSE sent_at END, updated_at=now() WHERE draft_id=%s RETURNING *;",
             (status, err, msg["Message-ID"], status, draft_id),
         )
-        out = to_jsonable(dict(cur.fetchone()))
+        out = to_jsonable(dict(cur.fetchone() or {}))
         if status == "sent":
             emit_event(cur, event_type="draft.sent", entity_type="draft", entity_id=draft_id, order_id=d.get("order_id"),
                        payload={"kind": d["kind"], "to": d["to_address"]}, actor=actor)

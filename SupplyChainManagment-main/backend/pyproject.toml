@@ -26,3 +26,6 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.pyrefly]
+search-path = [".", "agent"]
